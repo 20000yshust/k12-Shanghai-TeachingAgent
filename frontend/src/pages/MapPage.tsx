@@ -39,15 +39,57 @@ interface Hit {
 
 export default function MapPage() {
   const navigate = useNavigate();
-  const { current, subject } = useStudent();
-  // 按孩子和学科绑定：换了哪一样，整张地图从头来，上一科选中的点、搜的字都不再算数。
+  const { current, subject, chooseSubject } = useStudent();
+  const boot = useBoot();
+  // 在知识地图里自己挑的科，记着是给哪个孩子挑的：换了孩子，就回到那个孩子平时练的科。
+  const [own, setOwn] = useState<{
+    forStudent: number | null;
+    id: string;
+  } | null>(null);
+  const learned = current?.subjects ?? [];
+  const mine = own && own.forStudent === (current?.id ?? null) ? own.id : null;
+  // 知识地图看哪一科不依赖档案：这个孩子不学的科（或者还没有档案）也能看、能校对。
+  const shown = mine ?? subject;
+  const subjects =
+    boot?.subjects.filter((item) => item.grades.length > 0) ?? [];
+
   return (
-    <MapSheet key={`${current?.id ?? 0}:${subject}`} navigate={navigate} />
+    <MapSheet
+      // 按孩子和学科绑定：换了哪一样，整张地图从头来，上一科选中的点、搜的字都不再算数。
+      key={`${current?.id ?? 0}:${shown}`}
+      navigate={navigate}
+      subject={shown}
+      canPractise={current !== null && learned.includes(shown)}
+      subjects={subjects}
+      pick={(id) => {
+        // 这个孩子学这一科：跟着左侧栏走，别的页面也换成这一科。
+        if (learned.includes(id)) {
+          setOwn(null);
+          chooseSubject(id);
+        } else {
+          setOwn({ forStudent: current?.id ?? null, id });
+        }
+      }}
+    />
   );
 }
 
-function MapSheet({ navigate }: { navigate: NavigateFunction }) {
-  const { current, students, subject, subjectName } = useStudent();
+function MapSheet({
+  navigate,
+  subject,
+  canPractise,
+  subjects,
+  pick,
+}: {
+  navigate: NavigateFunction;
+  subject: string;
+  // 能不能从这一科直接开始练：得有档案，而且这个孩子学这一科。
+  canPractise: boolean;
+  // 载入了知识库的学科，知识地图里都能切过去看。
+  subjects: { id: string; name: string }[];
+  pick: (id: string) => void;
+}) {
+  const { current, students, subjectName } = useStudent();
   const boot = useBoot();
   const [meta, setMeta] = useState<KpMeta | null>(null);
   const [tree, setTree] = useState<KpGrade[]>([]);
@@ -207,7 +249,7 @@ function MapSheet({ navigate }: { navigate: NavigateFunction }) {
   }
 
   async function practise(kpId: string) {
-    if (studentId === null) return;
+    if (!canPractise || studentId === null) return;
     try {
       const view = await api.sessions.start({
         student_id: studentId,
@@ -273,7 +315,7 @@ function MapSheet({ navigate }: { navigate: NavigateFunction }) {
           <button
             type="button"
             className="button"
-            disabled={studentId === null}
+            disabled={!canPractise}
             onClick={() => void practise(point.id)}
           >
             练
@@ -332,6 +374,22 @@ function MapSheet({ navigate }: { navigate: NavigateFunction }) {
       )}
 
       <div className="row wrap toolbar">
+        <div className="field inline">
+          <span>学科</span>
+          <div className="subject-chips">
+            {subjects.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className={item.id === subject ? "chip selected" : "chip"}
+                aria-pressed={item.id === subject}
+                onClick={() => pick(item.id)}
+              >
+                {item.name}
+              </button>
+            ))}
+          </div>
+        </div>
         <label className="field inline">
           <span>年级</span>
           <select
@@ -371,8 +429,18 @@ function MapSheet({ navigate }: { navigate: NavigateFunction }) {
           </details>
         )}
       </div>
-      {!current && students.length > 0 && (
-        <p className="muted small">选一个孩子之后才能从这里开始练。</p>
+      {!current && (
+        <p className="muted small">
+          {students.length > 0 ? "选一个孩子之后" : "建一个档案之后"}
+          才能从这里开始练。 现在可以看、可以改。
+          {students.length === 0 && <Link to="/students">去建档</Link>}
+        </p>
+      )}
+      {current && !canPractise && (
+        <p className="muted small">
+          {current.nickname || current.name}的档案里没有这一科，这里只能看和改。
+          <Link to="/students">想练，先在“学哪几科”里加上</Link>
+        </p>
       )}
 
       {/* 探索地图：课内的知识点往外延伸到了哪里。 */}
@@ -529,7 +597,7 @@ function MapSheet({ navigate }: { navigate: NavigateFunction }) {
                 <button
                   type="button"
                   className="button primary"
-                  disabled={studentId === null}
+                  disabled={!canPractise}
                   onClick={() => void practise(shownDetail.id)}
                 >
                   练这个
