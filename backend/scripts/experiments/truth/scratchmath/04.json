@@ -1,0 +1,18 @@
+{
+ "question": "若关于 x 的不等式 3m - 2x < 5 的解集是 x > 3，则 m = ____",
+ "correct_answer": "11/3",
+ "lines": [
+  {"text": "-2x < 5 - 3m", "ok": true},
+  {"text": "x > -5/2 + 3/2 m", "ok": true},
+  {"text": "> -1.5 + 1.5m", "ok": false, "why": "-5/2 应是 -2.5，写成了 -1.5"},
+  {"text": "虚线下：1.5m - 1.5 = 3", "ok": true, "why": "思路对：令它等于 3"},
+  {"text": "1.5m = 4.5", "ok": true, "why": "承接上一行"},
+  {"text": "m = 3", "ok": true, "why": "承接上一行"}
+ ],
+ "first_error_line": 3,
+ "error": "移项、系数化为 1（含变号）都对。把 5/2 化成小数时算成 1.5，应是 2.5。正确 m = 11/3。",
+ "final_in_work": "3",
+ "final_correct": false,
+ "type": "operation",
+ "notes": "和数据集说明一致。"
+}

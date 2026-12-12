@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# Node
+node_modules/
+frontend/dist/
+
+# 本地数据与密钥，绝不入库
+data/
+backend/.env
+# 从网上下载的第三方样本，许可各不相同
+samples/
+.DS_Store
+# 数据库文件不管放在哪都不入库（里面有孩子的记录）
+*.db
+*.db-wal
+*.db-shm
+# ZCode 自己的工作文件（会话计划），不是项目的一部分
+.zcode/

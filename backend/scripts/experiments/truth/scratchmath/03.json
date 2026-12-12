@@ -1,0 +1,19 @@
+{
+ "question": "关于 x 的方程 (x-2)/(x-3) = m/(x-3) + 2 无解，则 m = ____",
+ "correct_answer": "1",
+ "lines": [
+  {"text": "整式：x - 2 = m + 2(x - 3)", "ok": true},
+  {"text": "x - 2 = m + 2x - 6", "ok": true},
+  {"text": "-x + m = 4", "ok": false, "why": "移项出错，应是 -x + 4 = m"},
+  {"text": "① 增根：x = 3", "ok": true},
+  {"text": "-3 - m = 4", "ok": false, "why": "代入时又错了符号（按上一行应是 -3 + m = 4）"},
+  {"text": "-m = 7", "ok": true, "why": "承接上一行"},
+  {"text": "m = -7", "ok": true, "why": "承接上一行"}
+ ],
+ "first_error_line": 3,
+ "error": "去分母、去括号都对。移项整理时把 m 的符号弄错，得到 -x + m = 4，应是 m = 4 - x。代入增根 x=3 又错了一次符号。正确 m = 1。",
+ "final_in_work": "−7",
+ "final_correct": false,
+ "type": "operation",
+ "notes": "思路（增根法）是对的。数据集说明也指向整理方程那一步。"
+}

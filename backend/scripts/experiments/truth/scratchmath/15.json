@@ -1,0 +1,24 @@
+{
+ "question": "方程组 {(x+y)/5 = (y−z)/4 = (2x−z)/5；6x + 4y − 4z = 84}，求 x、y、z",
+ "correct_answer": "x = 6，y = 9，z = −3",
+ "lines": [
+  {"text": "4(x + y) = 5(y − z)", "ok": true},
+  {"text": "4x + 4y = 5y − z", "ok": true},
+  {"text": "z = y − 4x", "ok": true},
+  {"text": "虚线下：5(y − z) = 4(2x − z)", "ok": true},
+  {"text": "5y − 5(y − 4x) = 8x − y + 4x", "ok": false, "why": "右边把 z = y − 4x 代入后应是 8x − 4y + 16x，乘进括号时乘错了"},
+  {"text": "5y − 5y + 20x = 8x − y + 4x", "ok": true, "why": "左边对，右边受上一行影响"},
+  {"text": "y = −8x", "ok": true, "why": "受前面影响"},
+  {"text": "z = −8x − 4x = −12x", "ok": true, "why": "按自己前面的结果推得对"},
+  {"text": "旁算：(x − 8x)/3 = 8 … 4x − 32x = −100x …（很乱）", "ok": true, "why": "受前面影响"},
+  {"text": "虚线下：6x − 32x + 48x = 84", "ok": true, "why": "代入自己求的 y、z 是对的"},
+  {"text": "24x = 84", "ok": false, "why": "6 − 32 + 48 = 22，应是 22x = 84"},
+  {"text": "x =", "ok": true}
+ ],
+ "first_error_line": 5,
+ "error": "前两个方程化简都对。把 z = y − 4x 代入 4(2x − z) 时乘错了，后面跟着一路错。最后 6x − 32x + 48x 又加成了 24x。",
+ "final_in_work": "3.5，−28，−42（数据集记的答案；草稿上 x 没填完）",
+ "final_correct": false,
+ "type": "operation",
+ "notes": "整页长草稿，分四块，旁算很乱。数据集标的是誊抄错误，说明是没乘 4；按图看就是代入时乘错。"
+}

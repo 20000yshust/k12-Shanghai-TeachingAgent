@@ -1,0 +1,14 @@
+{
+ "question": "分解因式：(5x − 4y)² − (2x + 9y)²",
+ "correct_answer": "(7x + 5y)(3x − 13y)",
+ "lines": [
+  {"text": "(5x + 4y + 2x + 9y)(5x + 4y − 2x − 9y)", "ok": false, "why": "套平方差公式的思路对，但把 5x − 4y 抄成了 5x + 4y"},
+  {"text": "(7x + 13y)(3x − 5y)", "ok": true, "why": "按上一行合并得对"}
+ ],
+ "first_error_line": 1,
+ "error": "用平方差公式的思路是对的。但把第一个括号 5x − 4y 抄成了 5x + 4y，4y 的符号错了，后面跟着错。正确是 (7x + 5y)(3x − 13y)。",
+ "final_in_work": "(7x + 13y)(3x − 5y)",
+ "final_correct": false,
+ "type": "operation",
+ "notes": "数据集标的是誊抄错误。"
+}

@@ -1,0 +1,978 @@
+"""把关：模型说了不算，过了这里的才算。
+
+全部是纯函数，只改写模型的提议、记下改动，自己不调用模型。
+拿不准的地方不改成另一种猜法，而是交给人工确认（needs_confirmation）。
+"""
+
+from __future__ import annotations
+
+import re
+from collections import Counter
+from collections.abc import Container, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from app.agents.roles import normalise_grading
+from app.agents.schemas import (
+    AnswerCheck,
+    CoachAction,
+    CoachTurn,
+    ConsolidationProposal,
+    Diagnosis,
+    DiagnosisFinding,
+    DraftQuestion,
+    ExploreNote,
+    ExtensionDigest,
+    FactCheck,
+    FactVerdict,
+    GradingResult,
+    MemoryMerge,
+    QuestionTag,
+    Recommendation,
+    RecommendedItem,
+    ReviewOrder,
+    SessionSummary,
+    SummaryNote,
+    Verification,
+)
+from app.harness import qtypes
+from app.harness.invoke import Change
+from app.harness.text import (
+    answer_key,
+    answer_parts,
+    answers_agree,
+    cued_answers,
+    echoes_student,
+    leaks_answer,
+    literally_same,
+    similarity,
+    uncovered,
+)
+from app.packs import SubjectPack
+
+UNCLEAR_MARK = "[看不清]"
+
+# 提示一共四级，第四级是完整解答；点了四级就等于同意看答案。
+HINT_LEVELS = 4
+
+# 泄露答案时换上的话。轮换着用，免得每次都一模一样。
+TRY_AGAIN = (
+    "答案先不急着看，再自己推一步试试。",
+    "很接近了，再检查一下这一步。",
+    "先把这一步自己写完，写完告诉我。",
+)
+
+# 评判学生本人的词。记忆里只留发生过的具体的事，不留标签。
+# 说孩子不好的：否认这种说法的话（“不是笨”“别说自己懒”）是在接住孩子，不算评判。
+LABELS = ("粗心", "马虎", "不认真", "不努力", "态度", "笨", "懒", "配合度", "不配合")
+# 夸的词也是标签；反过来用（“不聪明”“没有天赋”）是在损人。两个方向都不留。
+PRAISE = ("聪明", "天才", "天赋")
+_DENIALS = ("不", "别", "并非", "没", "怎么会", "怎能", "难道", "哪")
+_CLAUSE = re.compile(r"[，。；,;!！?？：:—…\n]+")
+# 模型报出来的数字不采信：掌握度和正确率由代码算。
+# 学生还没动过的题，教练想换时说这句话。
+STAY = "这道题先不换。从你自己会的那一步开始试试。"
+# 讲评试卷时：一上来就讲，换成先问思路；说的答案和参考解答对不上，那句话不放出来。
+ASK_THOUGHT = "这道题你当时是怎么想的？说说你的思路，做到哪一步卡住了。"
+WRONG_ANSWER = "刚才那段我讲得不对，先别记。这道题以核对过的参考解答为准，我把它贴出来。"
+# 讲评试卷时学生说懂了、想跳过，教练还想接着讲：照学生的来。
+SKIP_OK = "好，这一题过。"
+
+NUMBER_CLAIM = re.compile(r"\d+\s*%|百分之|掌握度|正确率")
+
+
+@dataclass(frozen=True)
+class CoachVerdict:
+    """教练这一轮过关后的结果。"""
+
+    turn: CoachTurn
+    hint_level: int = 0  # 实际生效的提示等级，0 表示这一轮没有提示
+    changes: list[Change] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class GradingVerdict:
+    """批改过关后的结果。needs_confirmation 为真时要请人确认后再用。"""
+
+    result: GradingResult
+    needs_confirmation: bool = False
+    changes: list[Change] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class QuestionVerdict:
+    """一道新题能不能进题库。
+
+    mismatch 为真：验题员判了合格、难度也对、知识点也都用上了，只有出题员和验题员的答案
+    照写法比不出一致。这种可以请核对员再看一遍（见 pipelines._second_opinion）。
+    by_rules 为真：收下了，可两边的答案不是一字不差，是这里的规则算出来“意思一样”的。
+    规则也会看走眼，所以这种也请核对员判一遍；没接模型时就照规则的来。
+    """
+
+    accepted: bool
+    reason: str
+    changes: list[Change] = field(default_factory=list)
+    mismatch: bool = False
+    by_rules: bool = False
+
+
+def check_coach_turn(
+    proposal: CoachTurn,
+    *,
+    final_answer: str,
+    solution_steps: Sequence[str] = (),
+    requested_hint_level: int = 0,
+    view_solution: bool = False,
+    turn_index: int = 0,
+    unattempted: bool = False,
+    solved: bool = False,
+    stay_text: str = STAY,
+    reviewing: bool = False,
+    explaining: bool = False,
+    exploring: bool = False,
+    skip_allowed: bool = False,
+    student_skips: bool = False,
+    variant_allowed: bool = False,
+    stated_answer: str = "",
+    recent: str = "",
+    helping: bool = False,
+) -> CoachVerdict:
+    """教练的一轮提议。
+
+    学生没有点“看解答”（也没有点四级提示），就不能出现答案，也不能讲解。
+    学生自己已经做对了，就不一样了：这时可以和他讨论答案，追问他是怎么想的。
+    提示等级不能超过学生这一轮点过的等级。
+    学生还没交过的题，教练不能替他跳过：刚出的题、刚确认的题都算。
+    stay_text 是拦下时对学生说的话；解题辅导里说的话不一样（那道题本来就是学生带来的）。
+
+    reviewing 是在讲评试卷：学生还没说当时的思路就漏了答案，换成先问思路的一句话。
+    讲评中（explaining）：可以讲，可以说答案，但说的最终答案要和核对过的参考解答对得上，
+    对不上的那句不放出来。学生说懂了、想跳过（student_skips），教练照办。
+    skip_allowed、variant_allowed 是讲评里才有的：没讲过的题也能过，讲过的题能做变式题。
+    helping 是解题辅导（题是学生自己带来的）：学生刚说过的那一步，教练可以确认一句，不算漏答案。
+    """
+    changes: list[Change] = []
+    turn = proposal
+    answer_allowed = view_solution or requested_hint_level >= HINT_LEVELS or solved or explaining
+    leaked = leaks_answer(
+        turn.reply, final_answer=final_answer, solution_steps=solution_steps
+    ) and not (
+        helping
+        and echoes_student(
+            turn.reply,
+            final_answer=final_answer,
+            solution_steps=solution_steps,
+            recent=recent,
+        )
+    )
+    if not answer_allowed and (turn.next_action is CoachAction.EXPLAIN or leaked):
+        changes.append(
+            Change("answer_leak", "学生没有点“看解答”，模型给了答案或要讲解；改回让学生继续试")
+        )
+        turn = turn.model_copy(
+            update={
+                "next_action": CoachAction.CONTINUE_PROBLEM,
+                "reply": ASK_THOUGHT if reviewing else TRY_AGAIN[turn_index % len(TRY_AGAIN)],
+                "hint_level": None,
+            }
+        )
+
+    if explaining and (
+        wrong := answer_conflict(
+            stated_answer, turn.reply, final_answer=final_answer, recent=recent
+        )
+    ):
+        changes.append(
+            Change(
+                "answer_mismatch",
+                f"讲评里说的最终答案“{wrong}”和核对过的参考解答“{final_answer}”对不上，"
+                "这句话没有放出来",
+            )
+        )
+        turn = turn.model_copy(update={"reply": WRONG_ANSWER, "stated_answer": ""})
+
+    if (
+        skip_allowed
+        and student_skips
+        and turn.next_action
+        not in (
+            CoachAction.NEXT_PROBLEM,
+            CoachAction.END_SESSION,
+            CoachAction.TRY_VARIANT,
+        )
+    ):
+        changes.append(
+            Change("student_skip", "学生说这道题懂了或者想跳过，模型还想接着讲；照学生的换下一题")
+        )
+        turn = turn.model_copy(
+            update={"next_action": CoachAction.NEXT_PROBLEM, "reply": SKIP_OK, "hint_level": None}
+        )
+
+    if (
+        unattempted
+        and not skip_allowed
+        and turn.next_action
+        in (
+            CoachAction.NEXT_PROBLEM,
+            CoachAction.CHANGE_DIFFICULTY,
+        )
+    ):
+        changes.append(
+            Change("skip_unattempted", "学生还没交过这道题，模型就要换题；题留着，让学生先试")
+        )
+        turn = turn.model_copy(
+            update={
+                "next_action": CoachAction.CONTINUE_PROBLEM,
+                "reply": stay_text,
+                "target": "",
+                "hint_level": None,
+            }
+        )
+
+    if (explaining or exploring) and turn.next_action is CoachAction.GIVE_HINT:
+        # 讲评里教练用“给提示”的形式指出错在哪：讲评本来就是讲，当作普通的话，不挂“提示”的牌子。
+        changes.append(
+            Change("review_hint", "讲评里教练按“提示”说话；讲评本来就是讲，当作普通的话")
+        )
+        turn = turn.model_copy(
+            update={"next_action": CoachAction.CONTINUE_PROBLEM, "hint_level": None}
+        )
+
+    level = 0
+    if turn.next_action is CoachAction.GIVE_HINT:
+        level = turn.hint_level or 1
+        if requested_hint_level <= 0:
+            if level > 1:
+                changes.append(
+                    Change("unprompted_hint", "学生没有点提示，模型自己给了具体的提示；按一级记")
+                )
+            level = 1
+        elif level > requested_hint_level:
+            changes.append(
+                Change("hint_level", f"提示等级超过了学生点的 {requested_hint_level} 级，已降回")
+            )
+            level = requested_hint_level
+    elif turn.hint_level is not None:
+        changes.append(Change("stray_hint_level", "这一轮不是给提示，却带了提示等级，已去掉"))
+
+    if turn.next_action is CoachAction.TRY_VARIANT and not variant_allowed:
+        changes.append(
+            Change(
+                "variant_refused",
+                "这里做不了变式题（不在讲评试卷，或者这道题没有排着的复习）；接着讲",
+            )
+        )
+        turn = turn.model_copy(update={"next_action": CoachAction.CONTINUE_PROBLEM})
+
+    # stay 是教练觉得这次先不升：下一题留在这一档。
+    if turn.next_action is CoachAction.CHANGE_DIFFICULTY and turn.target not in (
+        "easier",
+        "harder",
+        "stay",
+    ):
+        changes.append(
+            Change("difficulty_target", f"调整难度的方向“{turn.target}”无效，改为继续当前题目")
+        )
+        turn = turn.model_copy(update={"next_action": CoachAction.CONTINUE_PROBLEM, "target": ""})
+
+    if not turn.reply.strip():
+        changes.append(Change("empty_reply", "模型回了一句空话，换上固定的话"))
+        turn = turn.model_copy(update={"reply": TRY_AGAIN[turn_index % len(TRY_AGAIN)]})
+
+    if turn.hint_level != (level or None):
+        turn = turn.model_copy(update={"hint_level": level or None})
+    return CoachVerdict(turn, level, changes)
+
+
+def answer_conflict(stated: str, reply: str, *, final_answer: str, recent: str = "") -> str:
+    """讲评里说的最终答案和核对过的参考解答对不上时，返回对不上的那个；对得上返回空串。
+
+    看两处：模型自己报的 stated（它说这道题的答案是什么），和话里明说“答案是……”的。
+    话里明说的那个要是学生刚说过（教练追问一句、学生答了，教练说“对，答案是 10”），
+    说的是追问的那道小题，不算。
+    """
+    if not final_answer:
+        return ""
+    heard = answer_key(recent)
+    for at, value in enumerate((stated, *cued_answers(reply))):
+        if not value or answers_agree(value, final_answer):
+            continue
+        # 第一个以外的是话里明说的：学生刚说过的不算。
+        if at > 0 and answer_key(value) in heard:
+            continue
+        return value.strip()
+    return ""
+
+
+# 学生说这道题懂了、想跳过：这些说法算。
+_SKIP_WORDS = re.compile(r"下一题|下一道|下一个|换下一|跳过|先跳|不想听|不讲了|别讲了|过吧|换一题")
+_UNDERSTOOD = re.compile(r"懂了|懂啦|明白了|会了|理解了|听懂了|弄懂了|搞懂了|弄明白了")
+_STILL_LOST = re.compile(r"[没不]|还是")
+_BUT = re.compile(r"[，,\s]*(?:但是|但|不过|可是|然而|只是|除了|还有)")
+
+
+def wants_skip(text: str) -> bool:
+    """学生这句话是不是在说：这道题懂了，或者想跳过。
+
+    “还是没懂”“不太明白”不算；说了懂了后面又接“但是”，是另有问题，也不算。
+    """
+    text = text.strip()
+    if _SKIP_WORDS.search(text):
+        return True
+    for match in _UNDERSTOOD.finditer(text):
+        before = text[max(0, match.start() - 3) : match.start()]
+        if _STILL_LOST.search(before) or _BUT.match(text, match.end()):
+            continue
+        return True
+    return False
+
+
+def check_review_order(
+    proposal: ReviewOrder, *, numbers: Sequence[str]
+) -> tuple[list[str], dict[str, str], list[Change]]:
+    """教练给讲评清单定的次序。
+
+    必须正好是清单里那些题号的一个排列：少了、多了、写错了，都仍按系统排的来。
+    理由只留挪过位置的题的，评判学生的句子和报数字的句子不写。
+    """
+    changes: list[Change] = []
+    order = [number.strip() for number in proposal.order]
+    if not order or Counter(order) != Counter(numbers):
+        if order:
+            changes.append(
+                Change("review_order", "教练调换了讲评次序，可是和清单对不上；仍按系统排的次序讲")
+            )
+        order = list(numbers)
+    reasons: dict[str, str] = {}
+    for entry in proposal.reasons:
+        number = entry.number.strip()
+        text, change = safe_sentence(entry.reason, "讲评顺序的理由")
+        if change is not None:
+            changes.append(change)
+        if not text or number not in order or order.index(number) == list(numbers).index(number):
+            continue
+        reasons[number] = text
+    return order, reasons, changes
+
+
+def check_grading(proposal: GradingResult, pack: SubjectPack) -> GradingVerdict:
+    """批改员的提议。步骤序号、全对的判定、第一个错步都由代码理顺。
+
+    有看不清的字迹，或者一个步骤都没读出来，就不猜，转人工确认。
+    """
+    changes: list[Change] = []
+    result = normalise_grading(proposal, pack)
+    # 全对的作答没有错因可言，模型随手填的不算越线。
+    if result.error_type != proposal.error_type and not result.final_correct:
+        changes.append(Change("error_type", "模型给的错因不在学科包的分类里，已归为其他"))
+
+    steps = result.steps
+    numbers = [step.index for step in steps]
+    if numbers != list(range(1, len(steps) + 1)):
+        changes.append(Change("step_numbers", "步骤序号不连续，已按书写顺序重排"))
+        renumbered = {old: new for old, new in zip(numbers, range(1, len(steps) + 1), strict=True)}
+        steps = [step.model_copy(update={"index": renumbered[step.index]}) for step in steps]
+        result = result.model_copy(
+            update={"steps": steps, "first_error_step": renumbered.get(result.first_error_step)}
+        )
+
+    wrong = [step.index for step in steps if not step.is_correct]
+    if result.final_correct and wrong:
+        result = result.model_copy(update={"final_correct": False})
+        changes.append(
+            Change(
+                "wrong_step_in_correct_work", "模型说全对，但有步骤标了错；以逐步判定为准，记为有错"
+            )
+        )
+
+    first = result.first_error_step
+    if (wrong and first not in wrong) or (not wrong and first is not None):
+        result = result.model_copy(update={"first_error_step": wrong[0] if wrong else None})
+        changes.append(
+            Change("first_error_step", "第一个错步没有指向标了错的步骤，已改为第一个标了错的步骤")
+        )
+
+    if UNCLEAR_MARK in result.comment:
+        result = result.model_copy(
+            update={"comment": result.comment.replace(UNCLEAR_MARK, "有看不清的地方")}
+        )
+    unclear = any(UNCLEAR_MARK in step.student_text for step in steps)
+    return GradingVerdict(result, needs_confirmation=unclear or not steps, changes=changes)
+
+
+def check_tagging(
+    proposal: QuestionTag, known_kp_ids: Container[str]
+) -> tuple[QuestionTag, list[Change]]:
+    """标注员的提议。知识点编号不在知识库清单里的一律丢掉，最多留三个。"""
+    kept: list[str] = []
+    dropped: list[str] = []
+    for kp_id in proposal.kp_ids:
+        if kp_id in known_kp_ids and kp_id not in kept and len(kept) < 3:
+            kept.append(kp_id)
+        else:
+            dropped.append(kp_id)
+    if not dropped:
+        return proposal, []
+    note = f"知识点编号 {('、'.join(dropped))} 不在知识库清单里或超出三个，已丢弃"
+    return proposal.model_copy(update={"kp_ids": kept}), [Change("unknown_kp", note)]
+
+
+# 这些词出现，就是证明题或者要说理由的题。
+PROOF_WORDS = ("证明", "说明理由")
+
+
+def is_proof(stem: str) -> bool:
+    """证明题或者要说理由的题。"""
+    return any(word in stem for word in PROOF_WORDS)
+
+
+def unused_kps(used: Sequence[str], required: Sequence[str]) -> list[str]:
+    """组合题要用的知识点里，验题员的解答没有真正用上的那几个。
+
+    验题员写的是名称。写得一样算用上了；写简称也算（“一次函数”对“一次函数的图象与性质”），
+    宁可放过，不冤枉一道好题。
+    """
+    plain = [name.strip() for name in used if name and name.strip()]
+
+    def covers(name: str) -> bool:
+        return any(
+            name == word or name in word or (len(word) >= 2 and word in name) for word in plain
+        )
+
+    return [
+        name
+        for name in required
+        # 名称里带顿号的（“三角形、梯形的中位线”）是一个知识点讲了两样，验题员常拆开写：
+        # 整个对上了算，其中一样对上了也算。
+        if not (covers(name) or any(covers(part) for part in name.split("、") if part.strip()))
+    ]
+
+
+def check_new_question(
+    draft: DraftQuestion,
+    verification: Verification,
+    required: Sequence[str] = (),
+    check: str = qtypes.TEXT,
+) -> QuestionVerdict:
+    """出题员和验题员对上了，难度也名副其实，这道题才能进题库。
+
+    required 是组合题要用到的知识点名称：验题员的解答没真正用上的，这道题不算组合题，打回重出。
+    check 是题型说的答案怎么对（见 harness.qtypes）：选择题对字母，按小问作答的逐问对；
+    阅读理解、作文这类答案不唯一的，验题员已经逐项核对过参考答案，这里只再对选择题小题的字母。
+    """
+    if verification.verdict != "pass":
+        return QuestionVerdict(False, "；".join(verification.reasons) or "验题员判这道题不合格")
+    missing = unused_kps(verification.kp_used, required)
+    if missing:
+        return QuestionVerdict(
+            False,
+            "这道题没有真正用上"
+            + "、".join(f"「{name}」" for name in missing)
+            + "：不知道它也做得出来，不算组合题",
+        )
+    if verification.difficulty_match == "too_easy":
+        # 面向学有余力的学生，挂着高档位的简单题比没有题更糟：打回重出。
+        return QuestionVerdict(
+            False,
+            "这道题比想要的难度简单"
+            + (f"：{verification.difficulty_note}" if verification.difficulty_note else ""),
+        )
+    if verification.difficulty_match == "too_hard":
+        return QuestionVerdict(
+            False,
+            "这道题比想要的难度难"
+            + (f"：{verification.difficulty_note}" if verification.difficulty_note else ""),
+        )
+    if not draft.final_answer.strip():
+        return QuestionVerdict(False, "出题员没有给出最终答案")
+    if check != qtypes.TEXT:
+        off = (
+            qtypes.clash(draft.final_answer, verification.final_answer)
+            if check == qtypes.REVIEW
+            else qtypes.agree(check, draft.final_answer, verification.final_answer)
+        )
+        if off:
+            return QuestionVerdict(
+                False,
+                f"出题员的答案“{draft.final_answer}”和验题员的答案"
+                f"“{verification.final_answer}”对不上：{off}",
+                mismatch=True,
+            )
+        # 阅读、作文这类验题员已经逐项核过参考答案，不再请核对员。
+        alike = check != qtypes.REVIEW and qtypes.written_alike(
+            check, draft.final_answer, verification.final_answer
+        )
+        return QuestionVerdict(True, "", by_rules=not alike)
+    # 证明题没有统一的"最终答案"可对：验题员独立做过了、判了合格，就算对上了。
+    # 分小问的题，只对不用证明的那几问。
+    proving = {number for number, text in answer_parts(draft.stem) if is_proof(text)}
+    if len(proving) < len(answer_parts(draft.stem)) and not answers_agree(
+        draft.final_answer, verification.final_answer, skip=proving
+    ):
+        return QuestionVerdict(
+            False,
+            f"出题员的答案“{draft.final_answer}”和验题员的答案“{verification.final_answer}”不一致",
+            mismatch=True,
+        )
+    return QuestionVerdict(
+        True,
+        "",
+        by_rules=not literally_same(draft.final_answer, verification.final_answer, skip=proving),
+    )
+
+
+def check_answer_judge(
+    proposal: AnswerCheck,
+    *,
+    mine: str,
+    theirs: str,
+    skip: Container[int] = (),
+) -> tuple[bool, list[Change]]:
+    """核对员对照题目判了“出题员和验题员的答案写法不同，可是同一个答案”：这个判断能不能用。
+
+    它判“对不上”的照它的来，不改什么。它判“相同”的还得过一关：它从两边答案里抄下来的结论
+    （mine、theirs）得盖住两边的答案（见 harness.text.uncovered）。漏看了的那个“相同”不采纳，
+    这道题照旧算对不上。
+
+    返回 (算不算对上, 记在核对员这一行上的改动)。
+    """
+    if not proposal.same:
+        return False, []
+    changes = []
+    for who, answer, quotes in (
+        ("出题员", mine, proposal.mine),
+        ("验题员", theirs, proposal.theirs),
+    ):
+        missing = uncovered(answer, quotes, skip=skip)
+        if missing:
+            changes.append(
+                Change(
+                    "answer_check_incomplete",
+                    f"核对员说两边的答案相同，可它从{who}的答案里抄的结论{missing}，没有采纳",
+                )
+            )
+    return not changes, changes
+
+
+def check_summary(
+    proposal: SessionSummary,
+    *,
+    kp_ids: Container[str],
+    error_types: Container[str],
+    error_kps: Container[str] | None = None,
+) -> tuple[SessionSummary, list[Change]]:
+    """记忆管理员的小结。编号不在清单里的丢掉，评判学生的句子和模型报的数字不写进记忆。
+
+    error_kps 是这次确实出过错的知识点（最后没做对，或者第一次没做对后来改对了）。给了它，
+    小结里的错题记录只能是这几个知识点的：没做完的题不是错，空着交的也不是，模型自己添的不算。
+    """
+    changes: list[Change] = []
+
+    kept_errors = [
+        error
+        for error in proposal.errors
+        if (not error.kp_id or error.kp_id in kp_ids)
+        and (not error.error_type or error.error_type in error_types)
+    ]
+    if len(kept_errors) != len(proposal.errors):
+        changes.append(Change("unknown_code", "小结里有不在清单里的知识点或错因编号，已丢弃"))
+    if any(not error.kp_id and not error.error_type for error in kept_errors):
+        kept_errors = [error for error in kept_errors if error.kp_id or error.error_type]
+        changes.append(Change("empty_code", "小结里有没填编号的错题记录，已丢弃"))
+    if error_kps is not None:
+        # 哪个知识点出了错，只有系统记的算：没做完的题不是“错因其他”，空着交的也不是。
+        recorded = [
+            error for error in kept_errors if not error.kp_id or error.kp_id in set(error_kps)
+        ]
+        if len(recorded) != len(kept_errors):
+            changes.append(Change("model_error", "小结里给没出过错的知识点记了错因，没有写入"))
+        kept_errors = recorded
+
+    def clean(values: Sequence[Any], field_name: str) -> list[Any]:
+        """去掉空句、带评判的句子和报数字的句子。"""
+        kept = []
+        for value in values:
+            text = value if isinstance(value, str) else value.text
+            if not text.strip():
+                continue
+            judgement = judging_word(text)
+            if judgement:
+                changes.append(
+                    Change(
+                        "judgement",
+                        f"{field_name} 里有一句带着“{judgement}”这样的评判，没有写入：{text}",
+                    )
+                )
+                continue
+            if NUMBER_CLAIM.search(text):
+                changes.append(
+                    Change("model_number", f"{field_name} 里有一句报了数字，没有写入：{text}")
+                )
+                continue
+            kept.append(value.strip() if isinstance(value, str) else value)
+        return kept
+
+    kept_notes = []
+    stray_kp = False
+    for note in clean(
+        [item for item in proposal.memory_notes if isinstance(item, SummaryNote)], "长期观察"
+    ):
+        if note.kp_id and note.kp_id not in kp_ids:
+            stray_kp = True
+            note = note.model_copy(update={"kp_id": ""})
+        kept_notes.append(note)
+    if stray_kp:
+        changes.append(Change("unknown_kp", "长期观察里填了不在清单里的知识点编号，已当作整体观察"))
+    notes = {
+        "errors": kept_errors,
+        "what_practised": clean(proposal.what_practised, "练习内容"),
+        "effective_explanations": clean(proposal.effective_explanations, "有效讲法"),
+        "memory_notes": kept_notes,
+        "student_mood": " ".join(clean([proposal.student_mood], "状态")),
+        "next_suggestion": " ".join(clean([proposal.next_suggestion], "下次建议")),
+    }
+    if all(getattr(proposal, name) == value for name, value in notes.items()):
+        return proposal, changes
+    return proposal.model_copy(update=notes), changes
+
+
+# ---------- 试卷 ----------
+
+
+def check_diagnosis(
+    proposal: Diagnosis, *, covered: Container[str]
+) -> tuple[Diagnosis, list[Change]]:
+    """诊断员的提议。
+
+    只依据这次作答覆盖到的知识点下结论：没覆盖到的丢掉，依据空着的也丢掉。
+    建议先补的最多三个，而且只能是它判过"不稳"或"不会"的；它没给，由代码按"不会在前"补上。
+    """
+    changes: list[Change] = []
+    kept: list[DiagnosisFinding] = []
+    seen: set[str] = set()
+    for finding in proposal.findings:
+        evidence = finding.evidence.strip()
+        if finding.kp_id not in covered or not evidence or finding.kp_id in seen:
+            reason = "这次作答没覆盖到它" if finding.kp_id not in covered else "没写依据"
+            changes.append(
+                Change(
+                    "diagnosis_finding",
+                    f"关于 {finding.kp_id or '（没填编号）'} 的结论没有采纳：{reason}",
+                )
+            )
+            continue
+        seen.add(finding.kp_id)
+        kept.append(
+            finding
+            if finding.evidence == evidence
+            else finding.model_copy(update={"evidence": evidence})
+        )
+    weak = [finding.kp_id for finding in kept if finding.status != "mastered"]
+    weak.sort(key=lambda kp_id: next(f.status for f in kept if f.kp_id == kp_id) != "missing")
+    focus = [kp_id for kp_id in proposal.focus if kp_id in weak]
+    focus = list(dict.fromkeys(focus)) or weak
+    focus = focus[:3]
+    if len(kept) != len(proposal.findings) or focus != proposal.focus:
+        changes.append(
+            Change("diagnosis", "诊断里不在这次作答范围内的结论已丢弃，重点按代码的规则理顺")
+        )
+    if not changes:
+        return proposal, []
+    return proposal.model_copy(update={"findings": kept, "focus": focus}), changes
+
+
+def judging_word(text: str) -> str:
+    """这句话有没有在给学生本人贴标签。有，返回那个词，没有返回空串。
+
+    一个分句一个分句地看：标签前面有“不、别、没”这些否认的字，就是在否认这个标签，不算。
+    夸的词不这样看：“不聪明”和“聪明”是一对标签，两个都不留。
+    """
+    for clause in _CLAUSE.split(text):
+        for word in LABELS:
+            at = clause.find(word)
+            if at >= 0 and not any(mark in clause[:at] for mark in _DENIALS):
+                return word
+        praised = next((word for word in PRAISE if word in clause), "")
+        if praised:
+            return praised
+    return ""
+
+
+def safe_sentence(text: str, field_name: str = "") -> tuple[str, Change | None]:
+    """一句话能不能照原样用：空的不用，评判学生本人的不用，报数字的不用。
+
+    返回留下的话，和没留下时的说明（没有说明就是留下了，或者本来就是空的）。
+    """
+    text = text.strip()
+    if not text:
+        return "", None
+    judgement = judging_word(text)
+    if judgement:
+        where = f"{field_name} 里" if field_name else "回复里"
+        return "", Change("judgement", f"{where}有一句带着“{judgement}”这样的评判，没有用：{text}")
+    if NUMBER_CLAIM.search(text):
+        where = f"{field_name} 里" if field_name else "回复里"
+        return "", Change("model_number", f"{where}有一句报了数字，没有用：{text}")
+    return text, None
+
+
+def check_consolidation(
+    proposal: ConsolidationProposal,
+    *,
+    sources: Container[int],
+    settled: Container[int],
+    kp_ids: Container[str],
+) -> tuple[ConsolidationProposal, list[Change]]:
+    """记忆管理员一周一次的巩固。
+
+    一条结论只能从还没合并的观察里来：sources 只认清单里的编号，一条都对不上就不写。
+    能收回的旧结论只能是这个学生自己的。知识点编号不在清单里的，当作关于学生整体的。
+    评判学生的句子和模型报的数字不写进记忆。
+    """
+    changes: list[Change] = []
+    kept: list[MemoryMerge] = []
+    same = True
+    for merge in proposal.conclusions:
+        text, change = safe_sentence(merge.text, "长期结论")
+        if change is not None:
+            changes.append(change)
+            same = False
+            continue
+        if not text:
+            same = same and not merge.text
+            continue
+        used = list(dict.fromkeys(number for number in merge.sources if number in sources))
+        if not used:
+            changes.append(Change("no_source", f"这条结论在观察里找不到依据，没有写入：{text}"))
+            same = False
+            continue
+        kp_id = merge.kp_id if merge.kp_id in kp_ids else ""
+        if kp_id != merge.kp_id:
+            changes.append(
+                Change("unknown_kp", "结论里填了不在清单里的知识点编号，已当作关于学生整体")
+            )
+        if (text, used, kp_id) != (merge.text, merge.sources, merge.kp_id):
+            merge = merge.model_copy(update={"text": text, "sources": used, "kp_id": kp_id})
+            same = False
+        kept.append(merge)
+    gone = list(dict.fromkeys(number for number in proposal.settled if number in settled))
+    if gone != proposal.settled:
+        changes.append(Change("not_own", "要收回的结论里有不是这个学生的，已忽略"))
+    note, change = safe_sentence(proposal.note, "小结")
+    if change is not None:
+        changes.append(change)
+    if same and gone == proposal.settled and note == proposal.note:
+        return proposal, changes
+    return proposal.model_copy(update={"conclusions": kept, "settled": gone, "note": note}), changes
+
+
+def valid_box(box: object) -> bool:
+    """题目框是不是四个 0 到 1000 的整数，左上在右下之前。"""
+    return (
+        isinstance(box, list)
+        and len(box) == 4
+        and all(isinstance(number, int) for number in box)
+        and 0 <= box[0] < box[2] <= 1000
+        and 0 <= box[1] < box[3] <= 1000
+    )
+
+
+def teacher_mark(mark: str, *, score_full: float | None, score_got: float | None) -> str:
+    """老师留在卷面上的记号和得分，读出来是哪一种对错。认不出来的返回 none，由人来看。"""
+    text = mark.strip()
+    if score_full is not None and score_got is not None and score_full > 0:
+        if score_got >= score_full:
+            return "correct"
+        if score_got <= 0:
+            return "wrong"
+        return "partial"
+    if any(word in text for word in ("✗", "×", "x", "X", "叉", "错")):
+        return "wrong"
+    if any(word in text for word in ("半", "部分")):
+        return "partial"
+    if any(word in text for word in ("✓", "√", "勾", "对", "满分")):
+        return "correct"
+    if any(word in text for word in ("空白", "没做", "未做", "未答")):
+        return "blank"
+    return "none"
+
+
+def letter_run(text: str) -> frozenset[str]:
+    """一段文字里最先出现的一组选项字母，例如“选 B”取 {B}、“AC”取 {A, C}。没有就返回空集。"""
+    match = re.search(r"(?<![A-Za-z])([A-H]{1,4})(?![a-z])", text)
+    return frozenset(match[1]) if match else frozenset()
+
+
+def choice_verdict(student_answer: str, final_answer: str) -> str:
+    """选择题，学生选的字母和参考答案的字母比。只报同一个字母或不是；读不出字母返回空。"""
+    chosen, answer = letter_run(student_answer), letter_run(final_answer)
+    if not chosen or not answer:
+        return ""
+    return "correct" if chosen == answer else "wrong"
+
+
+# ---------- 课外探索 ----------
+
+FACT_VERDICTS = ("ok", "wrong", "unsure")
+# 兴趣和小结里不评掌握：正确率、得分、“掌握了”这类话不记。数字本身可以有，数学离不开数。
+_RATING = re.compile(r"[%％‰]|正确率|准确率|做对率|掌握|得分|评分|学会了|听懂了|理解到位|已经会")
+REASON_CHARS = 80  # 给孩子看的推荐理由最多这么长
+
+
+def _clip_reason(reason: str) -> str:
+    """推荐理由太长的，只留前面说得完的整句。孩子看的是一句话，不是一段。"""
+    if len(reason) <= REASON_CHARS:
+        return reason
+    cut = max(reason.rfind(mark, 0, REASON_CHARS) for mark in "。！？；")
+    if cut < 0:
+        return reason[:REASON_CHARS].rstrip("，、；") + "……"
+    return reason[:cut].rstrip("；;，、 ") + "。"
+
+
+RECOMMEND_MAX = 3
+DIGEST_KINDS = ("article", "video", "simulation")
+_INTEREST_MAX = 4
+
+
+def _same_claim(left: str, right: str) -> bool:
+    """验题员照抄的那一句和原来的那一句是不是同一句：去掉空白和标点后比，差不多像也算。"""
+
+    def plain(text: str) -> str:
+        return re.sub(r"[\s，。、；：！？“”‘’（）()《》,.;:!?\"']+", "", text)
+
+    mine, theirs = plain(left), plain(right)
+    if not mine or not theirs:
+        return False
+    return mine == theirs or mine in theirs or theirs in mine or similarity(mine, theirs) >= 0.6
+
+
+def check_facts(proposal: FactCheck, *, claims: Sequence[str]) -> tuple[FactCheck, list[Change]]:
+    """验题员核对事实的提议。每一句都要有说法；没说的、说法不认识的，都按“拿不准”算，不猜。"""
+    checks: list[FactVerdict] = []
+    changes: list[Change] = []
+    for claim in claims:
+        found = next((row for row in proposal.checks if _same_claim(row.claim, claim)), None)
+        verdict = found.verdict.strip().lower() if found is not None else ""
+        if found is None:
+            changes.append(
+                Change("fact_unchecked", f"验题员没说“{claim[:30]}”这一条对不对；按拿不准算")
+            )
+            checks.append(FactVerdict(claim=claim, verdict="unsure"))
+        elif verdict not in FACT_VERDICTS:
+            changes.append(
+                Change(
+                    "fact_verdict",
+                    f"验题员对“{claim[:30]}”的说法不认识（{verdict[:10]}）；按拿不准算",
+                )
+            )
+            checks.append(FactVerdict(claim=claim, verdict="unsure", note=found.note[:200]))
+        else:
+            checks.append(FactVerdict(claim=claim, verdict=verdict, note=found.note[:200]))
+    return FactCheck(checks=checks), changes
+
+
+def check_recommendation(
+    proposal: Recommendation, *, library: Sequence[Any]
+) -> tuple[Recommendation, list[Change]]:
+    """推荐员挑的东西只能是清单里有的。编号、链接、授权标签照库里的写，不信模型抄的。"""
+    by_id = {row.id: row for row in library}
+    changes: list[Change] = []
+    kept: list[RecommendedItem] = []
+    for item in proposal.items:
+        row = by_id.get(item.id)
+        if row is None and item.title.strip():
+            # 没写编号或者写错了：标题正好对得上一条的，算它。
+            same = [
+                key for key, value in by_id.items() if value.title.strip() == item.title.strip()
+            ]
+            row = by_id[same[0]] if len(same) == 1 else None
+        if row is None:
+            changes.append(
+                Change("recommend_unknown", f"推荐了清单里没有的“{item.title[:30]}”，没有给学生")
+            )
+            continue
+        if any(existing.id == row.id for existing in kept):
+            changes.append(Change("recommend_twice", f"《{row.title[:30]}》推荐了两遍，只留一条"))
+            continue
+        reason = item.reason.strip()
+        if not reason:
+            changes.append(
+                Change("recommend_reason", f"推荐《{row.title[:30]}》没写理由，补了一句")
+            )
+            reason = "和你最近在聊、在练的有关"
+        short = _clip_reason(reason)
+        if short != reason:
+            changes.append(
+                Change(
+                    "recommend_reason_long", f"《{row.title[:30]}》的推荐理由太长，只留了前面整句"
+                )
+            )
+            reason = short
+        fixed = RecommendedItem(
+            id=row.id,
+            title=row.title,
+            url=row.url,
+            reason=reason,
+            kp_ids=list(row.kp_ids),
+            license_tag=row.license_tag,
+        )
+        if fixed != item:
+            changes.append(
+                Change("recommend_copied", f"《{row.title[:30]}》的编号、链接、授权标签照库里的写")
+            )
+        kept.append(fixed)
+    if len(kept) > RECOMMEND_MAX:
+        changes.append(
+            Change("recommend_too_many", f"推荐了 {len(kept)} 条，最多 {RECOMMEND_MAX} 条")
+        )
+        kept = kept[:RECOMMEND_MAX]
+    return Recommendation(items=kept, note=proposal.note.strip()[:300]), changes
+
+
+def check_extension_digest(
+    proposal: ExtensionDigest, *, kp_ids: Container[str]
+) -> tuple[ExtensionDigest, list[Change]]:
+    """一条材料的摘要：知识点只认清单里有的，最多 3 个；年级只认 6 到 12；类型只认三种。"""
+    changes: list[Change] = []
+    known = [kp_id for kp_id in dict.fromkeys(proposal.kp_ids) if kp_id in kp_ids][:3]
+    if known != proposal.kp_ids:
+        changes.append(Change("digest_kps", "摘要里挂的知识点有清单里没有的或者多了，去掉了"))
+    grades = sorted({grade for grade in proposal.suitable_grades if grade in range(6, 13)})
+    if grades != proposal.suitable_grades:
+        changes.append(Change("digest_grades", "适合的年级里有不对的，去掉了"))
+    kind = proposal.kind.strip().lower()
+    if kind not in DIGEST_KINDS:
+        if kind:
+            changes.append(Change("digest_kind", f"材料的类型“{kind[:10]}”不认识，按文章算"))
+        kind = "article"
+    return ExtensionDigest(
+        summary=proposal.summary.strip()[:300], kp_ids=known, suitable_grades=grades, kind=kind
+    ), changes
+
+
+def check_explore_note(proposal: ExploreNote) -> tuple[ExploreNote, list[Change]]:
+    """探索聊完记的东西：不评掌握（正确率、得分、“掌握了”），最多四条兴趣，每条一句话。"""
+    changes: list[Change] = []
+    interests: list[str] = []
+    for note in proposal.interests:
+        text = " ".join(note.split())[:120]
+        if not text or text in interests:
+            continue
+        if _RATING.search(text):
+            changes.append(
+                Change("interest_rating", "兴趣里在评掌握（正确率、得分、掌握了）；这一条不记")
+            )
+            continue
+        interests.append(text)
+    if len(interests) > _INTEREST_MAX:
+        changes.append(
+            Change("interest_too_many", f"兴趣写了 {len(interests)} 条，最多记 {_INTEREST_MAX} 条")
+        )
+        interests = interests[:_INTEREST_MAX]
+    summary = " ".join(proposal.summary.split())[:300]
+    if _RATING.search(summary):
+        changes.append(
+            Change("interest_summary_rating", "小结里在评掌握；这段不记，换成一句中性的话")
+        )
+        summary = "聊了聊他提出的这个问题。"
+    return ExploreNote(summary=summary, interests=interests), changes

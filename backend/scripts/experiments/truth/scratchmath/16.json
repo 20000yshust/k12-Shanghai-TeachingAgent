@@ -1,0 +1,14 @@
+{
+ "question": "化简：[−2a²(x+y)³] · [3a³ · b(x+y)²]",
+ "correct_answer": "−6a⁵b(x+y)⁵",
+ "lines": [
+  {"text": "−2a²(x+y)³ · 3a³ · b(x+y)²", "ok": true, "why": "照抄原式，对的"},
+  {"text": "−6a⁵(x+y)⁵", "ok": false, "why": "系数和指数都对，但漏掉了因式 b"}
+ ],
+ "first_error_line": 2,
+ "error": "系数相乘、同底数幂相加都对，只是把因式 b 丢了，结果应是 −6a⁵b(x+y)⁵。",
+ "final_in_work": "−6a⁵(x+y)⁵",
+ "final_correct": false,
+ "type": "operation",
+ "notes": "数据集标的是誊抄错误。"
+}

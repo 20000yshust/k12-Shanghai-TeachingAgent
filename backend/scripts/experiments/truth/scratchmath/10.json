@@ -1,0 +1,23 @@
+{
+ "question": "方程组 {x − 2y = −k − 4；x + y = 2k − 1} 的解满足 x 是非负数，y 是正数，则 k 的最小整数值是____",
+ "correct_answer": "2",
+ "lines": [
+  {"text": "x = 2y − k − 4", "ok": true},
+  {"text": "2y − k − 4 + y = 2k − 1", "ok": true},
+  {"text": "3y = 2k − 1 + 4 + k", "ok": true},
+  {"text": "3y = 3k + 3", "ok": true},
+  {"text": "y = k + 1", "ok": true},
+  {"text": "x = 2(k+1) − k − 4", "ok": true},
+  {"text": "x = 2k + 2 − k − 4", "ok": true},
+  {"text": "x = k − 2", "ok": true},
+  {"text": "k − 2 ≥ 0，k + 1 > 0", "ok": true},
+  {"text": "k ≥ 2，k > −1", "ok": true},
+  {"text": "−1 < k ≤ 2", "ok": false, "why": "两个条件要同时满足，应取 k ≥ 2；把大于等于写反成了小于等于"}
+ ],
+ "first_error_line": 11,
+ "error": "用 k 表示 x、y，再列不等式，全都对。最后把 k ≥ 2 和 k > −1 合并时写成了 −1 < k ≤ 2，方向反了，应是 k ≥ 2，最小整数是 2。",
+ "final_in_work": "0",
+ "final_correct": false,
+ "type": "concept",
+ "notes": "解不等式组时取解集的方法错了（同大应取大）。"
+}

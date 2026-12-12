@@ -1,0 +1,561 @@
+import { useEffect, useState, type CSSProperties } from "react";
+import { api, describeError } from "../api";
+import { day, moment } from "../labels";
+import type {
+  Profile,
+  ProfileFacet,
+  ProfileMilestone,
+  ProfileSubjectScore,
+  Student,
+} from "../types";
+
+// 曲线上画出来的分数线：几分往上算哪一档。
+const GOALS: [number, string][] = [
+  [35, "打基础"],
+  [60, "扎实"],
+  [75, "良好"],
+  [85, "优秀"],
+  [95, "清北线"],
+];
+// 纵轴画到 30–102：分最低是 35（识记档稳了），不留一大截空白的。
+const LOWEST = 30;
+const HIGHEST = 102;
+// 里程碑里还没拿到的，最多先亮几个。
+const WAITING_SHOWN = 3;
+
+const CURVE_NOTE =
+  "每个点是那一天过完时的分，只用那天以前做过的题算。后来测到新的知识点，平均分会跟着变：那是摸清了底，不全是进步或者退步。";
+
+const ABOUT =
+  "满分 100 分是清北水平，比考试的 100 分难得多：60 分是考试的及格线，85 分是优秀，95 分往上才是清北水平。练完一次、录一份做过的卷子，这里自己会更新。";
+
+const scoreWord = (score: number) => score.toFixed(1);
+
+/** 涨了、落了，还是没变。 */
+function moved(amount: number): string {
+  if (amount > 0) return `涨了 ${amount} 分`;
+  if (amount < 0) return `落了 ${-amount} 分`;
+  return "没有变化";
+}
+
+/** 增长曲线：每过完一天的分，连起来。 */
+function Curve({
+  points,
+  marks,
+}: {
+  points: Profile["curve"];
+  marks: Profile["marks"];
+}) {
+  const width = 760;
+  const height = 250;
+  const left = 62;
+  const right = 18;
+  const top = 18;
+  const bottom = 30;
+  const toTime = (value: string) => new Date(`${value}T00:00:00`).getTime();
+  const first = toTime(points[0].day);
+  const last = toTime(points[points.length - 1].day);
+  const span = last - first;
+  const single = span === 0;
+  const x = (value: string) =>
+    single
+      ? left + (width - left - right) / 2
+      : left + ((toTime(value) - first) / span) * (width - left - right);
+  const y = (score: number) =>
+    top + (1 - (score - LOWEST) / (HIGHEST - LOWEST)) * (height - top - bottom);
+  const floor = y(LOWEST);
+  const line = points
+    .map((point) => `${x(point.day)},${y(point.score)}`)
+    .join(" ");
+  const area = `${line} ${x(points[points.length - 1].day)},${floor} ${x(points[0].day)},${floor}`;
+  // 日子写在两头，中间再匀出几个。
+  const ticks = Array.from(
+    new Set(
+      [0, 0.25, 0.5, 0.75, 1].map((share) =>
+        Math.round(share * (points.length - 1)),
+      ),
+    ),
+  );
+  return (
+    <svg
+      className="curve"
+      viewBox={`0 0 ${width} ${height}`}
+      role="img"
+      aria-label="增长曲线"
+    >
+      {GOALS.map(([score, name]) => (
+        <g key={score}>
+          <line
+            className={score >= 95 ? "curve-goal top" : "curve-goal"}
+            x1={left}
+            y1={y(score)}
+            x2={width - right}
+            y2={y(score)}
+          />
+          <text
+            className="curve-label"
+            x={left - 8}
+            y={y(score)}
+            textAnchor="end"
+            dominantBaseline="middle"
+          >
+            {name} {score}
+          </text>
+        </g>
+      ))}
+      {marks.map(
+        (mark) =>
+          mark.day >= points[0].day &&
+          mark.day <= points[points.length - 1].day && (
+            <g key={`${mark.day}-${mark.label}`}>
+              <line
+                className="curve-mark"
+                x1={x(mark.day)}
+                y1={top}
+                x2={x(mark.day)}
+                y2={floor}
+              />
+              <text
+                className="curve-label"
+                x={x(mark.day)}
+                y={top - 6}
+                textAnchor="middle"
+              >
+                {mark.label}
+              </text>
+            </g>
+          ),
+      )}
+      <polygon className="curve-area" points={area} />
+      {points.length > 1 && <polyline className="curve-line" points={line} />}
+      {points.map((point) => (
+        <circle
+          key={point.day}
+          className={point.carried ? "curve-dot carried" : "curve-dot"}
+          cx={x(point.day)}
+          cy={y(point.score)}
+          r={4.5}
+        >
+          <title>
+            {point.carried
+              ? `${day(point.day)}：这些天没练，还是 ${scoreWord(point.score)} 分`
+              : `${day(point.day)}：${scoreWord(point.score)} 分`}
+          </title>
+        </circle>
+      ))}
+      {ticks.map((index) => (
+        <text
+          key={index}
+          className="curve-label"
+          x={x(points[index].day)}
+          y={height - 8}
+          textAnchor="end"
+        >
+          {day(points[index].day)}
+        </text>
+      ))}
+    </svg>
+  );
+}
+
+/** 能力六边形。还看不出来的那条边画到圆心，标成灰色。 */
+function Radar({ facets }: { facets: ProfileFacet[] }) {
+  const size = 340;
+  const middle = size / 2;
+  const radius = 96;
+  const angle = (index: number) =>
+    -Math.PI / 2 + (index * 2 * Math.PI) / facets.length;
+  const at = (index: number, share: number): [number, number] => [
+    middle + Math.cos(angle(index)) * radius * share,
+    middle + Math.sin(angle(index)) * radius * share,
+  ];
+  const ring = (share: number) =>
+    facets.map((_, index) => at(index, share).join(",")).join(" ");
+  const shape = facets
+    .map((facet, index) => at(index, (facet.value ?? 0) / 100).join(","))
+    .join(" ");
+  return (
+    <svg
+      className="radar"
+      viewBox={`0 0 ${size} ${size}`}
+      role="img"
+      aria-label="能力六边形"
+    >
+      {[0.25, 0.5, 0.75, 1].map((share) => (
+        <polygon key={share} className="radar-ring" points={ring(share)} />
+      ))}
+      {facets.map((facet, index) => {
+        const [x, y] = at(index, 1);
+        return (
+          <line
+            key={facet.id}
+            className="radar-axis"
+            x1={middle}
+            y1={middle}
+            x2={x}
+            y2={y}
+          />
+        );
+      })}
+      <polygon className="radar-shape" points={shape} />
+      {facets.map((facet, index) => {
+        const [x, y] = at(index, (facet.value ?? 0) / 100);
+        return (
+          <circle
+            key={facet.id}
+            className={facet.value === null ? "radar-dot unknown" : "radar-dot"}
+            cx={x}
+            cy={y}
+            r={4}
+          >
+            <title>
+              {`${facet.name}：${facet.value === null ? "还看不出来" : `${facet.value} 分`}`}
+            </title>
+          </circle>
+        );
+      })}
+      {facets.map((facet, index) => {
+        const [x, y] = at(index, 1.2);
+        const turn = Math.cos(angle(index));
+        return (
+          <text
+            key={facet.id}
+            className={
+              facet.value === null ? "radar-label unknown" : "radar-label"
+            }
+            x={x}
+            y={y}
+            textAnchor={turn > 0.2 ? "start" : turn < -0.2 ? "end" : "middle"}
+            dominantBaseline="middle"
+          >
+            {facet.name} {facet.value ?? "—"}
+          </text>
+        );
+      })}
+    </svg>
+  );
+}
+
+function Milestones({ rows }: { rows: ProfileMilestone[] }) {
+  const earned = rows.filter((row) => row.earned !== null);
+  const waiting = rows.filter((row) => row.earned === null);
+  const shown = waiting.slice(0, WAITING_SHOWN);
+  return (
+    <div className="stack compact">
+      {earned.length === 0 && (
+        <p className="muted small">还没有拿到。练完第一次，第一个就到手了。</p>
+      )}
+      <div className="row wrap">
+        {earned.map((row) => (
+          <span
+            key={row.id}
+            className="badge ok"
+            title={`${day(row.earned ?? "")}拿到`}
+          >
+            {row.icon} {row.name}
+          </span>
+        ))}
+        {shown.map((row) => (
+          <span key={row.id} className="badge muted" title={row.note}>
+            {row.icon} {row.name}
+            {row.progress ? ` ${row.progress[0]}/${row.progress[1]}` : ""}
+          </span>
+        ))}
+        {waiting.length > shown.length && (
+          <span className="muted small">
+            还有 {waiting.length - shown.length} 个没亮出来
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** 学科画像：一科现在什么水平（满分 100 是清北水平）、能力六边形、增长曲线。
+ * 练完一次、录完一份卷子，再打开就是新的。 */
+export default function ProfilePanel({
+  student,
+  subjects,
+  ready,
+  subject,
+  onSubject,
+  onClose,
+}: {
+  student: Student;
+  /** 这个孩子学的每一科。每一科的分还没读出来之前，score 是空的。 */
+  subjects: ProfileSubjectScore[];
+  /** 每一科的分读出来了没有。没读出来之前不说“还没练”。 */
+  ready: boolean;
+  subject: string;
+  onSubject: (subject: string) => void;
+  onClose: () => void;
+}) {
+  const [loaded, setLoaded] = useState<{
+    subject: string;
+    data: Profile;
+  } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    api.students
+      .profile(student.id, subject)
+      .then((data) => {
+        if (cancelled) return;
+        setLoaded({ subject, data });
+        setError(null);
+      })
+      .catch((reason) => {
+        if (!cancelled) setError(describeError(reason));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [student.id, subject]);
+
+  const data = loaded?.subject === subject ? loaded.data : null;
+  const growth = data?.growth ?? null;
+  const lift = (data?.moves ?? []).reduce((sum, row) => sum + row.lift, 0);
+
+  return (
+    <section
+      className="card profile"
+      style={{ "--tint": student.theme_color } as CSSProperties}
+    >
+      <div className="row between wrap">
+        <div>
+          <h2>
+            {student.name}的学科画像：{data?.subject_name ?? ""}
+          </h2>
+          <p className="muted small">{ABOUT}</p>
+        </div>
+        <button type="button" className="button ghost" onClick={onClose}>
+          先收起
+        </button>
+      </div>
+
+      <div className="row wrap">
+        {subjects.map((row) => (
+          <button
+            key={row.subject}
+            type="button"
+            className={row.subject === subject ? "chip selected" : "chip"}
+            onClick={() => onSubject(row.subject)}
+          >
+            {row.name}
+            <strong>
+              {row.score !== null
+                ? ` ${scoreWord(row.score)}`
+                : ready
+                  ? " 还没练"
+                  : ""}
+            </strong>
+          </button>
+        ))}
+      </div>
+
+      {error && <p className="banner danger">{error}</p>}
+      {!data && !error && <p className="muted">正在按记录算……</p>}
+      {data && data.score === null && (
+        <>
+          <p className="banner info">
+            这一科还没有记录。练完一次练习，或者录一份做过的卷子，画像就有了。
+          </p>
+          <HowItWorks scale={data.scale} />
+        </>
+      )}
+      {data && data.score !== null && data.band && (
+        <>
+          <div className="profile-top">
+            <div className="profile-score">
+              <p className="profile-number">
+                {scoreWord(data.score)}
+                <small>/100</small>
+              </p>
+              <div className="row wrap">
+                <span className="badge primary">{data.band.name}</span>
+                {data.fresh && (
+                  <span
+                    className="badge muted"
+                    title="练过的还少，多练几次分数才准"
+                  >
+                    初步
+                  </span>
+                )}
+              </div>
+              <p>{data.band.note}。</p>
+              {data.band.next ? (
+                <p>
+                  {`离“${data.band.next.name}”还差 `}
+                  <strong>{data.band.next.gap} 分</strong>。
+                </p>
+              ) : (
+                <p>已经在最高一档了。</p>
+              )}
+              {growth && (
+                <p className="muted">
+                  {`${day(growth.first_day)}测到的 ${growth.kps} 个知识点，到现在${moved(growth.gain)}。`}
+                  {growth.more > 0 &&
+                    `后来又测到 ${growth.more} 个，所以现在是 ${scoreWord(data.score)} 分。`}
+                  {growth.gain_28 !== null &&
+                    growth.gain_28 !== growth.gain &&
+                    `近四周${moved(growth.gain_28)}。`}
+                </p>
+              )}
+            </div>
+            <Radar facets={data.facets} />
+            <ul className="profile-legend">
+              {data.facets.map((facet) => (
+                <li key={facet.id} title={facet.note}>
+                  <strong>
+                    {facet.name}{" "}
+                    <span className={facet.value === null ? "muted" : ""}>
+                      {facet.value === null ? "—" : facet.value}
+                    </span>
+                  </strong>
+                  <span className="muted small">{facet.note}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          <div>
+            <h3>增长曲线</h3>
+            <p className="muted small">
+              {CURVE_NOTE}
+              {data.curve.length <= 1 && " 才练了一天，多练几天才连得成线。"}
+            </p>
+            <Curve points={data.curve} marks={data.marks} />
+          </div>
+
+          <div className="profile-grid">
+            <div>
+              <h3>哪块强、哪块弱</h3>
+              {data.strands.map((row) => (
+                <div key={row.name} className="profile-bar">
+                  <div className="row between">
+                    <span>{row.name}</span>
+                    <span className="muted small">
+                      {scoreWord(row.score)} 分 · {row.kps} 个知识点
+                    </span>
+                  </div>
+                  <div className="bar">
+                    <span
+                      style={{
+                        width: `${((row.score - LOWEST) / (100 - LOWEST)) * 100}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div>
+              <h3>提分最快的地方</h3>
+              {data.moves.length === 0 && (
+                <p className="muted small">练过的都接近本年级的最高档了。</p>
+              )}
+              <ol className="profile-moves">
+                {data.moves.map((row) => (
+                  <li key={row.kp_id}>
+                    <strong>{row.name}</strong>{" "}
+                    <span className="badge muted">{row.status_word}</span>
+                    <br />
+                    <span className="muted small">
+                      {`现在 ${scoreWord(row.score)} 分，练到 ${row.target} 分${
+                        row.status_word === "稳"
+                          ? "（再上一个台阶）"
+                          : "（练稳）"
+                      }：这一科大约涨 ${row.lift} 分`}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+              {data.moves.length > 1 && (
+                <p className="muted small">
+                  这几个都练上去，大约一共涨 {lift.toFixed(1)} 分。
+                </p>
+              )}
+            </div>
+            <div>
+              <h3>里程碑</h3>
+              <Milestones rows={data.milestones} />
+            </div>
+          </div>
+
+          {data.notes.length > 0 && (
+            <div>
+              <h3>教练的观察</h3>
+              <ul className="profile-notes">
+                {data.notes.map((note) => (
+                  <li key={note.id}>
+                    <span className="badge muted">{note.kind_word}</span>{" "}
+                    {note.kp_names.length > 0 && (
+                      <span className="muted small">
+                        {note.kp_names.join("、")}：
+                      </span>
+                    )}
+                    {note.text}
+                  </li>
+                ))}
+              </ul>
+              <p className="muted small">
+                觉得哪条不对，到“教练对我的了解”里改或者收起来。
+              </p>
+            </div>
+          )}
+
+          <p className="muted small">
+            {`到现在练了 ${data.facts.sessions} 回、${data.facts.minutes} 分钟、${data.facts.items} 道题，测到 ${data.coverage.inside} 个知识点（${data.coverage.scope_word}一共 ${data.coverage.scope} 个，${data.coverage.percent}%）。没测到的还不算，测到了分数才准。`}
+            {data.facts.skipped > 0 &&
+              `另有 ${data.facts.skipped} 道题没交就过去了（空着交、看了解答或者换掉了），不算在分里。`}
+            {`上次有记录：${data.facts.updated_at ? moment(data.facts.updated_at) : "—"}。`}
+          </p>
+          <HowItWorks scale={data.scale} />
+        </>
+      )}
+    </section>
+  );
+}
+
+/** 这个 100 分是怎么算的。给家长和孩子都讲得通。 */
+function HowItWorks({
+  scale,
+}: {
+  scale: { tier: number; word: string; score: number }[];
+}) {
+  return (
+    <details className="profile-how">
+      <summary>这个分是怎么算的</summary>
+      <p>
+        每个练过的知识点都有一段“掌握度”，是按每一道题的对错、第几档、用没用提示一点一点累加出来的。
+        稳做哪一档的题，就折成哪一档的分；一科的分是所有练过的知识点的平均。
+      </p>
+      <p>
+        每个知识点的分先按做过几道题打折：只做过一道的只算一半，两道算三分之二，做得越多越接近记录算出来的分。
+        所以刚练不久分数偏低是正常的，多练几道自己会上来。尺子和考试对齐：中档题稳了只是及格线上一点，较难的题稳了才是良好。
+      </p>
+      <table className="data">
+        <thead>
+          <tr>
+            <th>稳做哪一档的题</th>
+            <th>折成多少分</th>
+          </tr>
+        </thead>
+        <tbody>
+          {scale.map((row) => (
+            <tr key={row.tier}>
+              <td>
+                第 {row.tier} 档 · {row.word}
+              </td>
+              <td>{row.score}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="muted small">
+        能力六边形里，准确、独立、挑战、稳定看的是做题；坚持、好奇看的是平常怎么学。
+        画像不存分数，每次打开都按记录重新算一遍。
+      </p>
+    </details>
+  );
+}
