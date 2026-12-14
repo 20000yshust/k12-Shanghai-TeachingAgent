@@ -16,6 +16,17 @@ export function useBoot(): Boot | null {
   return boot;
 }
 
+/** 哪些功能开着。启动信息还没读到的时候一律算开着，免得入口闪一下才消失。
+ *  没登记的编号也算开着：代码里写错了编号，不该把东西藏起来。 */
+export function useFeatures(): (feature: string) => boolean {
+  const boot = useBoot();
+  return useCallback(
+    (feature: string) =>
+      boot?.features?.find((row) => row.id === feature)?.on ?? true,
+    [boot],
+  );
+}
+
 /** 各科的分档。同一个号在各科说的题不一样（数学的“压轴”和英语的“压轴”）：按学科取，不知道学科就用第一科的。 */
 export function useTierNames(): (subject?: string | null) => Tier[] {
   const boot = useBoot();

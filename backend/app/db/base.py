@@ -12,6 +12,15 @@ class Base(DeclarativeBase):
     pass
 
 
+# 同时最多开这么多条连接（常驻的加临时借的）。出一张卷子几十道一起出，
+# 每一道在等模型回话的时候都占着一条（见 harness/worksheets.py 的 PARALLEL）：
+# 要给它们留够，再给页面的请求留一截。
+# SQLAlchemy 默认是 5 加 10：多出来的那一道在事件循环上干等连接（默认等 30 秒），整个应用跟着卡住，
+# 实测 25 道的模拟卷每 30 秒才动一下。tests/test_mocks.py 盯着这两个数和 PARALLEL 的关系。
+POOL_SIZE = 40
+POOL_OVERFLOW = 20
+
+
 class Database:
     def __init__(self, engine: Engine) -> None:
         self.engine = engine
@@ -20,7 +29,12 @@ class Database:
     @classmethod
     def sqlite(cls, path: Path) -> Database:
         path.parent.mkdir(parents=True, exist_ok=True)
-        engine = create_engine(f"sqlite:///{path}", connect_args={"check_same_thread": False})
+        engine = create_engine(
+            f"sqlite:///{path}",
+            connect_args={"check_same_thread": False},
+            pool_size=POOL_SIZE,
+            max_overflow=POOL_OVERFLOW,
+        )
 
         @event.listens_for(engine, "connect")
         def _set_pragmas(dbapi_conn, _record) -> None:

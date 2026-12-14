@@ -5,6 +5,8 @@ import pytest
 from app.agents.roles import (
     DEFAULT_THINKING,
     DIAGNOSER,
+    DRAFT,
+    DRAFTSMAN,
     GRADER,
     GUIDE,
     JUDGE,
@@ -15,14 +17,17 @@ from app.agents.roles import (
     SETTER,
     TAGGER,
     THINKING_BY_ROLE,
+    THINKING_BY_TASK,
     TUTOR,
     VERIFIER,
     RoleRequest,
+    RoleSpec,
     answer_check_request,
     call_role,
     coach_request,
     diagnosis_request,
     draft_request,
+    draftsman_request,
     grading_request,
     guide_request,
     normalise_grading,
@@ -39,6 +44,8 @@ from app.agents.roles import (
 )
 from app.agents.schemas import GradingResult
 from app.grades import grade_label
+from app.harness import qtypes
+from app.harness.qtypes import Form
 from app.llm.images import image_part
 from app.llm.mock import MockProvider
 from app.llm.scripted import ScriptedProvider
@@ -77,6 +84,7 @@ def every_request() -> list[tuple[str, RoleRequest]]:
         ),
         (SETTER, draft_request(PACK, knowledge_point="一元一次方程", grade_label=SIXTH, tier=2)),
         (VERIFIER, verification_request(PACK, stem="解方程 $x+1=2$", grade_label=SIXTH)),
+        (DRAFTSMAN, draftsman_request(PACK, stem="如图，AB=AC", solution="作高", need="both")),
         (
             VERIFIER,
             review_request(
@@ -134,7 +142,8 @@ def test_every_request_opens_with_that_roles_own_prompt(role, sent):
 
 
 def test_every_role_with_a_thinking_level_sends_a_request():
-    assert set(THINKING_BY_ROLE) == {spec.name for spec in ROLES.values()}
+    # 画图员不在 ROLES 里：它只有一种事，和“解题员”那些一样单独列着。
+    assert set(THINKING_BY_ROLE) == {spec.name for spec in ROLES.values()} | {DRAFT.name}
     assert set(THINKING_BY_ROLE) == {role for role, _ in every_request()}
 
 
@@ -146,21 +155,46 @@ async def test_every_role_is_called_with_its_own_thinking_level_and_logged_under
     provider = LoggingProvider(ThinkingSpy(), recorder)
     value = await call_role(provider, sent, student_id=3)
     assert isinstance(value, sent.spec.schema)
-    assert provider.thinking_seen == [thinking_for(role)]
+    assert provider.thinking_seen == [thinking_for(role, sent.spec.id)]
     context = recorder.records[0].context
     assert (context.purpose, context.role, context.student_id) == (sent.spec.purpose, role, 3)
 
 
 def test_each_role_gets_its_own_thinking_effort():
-    # 判断类的角色要准，用最高档；教练每轮都要回话，用中档；录入员是认字，用低档。
+    # 教练每轮都要回话，用中档；录入员是认字，用低档。
     assert thinking_for(TUTOR) == Thinking(enabled=True, effort="medium")
     assert thinking_for(READER) == Thinking(enabled=True, effort="low")
     assert thinking_for(RECOMMENDER) == Thinking(enabled=True, effort="medium")
     # 向导答的是“这个怎么用”：答错了家长白忙一场，也要准。
-    for precise in (TAGGER, SETTER, VERIFIER, GRADER, MEMORY_KEEPER, DIAGNOSER, GUIDE):
+    for precise in (TAGGER, GRADER, MEMORY_KEEPER, DIAGNOSER, GUIDE, VERIFIER):
         assert thinking_for(precise) == Thinking(enabled=True, effort="high")
     # 没有单独配置的角色用默认强度。
     assert thinking_for("旁白") == DEFAULT_THINKING
+
+
+def test_drafting_and_checking_drafts_think_less_but_solving_the_childs_own_question_does_not():
+    """出题这条线（出题、给出题员的题把关）降到中档，省 token；孩子拍来的题照旧用最高档。"""
+    medium = Thinking(enabled=True, effort="medium")
+    high = Thinking(enabled=True, effort="high")
+    assert thinking_for(SETTER, "setter") == medium
+    assert thinking_for(VERIFIER, "verifier") == medium
+    assert thinking_for(VERIFIER, "review") == medium
+    # 验题员是同一个岗位：解学生拍来的题、核对教练说的事实，想的一样深，没有跟着降。
+    assert thinking_for(VERIFIER, "solver") == high
+    assert thinking_for(VERIFIER, "fact_check") == high
+    # 读题、挂知识点、批改也没有跟着降。
+    assert thinking_for(READER, "reader") == Thinking(enabled=True, effort="low")
+    for role, task in ((TAGGER, "tagger"), (GRADER, "grader")):
+        assert thinking_for(role, task) == high
+
+
+def test_only_tasks_that_exist_can_have_their_own_thinking_level():
+    """按事配的强度要是写错了编号，就永远不会生效，也没人发现：编号必须是真有的事。"""
+    import app.agents.roles as module
+
+    known = {spec.id for spec in ROLES.values()}
+    known |= {spec.id for spec in vars(module).values() if isinstance(spec, RoleSpec)}
+    assert set(THINKING_BY_TASK) <= known
 
 
 def test_grader_sees_the_work_but_not_the_student_profile():
@@ -273,6 +307,63 @@ def test_the_setter_is_told_the_tier_and_what_not_to_repeat():
     assert "- 解方程 $x-3=0$" in text
 
 
+def test_the_setter_is_told_what_the_child_likes_only_to_pick_a_setting():
+    """他喜欢的球队、感兴趣的事给出题员看，只管题目的情境和选材；没有就不出这一段。"""
+    plain = user_text(
+        draft_request(PACK, knowledge_point="一元一次方程", grade_label=SIXTH, tier=2)
+    )
+    assert "这个孩子感兴趣的" not in plain
+    liked = user_text(
+        draft_request(
+            PACK,
+            knowledge_point="一元一次方程",
+            grade_label=SIXTH,
+            tier=2,
+            flavour="喜欢足球，支持申花",
+        )
+    )
+    assert "## 这个孩子感兴趣的（只用来说定题目的情境和选材，不管考什么、出多难）" in liked
+    assert "喜欢足球，支持申花" in liked and "用不上不勉强" in liked
+
+
+def test_short_answer_types_are_told_what_a_hard_question_means_for_them():
+    """真实模型试出来的：不说清楚，第 5 档的选择、填空会被验题员嫌“没分小问”而打回。"""
+    asked = user_text(
+        draft_request(
+            PACK,
+            knowledge_point="一元一次方程",
+            grade_label=SIXTH,
+            tier=5,
+            form=Form(qtype=qtypes.CHOICE),
+        )
+    )
+    assert "这一道是选择题，只答一个短答案，不分小问" in asked
+    checked = user_text(
+        verification_request(
+            PACK, stem="下列说法正确的是（　）", grade_label=SIXTH, tier=5, qtype=qtypes.FILL
+        )
+    )
+    assert "这一道是填空题，只答一个短答案" in checked and "“多个小问”对它不适用" in checked
+    # 解答题可以分小问，用不着另说。
+    solve = user_text(
+        draft_request(
+            PACK,
+            knowledge_point="一元一次方程",
+            grade_label=SIXTH,
+            tier=5,
+            form=Form(qtype=qtypes.SOLVE),
+        )
+    )
+    assert "不分小问" not in solve
+    assert "不分小问" not in user_text(
+        verification_request(PACK, stem="解方程", grade_label=SIXTH, tier=5, qtype=qtypes.SOLVE)
+    )
+    # 没说档位（不出题、只解题的时候）就不提档位怎么对照。
+    assert "不分小问" not in user_text(
+        verification_request(PACK, stem="解方程", grade_label=SIXTH, qtype=qtypes.CHOICE)
+    )
+
+
 async def test_a_broken_model_reply_surfaces_as_an_error_to_the_caller():
     provider = ScriptedProvider(["我不知道"])
     with pytest.raises(Exception, match="GradingResult"):
@@ -307,3 +398,10 @@ class ThinkingSpy(MockProvider):
         return await super().chat(
             messages, temperature=temperature, max_tokens=max_tokens, json_format=json_format
         )
+
+
+def test_locating_a_question_on_a_paper_does_not_think():
+    """录卷时定题框是照着刻度读数，不用想。真实模型对照过：不思考输出少五十多倍，还更准
+    （见 THINKING_BY_TASK 里的注）。整页读卷照旧要想一想版面。"""
+    assert thinking_for(READER, "paper_locator") == Thinking(enabled=False, effort="low")
+    assert thinking_for(READER, "paper_reader") == Thinking(enabled=True, effort="low")

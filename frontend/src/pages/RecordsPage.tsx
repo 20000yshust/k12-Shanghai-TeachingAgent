@@ -21,10 +21,9 @@ const TABS: [Tab, string][] = [
   ["questions", "题库抽检"],
 ];
 
-/** 从别的页面带 ?tab= 过来，直接落在那一栏上。 */
-function firstTab(params: URLSearchParams): Tab {
-  const wanted = params.get("tab");
-  return TABS.some(([key]) => key === wanted) ? (wanted as Tab) : "pending";
+/** 这一页自己那几栏记在 ?list= 上（?tab= 是外层“概览 / 待处理”用的）：从别的页面带着过来，直接落在那一栏上。 */
+function firstTab(wanted: string | null): Tab {
+  return TABS.find(([key]) => key === wanted)?.[0] ?? "pending";
 }
 
 // 公共库：谁都能练的；private：只留在某个孩子自己题库里的。
@@ -85,8 +84,15 @@ const PURPOSES: Record<string, string> = {
 };
 
 export default function RecordsPage() {
-  const [params] = useSearchParams();
-  const [tab, setTab] = useState<Tab>(() => firstTab(params));
+  const [params, setParams] = useSearchParams();
+  // 开着哪一栏照地址走，不另记一份：从别的页面带着 ?list= 过来就落在那一栏上，换了栏地址也跟着变。
+  const tab = firstTab(params.get("list"));
+  // 换栏只改 ?list=，地址上别的参数（外层开着哪一栏）留着；也不另占一格来历，按“后退”直接回到上一页。
+  function pick(next: Tab) {
+    const nextParams = new URLSearchParams(params);
+    nextParams.set("list", next);
+    setParams(nextParams, { replace: true });
+  }
 
   return (
     <>
@@ -100,7 +106,7 @@ export default function RecordsPage() {
             key={key}
             type="button"
             className={tab === key ? "selected" : ""}
-            onClick={() => setTab(key)}
+            onClick={() => pick(key)}
           >
             {label}
           </button>
@@ -374,7 +380,7 @@ function Questions() {
   const boot = useBoot();
   const { students } = useStudent();
   const tiers: Tier[] = boot?.subjects[0]?.difficulty_tiers ?? [];
-  // 题库里五科的题都有：档位的名字照每道题自己的学科说。
+  // 题库里各科的题都有：档位的名字照每道题自己的学科说。
   const tiersOf = useTierNames();
   const [subject, setSubject] = useState("");
   const [status, setStatus] = useState("active");

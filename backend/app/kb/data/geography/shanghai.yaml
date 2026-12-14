@@ -1,0 +1,270 @@
+# 上海 地理 知识库初稿
+#
+# 这是初稿，请对着课本目录校对（知识地图页可以逐条改名、改要求）。来源和假定见下面的 sources、edition_note。
+# - 一章一条到几条知识点，一条知识点管一章里的一到两节。
+# - level（要求到什么程度）和 cap（这个知识点最高练到第几档）是初判，不是课程标准原文。
+#   档位：1 识记，2 直接应用，3 综合应用，4 变式迁移，5 压轴，6 拔高拓展（竞赛入门、自招、强基风格）。
+# - 整体按拔高定位：每个知识点在每一年级的上限都开到拔高拓展（第 6 档），上限不卡人；
+#   觉得哪个太深，在知识地图里把它的“最高练到第几档”调低，或者把这一条的 cap 写小。
+# - 编号里的四位：前两位是这一章在这个年级里排第几，不是课本上的章号；后两位是知识点在这一章里的次序。
+# - 这个学科 6、7 年级开，初二、初三不开，高一再开（6、7、10）。年级不必连着。高二、高三复习用高一的。
+
+subject: geography
+code: G
+unit: 章
+region: 上海
+textbook: "初中照人教版的单元写（上海初中的分册待核）；高中是中国地图出版社、中华地图学社版：必修第一、二册，选择性必修1 至 3"
+edition_note: >
+  上海初中地理在六、七年级开，初二、初三不开，所以数据文件里没有 8、9 年级；这里把世界地理放在六年级、中国地理放在七年级，每章的名称照人教版七、八年级的章节写，是推定的，要对着上海正在用的课本校对。高中按课程标准：必修第一、二册和选择性必修三个模块都放在高一（上海的地理等级考在高一结束前考）。
+sources:
+  - "中国地图出版社、中华地图学社《普通高中教科书·地理》必修第一、二册，选择性必修1 至 3（上海市中小学教学用书目录）"
+  - "普通高中地理课程标准（2017 年版 2020 年修订）、义务教育地理课程标准（2022 年版）：章节和模块的名称"
+
+grades:
+  # ============ 六年级（预备班） ============
+  - grade: 6
+    name: "六年级（预备班）"
+    default_cap: 6
+    chapters:
+      - number: 1
+        name: "地球和地图"
+        volume: "世界地理"
+        strand: "地球与地图"
+        level: 掌握
+        points:
+          - { id: G6-0101, name: "地球的形状与大小、经纬网" }
+          - { id: G6-0102, name: "地图三要素与地形图的判读", requires: [G6-0101] }
+      - number: 2
+        name: "地球的运动"
+        volume: "世界地理"
+        strand: "地球与地图"
+        level: 掌握
+        points:
+          - { id: G6-0201, name: "地球的自转" }
+          - { id: G6-0202, name: "地球的公转", requires: [G6-0201] }
+      - number: 3
+        name: "世界地理概况"
+        volume: "世界地理"
+        strand: "世界地理"
+        level: 掌握
+        points:
+          - { id: G6-0301, name: "大洲与大洋" }
+          - { id: G6-0302, name: "天气与气候" }
+          - { id: G6-0303, name: "气温与降水的分布", requires: [G6-0302] }
+          - { id: G6-0304, name: "居民、聚落与发展合作" }
+      - number: 4
+        name: "亚洲和我们邻近的地区和国家"
+        volume: "世界地理"
+        strand: "世界地理"
+        level: 掌握
+        points:
+          - { id: G6-0401, name: "亚洲的自然环境与人文环境", requires: [G6-0301] }
+          - { id: G6-0402, name: "东亚与东南亚", requires: [G6-0401] }
+          - { id: G6-0403, name: "南亚与西亚", requires: [G6-0401] }
+          - { id: G6-0404, name: "欧洲西部、撒哈拉以南非洲与极地地区", requires: [G6-0303] }
+  # ============ 七年级（初一） ============
+  - grade: 7
+    name: "七年级（初一）"
+    default_cap: 6
+    chapters:
+      - number: 1
+        name: "中国的疆域与人口"
+        volume: "中国地理"
+        strand: "中国地理"
+        level: 掌握
+        points:
+          - { id: G7-0101, name: "疆域与行政区划" }
+          - { id: G7-0102, name: "人口与民族", requires: [G7-0101] }
+      - number: 2
+        name: "中国的自然环境"
+        volume: "中国地理"
+        strand: "中国地理"
+        level: 掌握
+        points:
+          - { id: G7-0201, name: "地形和地势" }
+          - { id: G7-0202, name: "气候", requires: [G7-0201] }
+          - { id: G7-0203, name: "河流和湖泊", requires: [G7-0201, G7-0202] }
+          - { id: G7-0204, name: "自然灾害", requires: [G7-0202] }
+      - number: 3
+        name: "中国的自然资源与经济"
+        volume: "中国地理"
+        strand: "中国地理"
+        level: 掌握
+        points:
+          - { id: G7-0301, name: "自然资源的基本特征" }
+          - { id: G7-0302, name: "土地资源与农业", requires: [G7-0201] }
+          - { id: G7-0303, name: "工业的分布与发展", requires: [G7-0301] }
+          - { id: G7-0304, name: "交通运输" }
+      - number: 4
+        name: "中国的地理差异"
+        volume: "中国地理"
+        strand: "中国地理"
+        level: 掌握
+        points:
+          - { id: G7-0401, name: "秦岭—淮河一线", requires: [G7-0202] }
+          - { id: G7-0402, name: "北方地区和南方地区", requires: [G7-0401] }
+          - { id: G7-0403, name: "西北地区和青藏地区", requires: [G7-0402] }
+      - number: 5
+        name: "乡土地理"
+        volume: "中国地理"
+        strand: "中国地理"
+        level: 掌握
+        points:
+          - { id: G7-0501, name: "上海的自然条件", requires: [G7-0201] }
+          - { id: G7-0502, name: "上海的城市与产业发展", requires: [G7-0501] }
+  # ============ 十年级（高一） ============
+  - grade: 10
+    name: "十年级（高一）"
+    default_cap: 6
+    chapters:
+      - number: 1
+        name: "宇宙中的地球"
+        volume: "必修第一册"
+        strand: "自然地理"
+        level: 掌握
+        points:
+          - { id: G10-0101, name: "地球的宇宙环境与太阳对地球的影响" }
+          - { id: G10-0102, name: "地球的历史与圈层结构" }
+      - number: 2
+        name: "地球上的大气"
+        volume: "必修第一册"
+        strand: "自然地理"
+        level: 掌握
+        points:
+          - { id: G10-0201, name: "大气的组成和垂直分层" }
+          - { id: G10-0202, name: "大气受热过程和大气运动", requires: [G10-0201] }
+      - number: 3
+        name: "地球上的水"
+        volume: "必修第一册"
+        strand: "自然地理"
+        level: 掌握
+        points:
+          - { id: G10-0301, name: "水循环" }
+          - { id: G10-0302, name: "海水的性质和运动", requires: [G10-0301] }
+          - { id: G10-0303, name: "海—气相互作用", requires: [G10-0302] }
+      - number: 4
+        name: "地貌、植被与土壤"
+        volume: "必修第一册"
+        strand: "自然地理"
+        level: 掌握
+        points:
+          - { id: G10-0401, name: "常见地貌类型与地貌的观察" }
+          - { id: G10-0402, name: "植被与土壤", requires: [G10-0401] }
+      - number: 5
+        name: "自然灾害与地理信息技术"
+        volume: "必修第一册"
+        strand: "自然地理"
+        level: 掌握
+        points:
+          - { id: G10-0501, name: "气象灾害与地质灾害", requires: [G10-0202] }
+          - { id: G10-0502, name: "防灾减灾与地理信息技术", requires: [G10-0501] }
+      - number: 6
+        name: "人口"
+        volume: "必修第二册"
+        strand: "人文地理"
+        level: 掌握
+        points:
+          - { id: G10-0601, name: "人口分布与人口迁移" }
+          - { id: G10-0602, name: "人口容量", requires: [G10-0601] }
+      - number: 7
+        name: "乡村和城镇"
+        volume: "必修第二册"
+        strand: "人文地理"
+        level: 掌握
+        points:
+          - { id: G10-0701, name: "乡村和城镇的空间结构" }
+          - { id: G10-0702, name: "地域文化与城乡景观", requires: [G10-0701] }
+          - { id: G10-0703, name: "城镇化", requires: [G10-0701] }
+      - number: 8
+        name: "产业区位因素"
+        volume: "必修第二册"
+        strand: "人文地理"
+        level: 掌握
+        points:
+          - { id: G10-0801, name: "农业区位因素及其变化" }
+          - { id: G10-0802, name: "工业区位因素及其变化", requires: [G10-0801] }
+          - { id: G10-0803, name: "服务业区位因素及其变化", requires: [G10-0802] }
+      - number: 9
+        name: "交通运输布局与区域发展"
+        volume: "必修第二册"
+        strand: "人文地理"
+        level: 掌握
+        points:
+          - { id: G10-0901, name: "区域发展对交通运输布局的影响" }
+          - { id: G10-0902, name: "交通运输布局对区域发展的影响", requires: [G10-0901] }
+      - number: 10
+        name: "环境与发展"
+        volume: "必修第二册"
+        strand: "人文地理"
+        level: 掌握
+        points:
+          - { id: G10-1001, name: "人类面临的主要环境问题" }
+          - { id: G10-1002, name: "可持续发展与中国国家发展战略", requires: [G10-1001] }
+      - number: 11
+        name: "地球运动的意义"
+        volume: "选择性必修1 自然地理基础"
+        strand: "自然地理"
+        level: 掌握
+        points:
+          - { id: G10-1101, name: "昼夜交替与时差、太阳高度的变化", requires: [G6-0201, G6-0202] }
+          - { id: G10-1102, name: "气压带和风带", requires: [G10-1101, G10-0202] }
+      - number: 12
+        name: "地表形态的塑造"
+        volume: "选择性必修1 自然地理基础"
+        strand: "自然地理"
+        level: 掌握
+        points:
+          - { id: G10-1201, name: "塑造地表形态的力量" }
+          - { id: G10-1202, name: "构造地貌与河流地貌", requires: [G10-1201] }
+      - number: 13
+        name: "水的运动"
+        volume: "选择性必修1 自然地理基础"
+        strand: "自然地理"
+        level: 掌握
+        points:
+          - { id: G10-1301, name: "陆地水体及其相互关系", requires: [G10-0301] }
+          - { id: G10-1302, name: "洋流", requires: [G10-0302] }
+      - number: 14
+        name: "自然环境的整体性与差异性"
+        volume: "选择性必修1 自然地理基础"
+        strand: "自然地理"
+        level: 掌握
+        points:
+          - { id: G10-1401, name: "自然环境的整体性" }
+          - { id: G10-1402, name: "自然环境的地域分异规律", requires: [G10-1401] }
+      - number: 15
+        name: "区域与区域发展"
+        volume: "选择性必修2 区域发展"
+        strand: "区域发展"
+        level: 掌握
+        points:
+          - { id: G10-1501, name: "区域的认识和区域的发展" }
+          - { id: G10-1502, name: "生态脆弱区的发展", requires: [G10-1501] }
+          - { id: G10-1503, name: "资源枯竭型城市的转型", requires: [G10-1501] }
+      - number: 16
+        name: "城市、产业与区域发展"
+        volume: "选择性必修2 区域发展"
+        strand: "区域发展"
+        level: 掌握
+        points:
+          - { id: G10-1601, name: "城市的辐射功能" }
+          - { id: G10-1602, name: "地区产业结构变化", requires: [G10-1601] }
+      - number: 17
+        name: "区际联系与区域协调发展"
+        volume: "选择性必修2 区域发展"
+        strand: "区域发展"
+        level: 掌握
+        points:
+          - { id: G10-1701, name: "流域内部的协作发展" }
+          - { id: G10-1702, name: "资源跨区域调配", requires: [G10-1701] }
+          - { id: G10-1703, name: "产业转移与国际合作", requires: [G10-1602] }
+      - number: 18
+        name: "资源、环境与国家安全"
+        volume: "选择性必修3 资源、环境与国家安全"
+        strand: "资源与国家安全"
+        level: 掌握
+        points:
+          - { id: G10-1801, name: "自然资源与人类活动" }
+          - { id: G10-1802, name: "自然环境与国家安全", requires: [G10-1801] }
+          - { id: G10-1803, name: "资源安全和环境安全对国家安全的影响", requires: [G10-1802] }
+          - { id: G10-1804, name: "保障资源、环境领域的国家安全", requires: [G10-1803] }

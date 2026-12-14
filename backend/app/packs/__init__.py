@@ -14,6 +14,8 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, Field, PrivateAttr
 
+from app.files import files_in
+
 PACKS_DIR = Path(__file__).resolve().parent
 SUBJECTS_DIR = PACKS_DIR / "subjects"
 # 各科共用的提示词。学科特有的说法（公式怎么写、有哪些题型）在学科包的 notes 里，填进去。
@@ -74,7 +76,8 @@ class SubjectPack(BaseModel):
     error_types: list[ErrorType] = Field(min_length=1)
     grading: GradingConfig
     interaction: list[str] = []
-    memory_item_types: list[str] = []
+    # 写小结时值得多看一眼的地方（各科不一样），填进记忆管理员的提示词。
+    memory_guide: list[str] = []
     # 难度取向，填进教练的岗位说明。这个应用按拔高定位，给学有余力的学生用。
     orientation: str = ""
     explore: ExploreStyle = ExploreStyle()
@@ -156,14 +159,14 @@ def load_subject_pack(subject_id: str) -> SubjectPack:
 
 def prompt_keys() -> list[str]:
     """各科共用的提示词有哪些。"""
-    return sorted(path.stem for path in SHARED_PROMPTS.glob("*.md"))
+    return sorted(path.stem for path in files_in(SHARED_PROMPTS, "*.md"))
 
 
 def list_subject_packs() -> list[str]:
     return sorted(
-        entry.name
-        for entry in SUBJECTS_DIR.iterdir()
-        if entry.is_dir() and (entry / "pack.yaml").is_file() and not entry.name.startswith("_")
+        path.parent.name
+        for path in files_in(SUBJECTS_DIR, "*/pack.yaml")
+        if not path.parent.name.startswith("_")
     )
 
 
@@ -176,6 +179,7 @@ class StageConfig(BaseModel):
     id: str
     name: str
     grades: list[int]
+    # 排计划用的量：一次练习按多久排题、一天按多久排。不是时长上限，练超了不拦。
     session_minutes: MinutesRange
     daily_limit_minutes: int
     parent_involvement: str
@@ -184,8 +188,12 @@ class StageConfig(BaseModel):
     tone: str
     rhythm: str = ""
     interaction: str = ""
-    explore_minutes: int = 10  # 一次课外探索最多聊多久
     explore_style: str = ""  # 这个学段探索时怎么带，填进教练的岗位说明
+    # 画像分的尺子怎么叫：满分是哪个水平、85 分叫什么、95 分那条线叫什么。
+    # 高中说清北，初中说竞赛拓展。
+    scale_top: str = "清北水平"
+    scale_excellent: str = "优秀"
+    scale_line: str = "清北线"
 
 
 @cache

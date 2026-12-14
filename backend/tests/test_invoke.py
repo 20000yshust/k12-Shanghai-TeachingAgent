@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 
 import pytest
@@ -14,11 +15,13 @@ from app.harness.invoke import (
     BACKOFF_SECONDS,
     FAILED,
     FALLBACK,
+    RATE_LIMIT_WAITS,
     REWRITTEN,
     RUNNING,
     Change,
     Fallback,
     InMemoryDecisionLog,
+    at_work,
     invoke,
     to_row,
 )
@@ -194,3 +197,63 @@ async def test_a_log_row_is_plain_data_that_can_be_stored():
     assert isinstance(outcome.value, SessionSummary)
     row = to_row(log.entries[0])
     assert json.loads(json.dumps(row, default=str))["role"] == "记忆管理员"
+
+
+def crowded() -> LLMError:
+    return LLMError("模型接口限流，请稍后再试（429）", retryable=True, status=429)
+
+
+async def test_a_rate_limit_is_waited_out_patiently_instead_of_falling_back_at_once():
+    """限流和别的出错不一样：接口的并发上限跟账号余额挂钩，挤到了要多等几回。
+
+    放弃得太快，孩子看到的就是兜底的话，比多等几秒糟得多。
+    """
+    log, sleep = InMemoryDecisionLog(), SleepSpy()
+    outcome = await invoke(
+        ScriptedProvider([COACH_OK], errors=[crowded(), crowded(), crowded(), None]),
+        ask_coach(),
+        student_id=7,
+        log=log,
+        sleep=sleep,
+        fallback=COACH_FALLBACK,
+    )
+
+    assert outcome.value.reply == "先看看已知条件。" and not outcome.used_fallback
+    assert sleep.waited == [1, 2, 4] and log.entries[0].attempts == 4
+
+
+async def test_when_waiting_out_a_rate_limit_fails_the_fallback_takes_over():
+    log, sleep = InMemoryDecisionLog(), SleepSpy()
+    provider = ScriptedProvider([COACH_OK], errors=[crowded()] * 8)
+    outcome = await invoke(
+        provider, ask_coach(), student_id=7, log=log, sleep=sleep, fallback=COACH_FALLBACK
+    )
+
+    assert outcome.used_fallback
+    assert sleep.waited == list(RATE_LIMIT_WAITS)  # 一共等 15 秒
+    assert log.entries[0].attempts == len(RATE_LIMIT_WAITS) + 1
+
+
+async def test_a_call_that_belongs_to_a_practice_shows_who_is_working_on_it():
+    """界面轮询时拿这个显示“进行到哪一步了”：挂在练习上的调用才算，调用完了就撤。"""
+    entered, let_go = asyncio.Event(), asyncio.Event()
+
+    class Held(ScriptedProvider):
+        async def chat(self, messages, **options):
+            entered.set()
+            await let_go.wait()
+            return await super().chat(messages, **options)
+
+    provider = Held([COACH_OK])
+    waiting = asyncio.create_task(
+        invoke(provider, ask_coach(), student_id=7, session_id=12, sleep=SleepSpy())
+    )
+    await entered.wait()
+    assert at_work(12) == [{"role": "教练", "task": "tutor", "count": 1}]
+
+    let_go.set()
+    await waiting
+    assert at_work(12) == []
+    # 不挂在练习上的调用（练习卷、后台备题）不显示：没人盯着屏幕等它。
+    await invoke(ScriptedProvider([COACH_OK]), ask_coach(), student_id=7, sleep=SleepSpy())
+    assert at_work(12) == []

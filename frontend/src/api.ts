@@ -11,6 +11,11 @@ import type {
   Combo,
   ConfirmationRow,
   DecisionPage,
+  ExamCatalogue,
+  ExamCut,
+  ExamDraft,
+  ExamPaper,
+  ExamPatterns,
   ExploreTopic,
   ExtensionItem,
   ExtensionItemInput,
@@ -23,16 +28,22 @@ import type {
   KpMeta,
   LlmSettings,
   LlmSettingsInput,
+  MemoryEditInput,
   MemoryInput,
+  MemoryItem,
   MemoryPage,
   MistakeBook,
   MistakeEntry,
+  MockForm,
+  MockRow,
+  MockView,
   MistakeStatus,
   OnboardingView,
   PageColumn,
   PageGuides,
   PaperResolveInput,
   PaperReview,
+  PapersOverview,
   PaperSummary,
   PaperView,
   ParentOverview,
@@ -139,7 +150,7 @@ export const api = {
     /** 学科画像：这个孩子学的每一科各多少分。 */
     profileOverview: (id: number) =>
       request<ProfileOverview>(`/students/${id}/profile`),
-    /** 学科画像：一科现在什么水平（满分 100 是清北水平）。 */
+    /** 学科画像：一科现在什么水平（满分 100 是这个学段拔高拓展的水平）。 */
     profile: (id: number, subject: string) =>
       request<Profile>(`/students/${id}/profile${query({ subject })}`),
     /** 推荐几组可以搭在一起练组合题的知识点。不说学科就是孩子学的第一科。 */
@@ -150,6 +161,8 @@ export const api = {
     settings: () => request<LlmSettings>("/settings/llm"),
     saveSettings: (input: LlmSettingsInput) =>
       send<LlmSettings>("PUT", "/settings/llm", input),
+    saveKey: (api_key: string) =>
+      send<LlmSettings>("PUT", "/settings/llm/key", { api_key }),
     reload: () => send<LlmSettings>("POST", "/settings/llm/reload"),
     probe: () => send<Capabilities>("POST", "/llm/probe"),
     test: () => send<TestChat>("POST", "/llm/test"),
@@ -209,15 +222,31 @@ export const api = {
     read: (studentId: number) =>
       request<MemoryPage>(`/students/${studentId}/memory`),
     add: (input: MemoryInput) => send<{ id: number }>("POST", "/memory", input),
-    edit: (id: number, text: string) =>
-      send<{ id: number; text: string }>("PATCH", `/memory/${id}`, { text }),
+    edit: (id: number, input: MemoryEditInput) =>
+      send<MemoryItem>("PATCH", `/memory/${id}`, input),
     remove: (id: number) =>
       request<void>(`/memory/${id}`, { method: "DELETE" }),
+    /** 恢复一条收起来的：重新带给教练。 */
+    restore: (id: number) => send<MemoryItem>("POST", `/memory/${id}/restore`),
   },
   sessions: {
     history: (studentId: number) =>
       request<SessionInfo[]>(`/sessions${query({ student_id: studentId })}`),
     view: (id: number) => request<SessionView>(`/sessions/${id}`),
+    /** 练习页报一声“孩子还在”：有效作答时长只在报“还在”的那几段里计。回的是练习现在的状态。 */
+    present: (id: number, active = true) =>
+      send<SessionView>("POST", `/sessions/${id}/presence`, { active }),
+    /** 离开练习页、页面切到后台：报一声“走了”。这时页面可能正在关，让浏览器替我们发完。 */
+    leave: (id: number) =>
+      fetch(`/api/sessions/${id}/presence`, {
+        method: "POST",
+        keepalive: true,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ active: false }),
+      }).then(
+        () => undefined,
+        () => undefined,
+      ),
     start: (input: {
       student_id: number;
       kp_id?: string;
@@ -242,8 +271,6 @@ export const api = {
     end: (id: number) => send<SessionView>("POST", `/sessions/${id}/end`, {}),
     resume: (id: number) =>
       send<SessionView>("POST", `/sessions/${id}/resume`, {}),
-    tick: (id: number) =>
-      send<SessionView>("POST", `/sessions/${id}/actions`, { action: "tick" }),
     feedback: (id: number, input: { rating: number; note: string }) =>
       send<{ ok: boolean }>("POST", `/sessions/${id}/feedback`, input),
   },
@@ -311,6 +338,11 @@ export const api = {
   papers: {
     list: (studentId: number) =>
       request<PaperSummary[]>(`/papers${query({ student_id: studentId })}`),
+    /** 试卷页最上面那块：要家长动手的卷子、各科到现在的状况、每一次考试。 */
+    overview: (studentId: number) =>
+      request<PapersOverview>(
+        `/papers/overview${query({ student_id: studentId })}`,
+      ),
     create: (input: {
       student_id: number;
       artifact_ids: number[];
@@ -343,6 +375,9 @@ export const api = {
     ) => send<PaperView>("PATCH", `/papers/${id}/items/${itemId}`, input),
     intake: (id: number, fresh = false) =>
       send<PaperView>("POST", `/papers/${id}/intake`, { fresh }),
+    /** 让验题员解一道题的参考解答（老师判对、录卷时先没解的）。 */
+    solve: (id: number, itemId: number) =>
+      send<PaperView>("POST", `/papers/${id}/items/${itemId}/solve`),
     remove: (id: number) =>
       request<void>(`/papers/${id}`, { method: "DELETE" }),
     guides: (id: number, page: number) =>
@@ -475,10 +510,65 @@ export const api = {
       send<WorksheetView>("POST", `/worksheets/${id}/resume`, {}),
     remove: (id: number) => send<void>("DELETE", `/worksheets/${id}`),
   },
+  mocks: {
+    /** 开一场之前看的：卷子长什么样、能考哪些章、大概多久多少钱。 */
+    form: (studentId: number, subject = "math") =>
+      request<MockForm>(
+        `/mocks/form${query({ student_id: studentId, subject })}`,
+      ),
+    /** 一个孩子的模拟考试，新开的在前。 */
+    list: (studentId: number, subject = "") =>
+      request<MockRow[]>(`/mocks${query({ student_id: studentId, subject })}`),
+    /** 开一场模拟考试。题目后台出，拿着编号来看卷子。 */
+    create: (input: {
+      student_id: number;
+      subject: string;
+      /** 考哪几章（章的名字）；一个都不给就是全部。 */
+      chapters: string[];
+      /** 拔高：每一道都高一档。 */
+      stretch: boolean;
+      /** 押题卷：每一道考什么按真题的排法定，题目照旧新出。 */
+      predict: boolean;
+    }) => send<MockView>("POST", "/mocks", input),
+    get: (id: number) => request<MockView>(`/mocks/${id}`),
+    /** 不要这场考试了：卷子和出题的安排一起删，出好的题留在题库里。 */
+    remove: (id: number) => send<void>("DELETE", `/mocks/${id}`),
+  },
+  exams: {
+    /** 题库里有哪些科、哪些年的卷子；家长自己收来的卷子放哪。 */
+    catalogue: () => request<ExamCatalogue>("/exams/catalogue"),
+    /** 题库里的一份卷子。 */
+    paper: (subject: string, stage: string, year: number, season = "") =>
+      request<ExamPaper>(
+        `/exams/paper${query({ subject, stage, year, season })}`,
+      ),
+    /** 这一科考点的频次和历年卷面的排法。 */
+    patterns: (subject: string, stage: string) =>
+      request<ExamPatterns>(`/exams/patterns${query({ subject, stage })}`),
+    /** 贴进来的一份卷子切成了什么样。只看，不存。 */
+    split: (draft: ExamDraft) => send<ExamCut>("POST", "/exams/split", draft),
+    /** 切开的卷子存进题库。同一年同一科同一份，这份顶替原来的。 */
+    add: (draft: ExamDraft) =>
+      send<{ file: string; paper: ExamPaper }>("POST", "/exams/papers", draft),
+  },
   usage: {
     /** 问怎么用：家长问一句这个应用怎么用。接着上一段问就带上那段对话的编号。 */
     ask: (text: string, threadId = "") =>
       send<AskAnswer>("POST", "/usage/ask", { text, thread_id: threadId }),
+  },
+  mobile: {
+    info: () => request<{ url: string; lan: boolean }>("/mobile/info"),
+    renew: () => send<{ url: string; lan: boolean }>("POST", "/mobile/renew"),
+    inbox: () =>
+      request<{ name: string; url: string; at: number }[]>("/mobile/inbox"),
+    /** 把手机传来的照片取成 File，走原来的上传流程；取走后收件箱里删掉。 */
+    take: async (name: string): Promise<File> => {
+      const response = await fetch(`/api/mobile/inbox/${name}`);
+      if (!response.ok) throw new Error("这张照片取不回来");
+      const blob = await response.blob();
+      await fetch(`/api/mobile/inbox/${name}`, { method: "DELETE" });
+      return new File([blob], name, { type: blob.type || "image/jpeg" });
+    },
   },
   files: {
     upload: (

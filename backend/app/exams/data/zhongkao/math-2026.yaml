@@ -1,0 +1,280 @@
+stage: "中考"
+subject: "math"
+year: 2026
+season: ""
+title: "2026 年上海市初中学业水平考试 数学试卷"
+kind: "公开转录"
+source: "https://www.math.cc/exams/shanghai.html"
+quality: "题目和公式是文字版，从公开转录的网页收来，没有对着原卷逐题核过；图没有收进来，写着“如图”的原题这里没有图。"
+minutes: 100
+total: 150
+complete: true
+sections:
+  - name: "选择题"
+    note: "（本大题共 6 小题，每小题 4 分，满分 24 分）"
+    questions:
+      - number: 1
+        qtype: "choice"
+        score: 4
+        kps: ["无理数"]
+        figure: false
+        stem: |-
+          下列选项中，是无理数的是　（　）
+          A. $\dfrac{5}{7}$
+          B. $4$
+          C. $\sqrt{2}$
+          D. $\sqrt{9}$
+        answer: ""
+        solution: ""
+      - number: 2
+        qtype: "choice"
+        score: 4
+        kps: ["整式", "同类项"]
+        figure: false
+        stem: |-
+          下列选项中，与 $2a^2bc$ 是同类项的是　（　）
+          A. $ab^2c$
+          B. $a^2bc$
+          C. $2abc$
+          D. $2ab^2c$
+        answer: ""
+        solution: ""
+      - number: 3
+        qtype: "choice"
+        score: 4
+        kps: ["一元二次方程", "根的判别式"]
+        figure: false
+        stem: |-
+          下列方程中，没有实数根的是　（　）
+          A. $x^2-2x=0$
+          B. $x^2-2=0$
+          C. $x^2+2x=0$
+          D. $x^2+2=0$
+        answer: ""
+        solution: ""
+      - number: 4
+        qtype: "choice"
+        score: 4
+        kps: ["平均数"]
+        figure: false
+        stem: |-
+          已知一周的周一至周五，某同学的运动时间（单位：min）为 34，28，40，36，32，为了让一周 7 天内的平均活动时间恰好达到 40 min，该同学周六、周日应分别运动（　）min。
+          A. 50，50
+          B. 45，60
+          C. 50，60
+          D. 55，60
+        answer: ""
+        solution: ""
+      - number: 5
+        qtype: "choice"
+        score: 4
+        kps: ["圆与圆的位置关系"]
+        figure: false
+        stem: |-
+          已知 $\odot A$ 的半径为 3，$\odot B$ 的半径为 7，且 $AB=2$，则 $\odot A$ 与 $\odot B$ 位置关系是　（　）
+          A. 内含
+          B. 相交
+          C. 相切
+          D. 相离
+        answer: ""
+        solution: ""
+      - number: 6
+        qtype: "choice"
+        score: 4
+        kps: ["正方形", "轴对称"]
+        figure: true
+        stem: |-
+          如右图，已知边长为 1 的正方形 $ABCD$，点 $E$ 是边 $AB$ 上的一点（不与点 $A$，$B$ 重合），过点 $E$ 作 $EM \parallel BD$，交边 $AD$ 于点 $M$，作点 $E$，$M$ 关于 $BD$ 的对称点 $F$，$G$，连接 $EF$，$MG$ 交 $BD$ 于点 $P$，$H$，现有以下两个命题：①四边形 $EFGM$ 的周长是一个定值；②四边形 $EPHM$ 的周长是一个定值。下列说法中，正确的是　（　）
+          A. ①，②均正确
+          B. ①正确，②错误
+          C. ①错误，②正确
+          D. ①，②均错误
+        answer: ""
+        solution: ""
+  - name: "填空题"
+    note: "（本大题共 11 小题，每小题 4 分，满分 44 分）"
+    questions:
+      - number: 7
+        qtype: "fill"
+        score: 4
+        kps: ["幂的运算"]
+        figure: false
+        stem: |-
+          计算 $(m^2)^4$ 的结果为 ______。
+        answer: ""
+        solution: ""
+      - number: 8
+        qtype: "fill"
+        score: 4
+        kps: ["概率"]
+        figure: false
+        stem: |-
+          在 $1$，$-2$，$-3$，$4$，$5$ 这 5 个数中选一个数，选出的数是正数的概率为 ______。
+        answer: ""
+        solution: ""
+      - number: 9
+        qtype: "fill"
+        score: 4
+        kps: ["无理方程"]
+        figure: false
+        stem: |-
+          方程 $\sqrt{13x-1}=5$ 的解为 ______。
+        answer: ""
+        solution: ""
+      - number: 10
+        qtype: "fill"
+        score: 4
+        kps: ["锐角三角比"]
+        figure: false
+        stem: |-
+          在 $\triangle ABC$ 中，$\angle C=90^\circ$，$AB=10$，$AC=6$，则 $\tan B$ 的值为 ______。
+        answer: ""
+        solution: ""
+      - number: 11
+        qtype: "fill"
+        score: 4
+        kps: ["等腰三角形"]
+        figure: false
+        stem: |-
+          在等腰三角形 $ABC$（$\angle A \ne \angle B$）中，$\angle A=80^\circ$，则 $\angle B$ 的度数为 ______。
+        answer: ""
+        solution: ""
+      - number: 12
+        qtype: "fill"
+        score: 4
+        kps: ["反比例函数"]
+        figure: false
+        stem: |-
+          已知点 $A(m,n)$ 与点 $B(3,4)$ 在反比例函数 $y=\dfrac{k}{x}$ 的图象上，若 $0<m<3$，则 $n$ 的取值范围是 ______。
+        answer: ""
+        solution: ""
+      - number: 13
+        qtype: "fill"
+        score: 4
+        kps: ["向量"]
+        figure: true
+        stem: |-
+          如下图，在正六边形 $ABCDEF$ 中，$\overrightarrow{AF}=\boldsymbol a$，$\overrightarrow{AB}=\boldsymbol b$，用 $\boldsymbol a$，$\boldsymbol b$ 表示 $\overrightarrow{AD}$ 的结果是 ______。
+        answer: ""
+        solution: ""
+      - number: 14
+        qtype: "fill"
+        score: 4
+        kps: ["科学记数法"]
+        figure: false
+        stem: |-
+          某市 2024 年进出口集装箱 $5.15 \times 10^7$ 个，2025 年进出口集装箱 $5.5 \times 10^7$ 个，则 2025 年较 2024 年集装箱的进出口数量增加了 ______（用科学记数法表示）。
+        answer: ""
+        solution: ""
+      - number: 15
+        qtype: "fill"
+        score: 4
+        kps: ["统计", "样本"]
+        figure: true
+        stem: |-
+          某区抽查 300 名学生每周做家务的次数，如下图所示，据此可以推测全区 9 000 名学生每周做家务次数大于 5 的有 ______ 人。
+          | 做家务次数 $x$ | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+          | 人数 | 10 | 10 | 30 | 40 | 60 | 50 | 40 | 30 | 30 |
+        answer: ""
+        solution: ""
+      - number: 16
+        qtype: "fill"
+        score: 4
+        kps: ["梯形", "相似三角形"]
+        figure: true
+        stem: |-
+          如下图，梯形 $ABCD$ 中，$AD \parallel BC$，$EF$ 是梯形的中位线，$P$ 是边 $BC$ 上一点，连接 $AP$，$DP$ 分别交 $EF$ 于点 $M$，$N$，若 $BC=2AD$，$S_{\triangle PMN}=1$，则梯形 $ABCD$ 的面积为 ______。
+        answer: ""
+        solution: ""
+      - number: 17
+        qtype: "fill"
+        score: 4
+        kps: ["旋转"]
+        figure: true
+        stem: |-
+          如下图，在等边 $\triangle ABC$ 中，$D$ 是边 $BC$ 的中点，连接 $AD$，将 $\triangle ABC$ 绕点 $D$ 旋转 $a^\circ$（$0<a<90$），得到 $\triangle A'B'C'$，边 $A'B'$ 交 $AD$ 于点 $P$，当 $A'B' \perp AC$ 时，$\dfrac{AP}{PD}$ 的值为 ______。
+        answer: ""
+        solution: ""
+  - name: "解答题"
+    note: "（本大题共 7 小题，满分 82 分）"
+    questions:
+      - number: 18
+        qtype: "solve"
+        score: 10
+        kps: ["实数的运算", "二次根式"]
+        figure: false
+        stem: |-
+          计算：$\left(-\dfrac{1}{4}\right)^0 + \left|\sqrt{3}-1\right| - \sqrt{48} + \dfrac{4}{\sqrt{3}-1}$。
+        answer: ""
+        solution: ""
+      - number: 19
+        qtype: "solve"
+        score: 10
+        kps: ["高次方程", "方程组"]
+        figure: false
+        stem: |-
+          解方程组：
+          $$\begin{cases} y^2-2x=7, \\ x-y=4. \end{cases}$$
+        answer: ""
+        solution: ""
+      - number: 20
+        qtype: "solve"
+        score: 10
+        kps: ["解直角三角形的应用"]
+        figure: true
+        stem: |-
+          小题 5 分，第（2）小题 5 分）如下图，小明正在确认某一建筑物与栏杆是否安全，栏杆 $AB$ 与建筑物的底端处在同一水平面上，规定建筑物高度 $h$ 与栏杆到建筑物的距离 $d$ 满足 $\dfrac{h}{d}<\dfrac{1}{8}$ 即为安全。
+          （1）当 $d=100$ m 时，$h$ 至少需要小于多少米？
+          （2）若在观测场测得 $AB$ 的长是 $a$，$BC$ 的长为 $b$，在 $B$ 处观测 $C$ 的仰角为 $\theta$，求 $\dfrac{h}{d}$（用含 $a$，$b$，$\theta$ 的代数式表示）。
+        answer: ""
+        solution: ""
+      - number: 21
+        qtype: "solve"
+        score: 12
+        kps: ["一次函数"]
+        figure: false
+        stem: |-
+          小题 6 分，第（2）小题 6 分）某景区通过自动扶梯将游客送往观景台，8:10:00 时第一位游客站上扶梯，8:10:51 时第一位游客到达观景台，此后的游客有序排队入场，每位游客到达时间的间隔为 0.8 s。
+          （1）设到达观景台的游客数为 $x$，时间为 $y$（从 8:10:00 开始计时，单位为 s），请完成表格，并写出 $y$ 关于 $x$ 的函数解析式（不用写定义域）。
+          表 1
+          | $x$ | 1 | 6 |
+          | $y$ |
+          （2）① 请你求出从 8 点 10 分 0 秒整到 8 点 12 分 0 秒整，一共有几位游客到达观景台；
+          ② 请你求出从 8 点 12 分 0 秒整到 8 点 14 分 0 秒整，一共有几位游客到达观景台。
+        answer: ""
+        solution: ""
+      - number: 22
+        qtype: "solve"
+        score: 13
+        kps: ["菱形", "相似三角形"]
+        figure: true
+        stem: |-
+          小题 6 分，第（2）小题 7 分）如下图，菱形 $ABCD$ 中，$E$ 是线段 $CD$ 上的点，连接 $BE$ 交对角线 $AC$ 于点 $F$，且 $\angle FBC=\angle CAB$。
+          （1）如果 $AF=2BF$，求证：$CE=DE$；
+          （2）如果 $\angle ABE$ 的平分线分别交 $AC$，$AD$ 于点 $G$，$H$，求证：$CD \cdot BG=BH \cdot BF$。
+        answer: ""
+        solution: ""
+      - number: 23
+        qtype: "solve"
+        score: 13
+        kps: ["二次函数"]
+        figure: false
+        stem: |-
+          小题 5 分，第（2）小题 8 分）对于函数 $y=ax^2+bx+c$（$a \ne 0$），其图象的对称轴与 $x$ 轴交于点 $A$，将点 $A$ 向右平移一个单位长度得到点 $B$，使点 $C$ 与点 $B$ 的横坐标相等，且点 $C$ 的纵坐标为 $2a$，则称点 $C$ 为抛物线的"派生点"，并且将直线 $AC$ 称为抛物线的"派生直线"。
+          （1）已知函数 $y=2x^2+3$，求该函数的"派生直线"解析式；
+          （2）已知点 $C$ 为某抛物线的"派生点"，点 $P(1,m)$ 和 $Q(7,n)$ 在其"派生直线" $y=2x-6$ 上，且点 $P$ 是该抛物线与"派生直线"的交点，求 $\dfrac{PC}{CQ}$ 的值，并判断点 $Q$ 是否在抛物线上。
+        answer: ""
+        solution: ""
+      - number: 24
+        qtype: "solve"
+        score: 14
+        kps: ["圆"]
+        figure: true
+        stem: |-
+          ① 小题 3 分，第（1）② 小题 5 分，第（2）小题 6 分）在半圆 $AOQ$ 中，点 $O$ 为圆心，线段 $AQ$ 为直径，$B$，$C$ 是半圆上两点，$D$ 是 $\overset{\frown}{AB}$ 上一点，连接 $AB$，$CD$ 交于点 $P$，且 $AB=CD$。
+          （1）如图 1，连接 $OP$。
+          ① 求证：$\angle APO=\angle CPO$；
+          ② 如图 2，连接 $OB$ 交弦 $CD$ 于点 $H$，若 $AQ=4$，$PB=1$，$PO=HO$，求 $PH$ 的长。
+          （2）如图 3，连接 $PQ$，$AC$ 交于点 $E$，线段 $AP$ 上有一点 $F$ 使得 $PF=4AF$，若 $PE=QE$，$\angle PEA=\angle PFQ$，求 $\dfrac{PE}{EA}$ 的值。
+        answer: ""
+        solution: ""

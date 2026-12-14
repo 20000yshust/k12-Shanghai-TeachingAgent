@@ -13,9 +13,17 @@ import pytest
 from PIL import Image
 from sqlalchemy import select, update
 
+from app import dates
 from app.agents.schemas import GradingResult
-from app.db.models import Artifact, ArtifactKind, Mistake, Paper, Review
-from app.harness import coach
+from app.db.models import (
+    Artifact,
+    ArtifactKind,
+    Mistake,
+    Paper,
+    Review,
+    SessionItem,
+)
+from app.harness import coach, pipelines
 from app.harness.pipelines import result_line
 from app.harness.store import create_session, sweep_orphan_uploads
 from app.llm.images import MAX_SIDE
@@ -23,7 +31,7 @@ from app.llm.usage import utcnow
 from app.packs import load_subject_pack
 from app.uploads import UploadError, is_pdf, save_pages
 from tests.test_api_practice import HELLO, KEEP_GOING, SUMMARY, TAG, App, read_stem
-from tests.test_engine import VERIFY, grading_json, js, text_of
+from tests.test_engine import DRAFT, VERIFY, grading_json, js, text_of
 from tests.test_papers import PAGE, WRONG, locate, sheet, tag, verify
 
 KP = "M6-0302"
@@ -557,3 +565,265 @@ def test_a_question_solved_only_after_hints_goes_into_the_mistake_book(app: App)
     app.act(practice_id, action="submit", text="x=3/2")
     app.client.post(f"/api/sessions/{practice_id}/end")
     assert app.view(practice_id)["session"]["summary"]["stats"]["mistakes"] == 1
+
+
+# ---------- 问完一道题之后：去处、再练一道类似的（点了才出题） ----------
+
+NEXT_ONE = js({"reply": "好，这道题就到这里。", "next_action": "next_problem"})
+PROPOSE = js({"reply": "趁热做一道变式题试一试。", "next_action": "try_variant"})
+SOLVED = grading_json(final_correct=True, first=None, steps=(("x=3/2", True, ""),))
+
+
+def bring(app: App, child: int, text: str = "解方程 $2x=3$") -> dict:
+    """打字带一道题来。"""
+    return app.start(child, kp_id="", text=text)
+
+
+def setter_calls(app: App) -> int:
+    return sum(1 for head in systems(app) if "你是出题员" in head)
+
+
+def test_a_question_is_finished_once_the_child_has_seen_the_solution(app: App):
+    child = app.child()["id"]
+    app.script(TAG, VERIFY, HELLO, EXPLAIN, NEXT_ONE)
+    view = bring(app, child)
+    practice_id = view["session"]["id"]
+    # 还在问：不算问完，没有去处，也做不了类似的题。
+    assert (view["item"]["finished"], view["item"]["variant_allowed"]) == (False, False)
+    assert view["session"]["next"] is None
+
+    view = app.act(practice_id, action="view_solution")
+    item = view["item"]
+    assert (item["finished"], item["variant_allowed"], item["solved_alone"]) == (True, True, False)
+    # 记错题不等收尾：现在就在错题本里，排好了五次复习。这一步不调模型。
+    with app.container.db.session() as db:
+        mistake = db.scalars(select(Mistake).where(Mistake.student_id == child)).one()
+        assert mistake.origin == "解题辅导第 1 题"
+        assert len(db.scalars(select(Review).where(Review.mistake_id == mistake.id)).all()) == 5
+    assert setter_calls(app) == 0
+
+    # 问完了，去处跟着来：把这个知识点练熟，再往后学一个要用到它的。没有不稳的先修，就不说先补。
+    steps = view["session"]["next"]
+    assert steps[0] == {
+        "kind": "practise",
+        "kp_id": KP,
+        "name": "一元一次方程及其解法",
+        "why": "这道题考的就是它。还没练过，做几道就熟了",
+        "to": "practice",
+    }
+    assert len(steps) == 2 and (steps[1]["kind"], steps[1]["to"]) == ("later", "map")
+
+    # 学生没点“再练一道类似的”，就不出题：后台没在备题。
+    assert app.container.get_engine()._stock == {}
+    assert setter_calls(app) == 0
+    # 看解答之后的这一轮，教练是讲给他听；讲完他再开口，默认下一步才是“问完了”的说法，
+    # 不是练习里“做对了，下一题升一档”。
+    assert "give_hint" in text_of(app.provider.seen[-1][-1])
+    view = app.act(practice_id, action="say", text="懂了")
+    told = text_of(app.provider.seen[-1][-1])
+    assert "这道题问完了" in told and "下一题调难一档" not in told
+
+    # 收尾：错题只有这一道，不重复记。
+    app.script(SUMMARY)
+    app.client.post(f"/api/sessions/{practice_id}/end")
+    assert app.view(practice_id)["session"]["summary"]["stats"]["mistakes"] == 1
+    with app.container.db.session() as db:
+        assert len(db.scalars(select(Mistake).where(Mistake.student_id == child)).all()) == 1
+
+
+def test_a_similar_question_is_made_only_when_the_child_clicks_for_it(app: App):
+    child = app.child()["id"]
+    done = grading_json(final_correct=True, first=None, steps=(("x=2", True, ""),))
+    app.script(TAG, VERIFY, HELLO, EXPLAIN, DRAFT, VERIFY, HELLO, done, KEEP_GOING, SUMMARY)
+    view = bring(app, child)
+    practice_id = view["session"]["id"]
+    app.act(practice_id, action="view_solution")
+    assert setter_calls(app) == 0
+
+    # 点了才出。出的就是这道错题排着的第一次复习，挪到现在做。
+    view = app.act(practice_id, action="variant")
+    assert setter_calls(app) == 1
+    assert view["item"]["source"] == "review" and view["item"]["status"] == "ready"
+    assert view["item"]["stem"] == "解方程 $3x+1=7$"
+    assert view["item"]["review"]["origin"] == "解题辅导第 1 题"
+    assert view["turns"][-2]["text"] == pipelines.HELP_VARIANT_NOTE
+    # 教练看到的不是“错题复习”，是刚讲过的那道题的变式题：请他自己做，不讲。
+    context = text_of(app.provider.seen[-1][-1])
+    assert "刚讲过的那道题的变式题" in context and "## 这是一道错题复习" not in context
+    assert "请他自己做完、交上来" in context
+
+    # 做出来了：这道类似的题算过关，说的话也不是“复习”的说法。
+    view = app.act(practice_id, action="submit", text="x=2")
+    assert (view["item"]["review"]["passed"], view["item"]["finished"]) == (True, True)
+    assert view["turns"][-2]["text"] == pipelines.HELP_VARIANT_PASSED_NOTE
+    assert "这道类似的题做完了" in text_of(app.provider.seen[-1][-1])
+
+    # 收尾时结算：第一次复习做过了，后面的几次不跟着提前；变式题不再记成一道新错题。
+    app.client.post(f"/api/sessions/{practice_id}/end")
+    stats = app.view(practice_id)["session"]["summary"]["stats"]
+    assert stats["reviews"] == {"passed": 1, "failed": 0} and stats["mistakes"] == 1
+    # 小结里“几道题”说的是他带来问的题：类似的题另算，不混进来。
+    assert (stats["items"], stats["solved"]) == (1, 0)
+    with app.container.db.session() as db:
+        mistake = db.scalars(select(Mistake).where(Mistake.student_id == child)).one()
+        reviews = db.scalars(
+            select(Review).where(Review.mistake_id == mistake.id).order_by(Review.sequence)
+        ).all()
+    assert [row.status for row in reviews] == ["done", "pending", "pending", "pending", "pending"]
+    assert reviews[1].due_day == dates.add_days(dates.today(), 3).isoformat()
+
+
+def test_when_no_similar_question_can_be_made_the_child_redoes_the_original(app: App):
+    child = app.child()["id"]
+    app.script(TAG, VERIFY, HELLO, EXPLAIN, DRAFT, GAVE_UP, DRAFT, GAVE_UP, HELLO)
+    view = bring(app, child)
+    practice_id = view["session"]["id"]
+    app.act(practice_id, action="view_solution")
+    view = app.act(practice_id, action="variant")
+    assert setter_calls(app) == 2  # 出不成，重出一回；再不成就不出了
+    assert view["item"]["source"] == "review" and view["item"]["stem"] == "解方程 $2x=3$"
+    assert view["turns"][-2]["text"] == pipelines.HELP_AGAIN_NOTE
+
+
+def test_the_coach_cannot_decide_for_the_child_to_practise_a_similar_question(app: App):
+    child = app.child()["id"]
+    app.script(TAG, VERIFY, HELLO, EXPLAIN, PROPOSE)
+    view = bring(app, child)
+    practice_id = view["session"]["id"]
+    app.act(practice_id, action="view_solution")
+    # 学生说懂了，教练自作主张要他做变式题：拦下。做不做由学生自己在页面上点。
+    view = app.act(practice_id, action="say", text="懂了，谢谢")
+    assert (view["item"]["source"], view["item"]["position"]) == ("photo", 1)
+    assert "variant_refused" in view["turns"][-1]["meta"]["changed"]
+    assert setter_calls(app) == 0
+    assert "你不用替他定" in text_of(app.provider.seen[-1][-1])
+
+
+def test_a_question_solved_after_a_hint_can_be_practised_again_and_a_clean_one_cannot(app: App):
+    hint = js({"reply": "先把含 x 的项移到一边。", "next_action": "give_hint", "hint_level": 1})
+    helped = app.child("陈舟")["id"]
+    app.script(TAG, VERIFY, HELLO, hint, SOLVED, KEEP_GOING)
+    view = bring(app, helped)
+    practice_id = view["session"]["id"]
+    app.act(practice_id, action="hint", level=1)
+    view = app.act(practice_id, action="submit", text="x=3/2")
+    item = view["item"]
+    assert (item["finished"], item["variant_allowed"], item["solved_alone"]) == (True, True, False)
+    # 批改一出来说话就不一样了：“问完了”，不是“下一题升一档”。
+    assert "这道题问完了" in text_of(app.provider.seen[-1][-1])
+    with app.container.db.session() as db:
+        mistake = db.scalars(select(Mistake).where(Mistake.student_id == helped)).one()
+        assert mistake.student_answer == "x=3/2" and mistake.error_type == "operation"
+
+    # 自己做出来的：问是问完了，可它不在错题本里，也就没有“再练一道”。
+    alone = app.child("陈溪")["id"]
+    app.script(TAG, VERIFY, HELLO, SOLVED, KEEP_GOING)
+    view = bring(app, alone)
+    practice_id = view["session"]["id"]
+    view = app.act(practice_id, action="submit", text="x=3/2")
+    item = view["item"]
+    assert (item["finished"], item["variant_allowed"], item["solved_alone"]) == (True, False, True)
+    with app.container.db.session() as db:
+        assert db.scalars(select(Mistake).where(Mistake.student_id == alone)).all() == []
+
+
+def test_once_the_solution_is_seen_the_key_step_can_be_heard_again(app: App):
+    """问完了还能请教练把关键一步再讲一遍：看过解答，提示就不用再一级一级解锁。"""
+    child = app.child()["id"]
+    again = js({"reply": "关键是两边同除以 2。", "next_action": "give_hint", "hint_level": 3})
+    app.script(TAG, VERIFY, HELLO, EXPLAIN, again)
+    view = bring(app, child)
+    practice_id = view["session"]["id"]
+    assert app.act(practice_id, action="view_solution")["item"]["max_hint_level"] == 0
+    view = app.act(practice_id, action="hint", level=3)
+    item = view["item"]
+    # 直接就是三级，不用先点一、二级；这道题还是问完了的样子。
+    assert (item["max_hint_level"], item["finished"], item["variant_allowed"]) == (3, True, True)
+    assert view["turns"][-2]["text"] == "（你想把关键一步再听一遍）"
+    assert view["turns"][-1]["meta"]["hint_level"] == 3
+    assert "学生点过的提示等级：3" in text_of(app.provider.seen[-1][-1])
+
+
+def test_a_finished_question_can_still_be_done_again_and_handed_in(app: App):
+    """问完了（看过解答）还能把原题自己做一遍交上去：批改照常，错题本里那道补上这一遍的作答。"""
+    child = app.child()["id"]
+    app.script(TAG, VERIFY, HELLO, EXPLAIN, SOLVED, KEEP_GOING)
+    view = bring(app, child)
+    practice_id = view["session"]["id"]
+    app.act(practice_id, action="view_solution")
+    view = app.act(practice_id, action="submit", text="x=3/2")
+    item = view["item"]
+    assert (item["status"], item["grading"]["final_correct"]) == ("graded", True)
+    # 看了解答以后做对的，不算自己独立做出来：错题还在错题本里，过几天换个样子再练一遍。
+    assert (item["finished"], item["solved_alone"], item["variant_allowed"]) == (True, False, True)
+    with app.container.db.session() as db:
+        mistake = db.scalars(select(Mistake).where(Mistake.student_id == child)).one()
+        assert (mistake.student_answer, mistake.error_type) == ("x=3/2", "operation")
+        assert len(db.scalars(select(Review).where(Review.mistake_id == mistake.id)).all()) == 5
+    # 收尾时这一道只算一条错题。
+    app.script(SUMMARY)
+    app.client.post(f"/api/sessions/{practice_id}/end")
+    assert app.view(practice_id)["session"]["summary"]["stats"]["mistakes"] == 1
+
+
+def test_after_an_answer_is_marked_the_question_stays_and_another_one_can_be_asked(app: App):
+    child = app.child()["id"]
+    app.script(TAG, VERIFY, HELLO, grading_json(), KEEP_GOING, TAG, VERIFY, HELLO)
+    view = bring(app, child)
+    practice_id = view["session"]["id"]
+    view = app.act(practice_id, action="submit", text="x=1")
+    # 批改完题目还在（对错、逐步判定都要看得到）。这道题还没问完：没做对，也没看解答。
+    assert (view["item"]["status"], view["item"]["finished"]) == ("graded", False)
+    view = app.act(practice_id, action="next_question")
+    assert (view["item"]["status"], view["item"]["position"]) == ("graded", 1)
+    view = app.act(practice_id, action="add_own_question", text="解方程 $5x=1$")
+    assert (view["item"]["status"], view["item"]["position"]) == ("ready", 2)
+
+
+def test_the_coach_is_told_why_the_verifier_could_not_solve_the_question_first(app: App):
+    child = app.child()["id"]
+    app.script(TAG, GAVE_UP, HELLO, EXPLAIN)
+    view = bring(app, child, "看图填空：$x=$____")
+    practice_id = view["session"]["id"]
+    told = "验题员说的是：题目条件不全：没有给出各选项的图形"
+    assert told in text_of(app.provider.seen[2][-1])
+    # 之后每一轮都带着：教练才好问学生把缺的条件补上，而不是硬讲。
+    app.act(practice_id, action="view_solution")
+    assert told in text_of(app.provider.seen[-1][-1])
+
+
+def test_the_keeper_is_told_it_was_homework_help_and_how_each_question_ended(app: App):
+    child = app.child()["id"]
+    hint = js({"reply": "两边同除以 2。", "next_action": "give_hint", "hint_level": 1})
+    app.script(TAG, VERIFY, HELLO, hint, EXPLAIN, SUMMARY)
+    view = bring(app, child)
+    practice_id = view["session"]["id"]
+    app.act(practice_id, action="hint", level=1)
+    app.act(practice_id, action="view_solution")
+    app.client.post(f"/api/sessions/{practice_id}/end")
+    at = [index for index, head in enumerate(systems(app)) if "你是记忆管理员" in head]
+    transcript = text_of(app.provider.seen[at[0]][-1])
+    assert "这是一次解题辅导" in transcript and "effective_explanations 是这里的重点" in transcript
+    assert "没有提交，点了 1 级提示，最后看了解答" in transcript
+
+
+def test_how_a_similar_question_turned_out_is_said_without_saying_review():
+    """解题辅导里趁热做的那道题：做出来没有，一句话说清，不说“复习过关”，也不重复“还没做出来”。"""
+    made_it = SessionItem(grading={"result": {"final_correct": True}, "score": 1.0})
+    wrong = SessionItem(grading={"result": {"final_correct": False}, "score": 0.0})
+    copied = SessionItem(
+        grading={"result": {"final_correct": True}, "score": 0.2}, viewed_solution=True
+    )
+    hinted = SessionItem(
+        grading={"result": {"final_correct": True}, "score": 0.6}, max_hint_level=2
+    )
+    assert pipelines.review_note(None, made_it, helping=True) == pipelines.HELP_VARIANT_PASSED_NOTE
+    assert pipelines.review_note(None, wrong, helping=True) == pipelines.HELP_VARIANT_FAILED_NOTE
+    assert (
+        pipelines.review_note(None, copied, helping=True)
+        == "这道类似的题是看着解答做出来的，还不算会了：明天换个样子再来一遍。"
+    )
+    assert (
+        pipelines.review_note(None, hinted, helping=True)
+        == "这道类似的题是靠提示做出来的，还不算会了：明天换个样子再来一遍。"
+    )

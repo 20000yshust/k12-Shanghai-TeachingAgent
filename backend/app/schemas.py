@@ -215,6 +215,15 @@ class UsagePage(BaseModel):
     totals: UsageTotals
 
 
+class FeatureOut(BaseModel):
+    """一个能关的功能开着没有（见 app/plugins.py）。"""
+
+    id: str
+    name: str
+    what: str = ""
+    on: bool = True
+
+
 class HealthOut(BaseModel):
     status: str
     version: str
@@ -224,6 +233,7 @@ class HealthOut(BaseModel):
     database: str
     schema_version: int
     students: int
+    features: list[FeatureOut] = []
 
 
 # ---------- 练习、知识库、记忆 ----------
@@ -291,12 +301,12 @@ class ActionIn(BaseModel):
         "hint",
         "view_solution",
         "submit",
+        "draft",
         "confirm",
         "next_question",
         "reopen_reading",
         "add_own_question",
         "variant",
-        "tick",
     ]
     text: str = Field(default="", max_length=4000)
     level: int = Field(default=0, ge=0, le=4)
@@ -315,6 +325,7 @@ class ResolveIn(BaseModel):
 
     练习里的确认卡改转写；卷子的确认卡交回核对过的每一道题。
     items 里是读数原样带回，改过的字段是新的。
+    exam_date 没提就留着建档那天填的；提了（空的也算）以这次的为准。
     """
 
     status: Literal["accepted", "rejected"] = "accepted"
@@ -323,7 +334,7 @@ class ResolveIn(BaseModel):
     figure_note: str = Field(default="", max_length=1000)
     items: list[dict] | None = Field(default=None, max_length=200)
     title: str = Field(default="", max_length=120)
-    exam_date: str = Field(default="", max_length=20)
+    exam_date: str | None = Field(default=None, max_length=20)
     total_score: float | None = Field(default=None, ge=0, le=1000)
     score: float | None = Field(default=None, ge=0, le=1000)
 
@@ -356,6 +367,12 @@ class PaperUpdateIn(BaseModel):
     note: str | None = Field(default=None, max_length=500)
 
 
+class PresenceIn(BaseModel):
+    """练习页报一声：孩子还在看（active），或者页面切到后台、离开练习页了。"""
+
+    active: bool = True
+
+
 class FeedbackIn(BaseModel):
     rating: int = Field(ge=1, le=5)
     note: str = Field(default="", max_length=500)
@@ -376,6 +393,10 @@ class MemoryIn(BaseModel):
     kind: Literal["preference", "fact"] = "fact"
     text: str = Field(min_length=1, max_length=500)
     kp_ids: list[str] = Field(default_factory=list, max_length=10)
+    # 这条是哪一科的。空着是不分科，练哪一科都带着。
+    subject: str = Field(default="", max_length=20)
+    # 家长写的多半是长期的；临时的（这周考试、最近生病）说个有效期，到了就不再带给教练。
+    expires: Literal["长期", "仅本周", "30天内"] = "长期"
 
     @field_validator("text")
     @classmethod
@@ -389,6 +410,10 @@ class MemoryIn(BaseModel):
 
 class MemoryEditIn(BaseModel):
     text: str = Field(min_length=1, max_length=500)
+    # 以下几样不给就是不改。
+    subject: str | None = Field(default=None, max_length=20)
+    kind: Literal["preference", "fact"] | None = None
+    kp_ids: list[str] | None = Field(default=None, max_length=10)
 
     @field_validator("text")
     @classmethod
@@ -498,6 +523,21 @@ class WorksheetIn(BaseModel):
     # 勾上的题型和各出几道，题型编号是 harness.qtypes 里定的：{"reading": 2}。
     # 一个都不给，就照老样子出解答题（文科是填空题）。
     qtypes: dict[str, int] = Field(default_factory=dict)
+    # 组合题：几个知识点串成一道题，排在卷子最后。0 是不出。
+    combo_size: int = Field(default=0, ge=0, le=3)
+    combo_count: int = Field(default=0, ge=0, le=6)
+
+
+class MockIn(BaseModel):
+    """家长开一场模拟考试。"""
+
+    student_id: int
+    subject: str = Field(default="math", max_length=20)
+    # 考哪几章（章的名字，照知识地图上的）；一个都不给就是这一年级的全部。
+    chapters: list[str] = Field(default_factory=list, max_length=80)
+    stretch: bool = False  # 拔高：整体高一档
+    # 押题卷：每一道考什么按真题的排法定，题目照旧新出。
+    predict: bool = False
 
 
 class AskIn(BaseModel):

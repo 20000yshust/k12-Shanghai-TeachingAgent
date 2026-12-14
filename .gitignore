@@ -10,8 +10,9 @@ __pycache__/
 node_modules/
 frontend/dist/
 
-# 本地数据与密钥，绝不入库
-data/
+# 本地数据与密钥，绝不入库。
+# 只忽略仓库根目录的 data/（孩子的记录）；写成 data/ 会把 backend/app/kb/data/ 里的知识库也一起忽略掉。
+/data/
 backend/.env
 # 从网上下载的第三方样本，许可各不相同
 samples/

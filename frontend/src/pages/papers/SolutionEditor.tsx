@@ -1,4 +1,5 @@
 import { useState } from "react";
+import MathTextarea from "../../components/MathTextarea";
 import type { PaperItemView, PaperView } from "../../types";
 
 /** 改一道题的参考解答要交上来的内容。 */
@@ -64,11 +65,7 @@ export default function SolutionEditor({
     <div className="stack compact">
       <label className="field">
         <span>参考解答，一步写一行</span>
-        <textarea
-          rows={6}
-          value={steps}
-          onChange={(event) => setSteps(event.target.value)}
-        />
+        <MathTextarea rows={6} value={steps} onChange={setSteps} />
       </label>
       <label className="field">
         <span>最终答案</span>

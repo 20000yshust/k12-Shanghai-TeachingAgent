@@ -1,0 +1,361 @@
+# 上海 思想政治 知识库初稿
+#
+# 这是初稿，请对着课本目录校对（知识地图页可以逐条改名、改要求）。来源和假定见下面的 sources、edition_note。
+# - 初中一课算一个知识点（相近的几课合成一条）；高中一课或者一框算一个知识点。
+# - level（要求到什么程度）和 cap（这个知识点最高练到第几档）是初判，不是课程标准原文。
+#   档位：1 识记，2 直接应用，3 综合应用，4 变式迁移，5 压轴，6 拔高拓展（竞赛入门、自招、强基风格）。
+# - 整体按拔高定位：每个知识点在每一年级的上限都开到拔高拓展（第 6 档），上限不卡人；
+#   觉得哪个太深，在知识地图里把它的“最高练到第几档”调低，或者把这一条的 cap 写小。
+# - 编号里的四位：前两位是这一章在这个年级里排第几，不是课本上的章号；后两位是知识点在这一章里的次序。
+# - 这个学科从 6 年级开始，到 11 年级（6、7、8、9、10、11）。高三不再有新的单元，复习用前面的。
+
+subject: politics
+code: D
+unit: 单元
+region: 上海
+textbook: "统编版（人民教育出版社）：初中《道德与法治》，高中《思想政治》必修和选择性必修"
+edition_note: >
+  初中的单元照统编版六三学制七到九年级的四册（七上、七下、八上、八下、九上、九下共六册）的名称写，按五·四学制往前挪一个年级，放在六到九年级；每册几个单元、每单元几课是统编版的常见排法。上海用的五·四学制版本具体怎么分册，要对着正在用的课本目录校对。高中按课程标准：必修一、二放在高一，必修三、四和时事政治放在高二（等级考的内容就是必修四个模块加时事政治）。
+sources:
+  - "义务教育道德与法治课程标准（2022 年版）、普通高中思想政治课程标准（2017 年版 2020 年修订）：单元和模块的名称"
+  - "上海市教育委员会 2025 年高中思想政治等科目等级性考试命题要求：考试内容是必修课程和时事政治"
+
+grades:
+  # ============ 六年级（预备班） ============
+  - grade: 6
+    name: "六年级（预备班）"
+    default_cap: 6
+    chapters:
+      - number: 1
+        name: "成长的节拍"
+        volume: "六年级"
+        strand: "生命健康"
+        level: 掌握
+        points:
+          - { id: D6-0101, name: "中学时代" }
+          - { id: D6-0102, name: "学习新天地" }
+          - { id: D6-0103, name: "认识自己" }
+      - number: 2
+        name: "友谊的天空"
+        volume: "六年级"
+        strand: "道德修养"
+        level: 掌握
+        points:
+          - { id: D6-0201, name: "友谊与成长同行" }
+          - { id: D6-0202, name: "交友的智慧", requires: [D6-0201] }
+      - number: 3
+        name: "师长情谊"
+        volume: "六年级"
+        strand: "道德修养"
+        level: 掌握
+        points:
+          - { id: D6-0301, name: "师生交往" }
+          - { id: D6-0302, name: "亲情之爱" }
+      - number: 4
+        name: "生命的思考"
+        volume: "六年级"
+        strand: "生命健康"
+        level: 掌握
+        points:
+          - { id: D6-0401, name: "探问生命" }
+          - { id: D6-0402, name: "珍视生命", requires: [D6-0401] }
+          - { id: D6-0403, name: "守护生命", requires: [D6-0402] }
+          - { id: D6-0404, name: "增强生命的韧性", requires: [D6-0403] }
+          - { id: D6-0405, name: "感受生命的意义", requires: [D6-0404] }
+  # ============ 七年级（初一） ============
+  - grade: 7
+    name: "七年级（初一）"
+    default_cap: 6
+    chapters:
+      - number: 1
+        name: "青春时光"
+        volume: "七年级"
+        strand: "生命健康"
+        level: 掌握
+        points:
+          - { id: D7-0101, name: "青春的邀约" }
+          - { id: D7-0102, name: "青春的心弦" }
+          - { id: D7-0103, name: "青春的证明" }
+      - number: 2
+        name: "做情绪情感的主人"
+        volume: "七年级"
+        strand: "心理健康"
+        level: 掌握
+        points:
+          - { id: D7-0201, name: "揭开情绪的面纱" }
+          - { id: D7-0202, name: "品出情感的韵味", requires: [D7-0201] }
+      - number: 3
+        name: "在集体中成长"
+        volume: "七年级"
+        strand: "道德修养"
+        level: 掌握
+        points:
+          - { id: D7-0301, name: "集体生活邀请我" }
+          - { id: D7-0302, name: "共奏和谐乐章", requires: [D7-0301] }
+          - { id: D7-0303, name: "美好集体有我在", requires: [D7-0302] }
+      - number: 4
+        name: "走进法治天地"
+        volume: "七年级"
+        strand: "法治意识"
+        level: 掌握
+        points:
+          - { id: D7-0401, name: "法律在我们身边" }
+          - { id: D7-0402, name: "法律伴我们成长", requires: [D7-0401] }
+  # ============ 八年级（初二） ============
+  - grade: 8
+    name: "八年级（初二）"
+    default_cap: 6
+    chapters:
+      - number: 1
+        name: "走进社会生活"
+        volume: "八年级上册"
+        strand: "社会责任"
+        level: 掌握
+        points:
+          - { id: D8-0101, name: "我与社会" }
+          - { id: D8-0102, name: "在社会中成长", requires: [D8-0101] }
+          - { id: D8-0103, name: "网络生活新空间" }
+      - number: 2
+        name: "遵守社会规则"
+        volume: "八年级上册"
+        strand: "道德修养"
+        level: 掌握
+        points:
+          - { id: D8-0201, name: "社会生活讲道德" }
+          - { id: D8-0202, name: "维护秩序 遵守规则", requires: [D8-0201] }
+      - number: 3
+        name: "勇担社会责任"
+        volume: "八年级上册"
+        strand: "社会责任"
+        level: 掌握
+        points:
+          - { id: D8-0301, name: "责任与角色同在" }
+          - { id: D8-0302, name: "积极奉献社会", requires: [D8-0301] }
+      - number: 4
+        name: "维护国家利益"
+        volume: "八年级上册"
+        strand: "国家认同"
+        level: 掌握
+        points:
+          - { id: D8-0401, name: "国家利益至上" }
+          - { id: D8-0402, name: "树立总体国家安全观", requires: [D8-0401] }
+          - { id: D8-0403, name: "天下兴亡 匹夫有责", requires: [D8-0402] }
+      - number: 5
+        name: "坚持宪法至上"
+        volume: "八年级下册"
+        strand: "法治意识"
+        level: 掌握
+        points:
+          - { id: D8-0501, name: "维护宪法权威" }
+          - { id: D8-0502, name: "保障宪法实施", requires: [D8-0501] }
+      - number: 6
+        name: "理解权利义务"
+        volume: "八年级下册"
+        strand: "法治意识"
+        level: 掌握
+        points:
+          - { id: D8-0601, name: "公民权利" }
+          - { id: D8-0602, name: "公民义务", requires: [D8-0601] }
+      - number: 7
+        name: "人民当家作主"
+        volume: "八年级下册"
+        strand: "政治认同"
+        level: 掌握
+        points:
+          - { id: D8-0701, name: "我国的基本制度" }
+          - { id: D8-0702, name: "我国的国家机构", requires: [D8-0701] }
+      - number: 8
+        name: "崇尚法治精神"
+        volume: "八年级下册"
+        strand: "法治意识"
+        level: 掌握
+        points:
+          - { id: D8-0801, name: "自由平等的追求" }
+          - { id: D8-0802, name: "维护公平正义", requires: [D8-0801] }
+  # ============ 九年级（初三） ============
+  - grade: 9
+    name: "九年级（初三）"
+    default_cap: 6
+    chapters:
+      - number: 1
+        name: "富强与创新"
+        volume: "九年级上册"
+        strand: "国家认同"
+        level: 掌握
+        points:
+          - { id: D9-0101, name: "踏上强国之路" }
+          - { id: D9-0102, name: "创新驱动发展", requires: [D9-0101] }
+      - number: 2
+        name: "民主与法治"
+        volume: "九年级上册"
+        strand: "法治意识"
+        level: 掌握
+        points:
+          - { id: D9-0201, name: "追求民主价值" }
+          - { id: D9-0202, name: "建设法治中国", requires: [D9-0201] }
+      - number: 3
+        name: "文明与家园"
+        volume: "九年级上册"
+        strand: "文化认同"
+        level: 掌握
+        points:
+          - { id: D9-0301, name: "守望精神家园" }
+          - { id: D9-0302, name: "建设美丽中国" }
+      - number: 4
+        name: "和谐与梦想"
+        volume: "九年级上册"
+        strand: "国家认同"
+        level: 掌握
+        points:
+          - { id: D9-0401, name: "中华一家亲" }
+          - { id: D9-0402, name: "中国人的中国梦" }
+      - number: 5
+        name: "我们共同的世界"
+        volume: "九年级下册"
+        strand: "全球视野"
+        level: 掌握
+        points:
+          - { id: D9-0501, name: "同住地球村" }
+          - { id: D9-0502, name: "构建人类命运共同体", requires: [D9-0501] }
+      - number: 6
+        name: "世界舞台上的中国"
+        volume: "九年级下册"
+        strand: "国家认同"
+        level: 掌握
+        points:
+          - { id: D9-0601, name: "中国的机遇与挑战" }
+          - { id: D9-0602, name: "携手促发展", requires: [D9-0601] }
+      - number: 7
+        name: "走向未来的少年"
+        volume: "九年级下册"
+        strand: "生涯规划"
+        level: 掌握
+        points:
+          - { id: D9-0701, name: "少年的梦想与担当" }
+          - { id: D9-0702, name: "职业选择", requires: [D9-0701] }
+  # ============ 十年级（高一） ============
+  - grade: 10
+    name: "十年级（高一）"
+    default_cap: 6
+    chapters:
+      - number: 1
+        name: "社会主义从空想到科学、从理论到实践的发展"
+        volume: "必修1 中国特色社会主义"
+        strand: "科学社会主义"
+        level: 掌握
+        points:
+          - { id: D10-0101, name: "原始社会的解体和阶级社会的演进" }
+          - { id: D10-0102, name: "科学社会主义的理论与实践", requires: [D10-0101] }
+      - number: 2
+        name: "只有社会主义才能救中国"
+        volume: "必修1 中国特色社会主义"
+        strand: "中国特色社会主义"
+        level: 掌握
+        points:
+          - { id: D10-0201, name: "新民主主义革命的胜利" }
+          - { id: D10-0202, name: "社会主义制度在中国的确立", requires: [D10-0201] }
+      - number: 3
+        name: "只有中国特色社会主义才能发展中国"
+        volume: "必修1 中国特色社会主义"
+        strand: "中国特色社会主义"
+        level: 掌握
+        points:
+          - { id: D10-0301, name: "伟大的改革开放" }
+          - { id: D10-0302, name: "中国特色社会主义的创立、发展和完善", requires: [D10-0301] }
+      - number: 4
+        name: "只有坚持和发展中国特色社会主义才能实现中华民族伟大复兴"
+        volume: "必修1 中国特色社会主义"
+        strand: "中国特色社会主义"
+        level: 掌握
+        points:
+          - { id: D10-0401, name: "中国特色社会主义进入新时代" }
+          - { id: D10-0402, name: "实现中华民族伟大复兴的中国梦", requires: [D10-0401] }
+      - number: 5
+        name: "生产资料所有制与经济体制"
+        volume: "必修2 经济与社会"
+        strand: "经济"
+        level: 掌握
+        points:
+          - { id: D10-0501, name: "公有制为主体 多种所有制经济共同发展" }
+          - { id: D10-0502, name: "坚持“两个毫不动摇”", requires: [D10-0501] }
+          - { id: D10-0503, name: "使市场在资源配置中起决定性作用" }
+          - { id: D10-0504, name: "更好发挥政府作用", requires: [D10-0503] }
+      - number: 6
+        name: "经济发展与社会进步"
+        volume: "必修2 经济与社会"
+        strand: "经济"
+        level: 掌握
+        points:
+          - { id: D10-0601, name: "坚持新发展理念" }
+          - { id: D10-0602, name: "推动经济高质量发展", requires: [D10-0601] }
+          - { id: D10-0603, name: "我国的个人收入分配" }
+          - { id: D10-0604, name: "我国的社会保障", requires: [D10-0603] }
+  # ============ 十一年级（高二） ============
+  - grade: 11
+    name: "十一年级（高二）"
+    default_cap: 6
+    chapters:
+      - number: 1
+        name: "中国共产党的领导"
+        volume: "必修3 政治与法治"
+        strand: "政治"
+        level: 掌握
+        points:
+          - { id: D11-0101, name: "历史和人民的选择" }
+          - { id: D11-0102, name: "中国共产党的先进性", requires: [D11-0101] }
+          - { id: D11-0103, name: "坚持和加强党的全面领导", requires: [D11-0102] }
+      - number: 2
+        name: "人民当家作主"
+        volume: "必修3 政治与法治"
+        strand: "政治"
+        level: 掌握
+        points:
+          - { id: D11-0201, name: "我国的国家性质与根本政治制度" }
+          - { id: D11-0202, name: "我国的基本政治制度", requires: [D11-0201] }
+          - { id: D11-0203, name: "基层治理", requires: [D11-0202] }
+      - number: 3
+        name: "全面依法治国"
+        volume: "必修3 政治与法治"
+        strand: "法治"
+        level: 掌握
+        points:
+          - { id: D11-0301, name: "我国法治建设的历程" }
+          - { id: D11-0302, name: "全面推进依法治国的总目标与原则", requires: [D11-0301] }
+          - { id: D11-0303, name: "法治中国建设", requires: [D11-0302] }
+          - { id: D11-0304, name: "全面依法治国的基本要求", requires: [D11-0303] }
+      - number: 4
+        name: "探索世界与把握规律"
+        volume: "必修4 哲学与文化"
+        strand: "哲学"
+        level: 掌握
+        points:
+          - { id: D11-0401, name: "哲学的基本问题" }
+          - { id: D11-0402, name: "世界的物质性", requires: [D11-0401] }
+          - { id: D11-0403, name: "运动的规律性", requires: [D11-0402] }
+      - number: 5
+        name: "认识社会与价值选择"
+        volume: "必修4 哲学与文化"
+        strand: "哲学"
+        level: 掌握
+        points:
+          - { id: D11-0501, name: "实践与认识" }
+          - { id: D11-0502, name: "社会历史的本质、发展与主体", requires: [D11-0501] }
+          - { id: D11-0503, name: "价值与价值观", requires: [D11-0502] }
+      - number: 6
+        name: "文化传承与文化创新"
+        volume: "必修4 哲学与文化"
+        strand: "文化"
+        level: 掌握
+        points:
+          - { id: D11-0601, name: "文化的内涵与功能、正确认识中华传统文化" }
+          - { id: D11-0602, name: "文化的民族性与多样性、文化交流与文化交融", requires: [D11-0601] }
+          - { id: D11-0603, name: "学习借鉴外来文化、发展中国特色社会主义文化", requires: [D11-0602] }
+      - number: 7
+        name: "时事政治"
+        volume: "国内外大事"
+        strand: "时事"
+        level: 掌握
+        points:
+          - { id: D11-0701, name: "党和国家的重要会议与方针政策" }
+          - { id: D11-0702, name: "国内经济社会发展大事" }
+          - { id: D11-0703, name: "国际形势与中国外交" }

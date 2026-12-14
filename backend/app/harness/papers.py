@@ -21,13 +21,20 @@ from sqlalchemy.orm import Session
 from app import dates
 from app.agents.roles import (
     diagnosis_request,
+    paper_insight_request,
     paper_locating_request,
     paper_reading_request,
     solving_request,
     tagging_request,
     text_grading_request,
 )
-from app.agents.schemas import Diagnosis, DiagnosisFinding, PaperBox, PaperPage
+from app.agents.schemas import (
+    Diagnosis,
+    DiagnosisFinding,
+    PaperBox,
+    PaperPage,
+    SessionSummary,
+)
 from app.db.models import (
     Artifact,
     ArtifactKind,
@@ -48,24 +55,23 @@ from app.db.models import (
 )
 from app.db.models import Diagnosis as DiagnosisRow
 from app.grades import grade_label
-from app.harness import bank, crops, mistakes, student_model
+from app.harness import bank, crops, memory, mistakes, student_model
 from app.harness import progress as progress_book
-from app.harness.fallbacks import (
+from app.harness.guards import (
+    UNCLEAR_MARK,
+    check_diagnosis,
+    check_grading,
+    check_summary,
+    check_tagging,
+    choice_verdict,
     grading_fallback,
     paper_reading_fallback,
     tagging_fallback,
-    verification_fallback,
-)
-from app.harness.guards import (
-    check_diagnosis,
-    check_grading,
-    check_tagging,
-    choice_verdict,
     teacher_mark,
     valid_box,
+    verification_fallback,
 )
-from app.harness.invoke import Fallback, invoke
-from app.harness.runtime import Runtime
+from app.harness.invoke import Fallback, Runtime, invoke
 from app.harness.store import (
     add_artifact,
     fail_run,
@@ -85,7 +91,7 @@ from app.uploads import save as save_upload
 
 log = logging.getLogger(__name__)
 
-INTAKE_STEPS = ("read", "prepare", "confirm", "store", "diagnose")
+INTAKE_STEPS = ("read", "prepare", "confirm", "store", "diagnose", "insight")
 # 一份卷子同时备几道题。验题员每道题要想一会儿，并发着来整份卷子才不用等太久。
 PREPARE_CONCURRENCY = 6
 # 家长一次最多传几页。
@@ -99,6 +105,7 @@ NEED_ITEMS = "至少留一道题"
 BLANK_NOTE = (
     "这份卷子上没有作答，只把题目记了下来（{shared} 道进了题库）：没有记错题，也没有写报告。"
 )
+UNREAD_NOTE = "第 {numbers} 题的笔迹没读出来，按没做算了。"
 BAD_ITEM = "第 {number} 题有地方填得不对"
 
 MARK_WORDS = {
@@ -131,9 +138,14 @@ DRAFT_DEFAULTS = {
     "final_answer": "",
     "key_idea": "",
     "tier": student_model.START_TIER,
+    "solution_deferred": False,
 }
 
 PageImages = Callable[[int], crops.Page]
+# 参考解答的几个字段；解不出来时是 solution_missing 这一句原因。
+SOLUTION_FIELDS = ("solution_steps", "final_answer", "key_idea", "verification", "solution_missing")
+# 家长在确认卡上能改的、解一道题要用到的。
+EDITABLE = ("stem", "options", "figure_note", "boxes")
 
 
 # ---------- 读写 ----------
@@ -243,7 +255,8 @@ async def intake_paper(runtime: Runtime, db: Session, paper: Paper, run: Pipelin
         return
     stored = done.get("store")
     if stored is None:
-        stored = store_paper(db, paper, done["confirm"], data_dir=Path(runtime.data_dir))
+        stored = await solve_changed(runtime, db, paper, run, done["confirm"], pack)
+        stored = store_paper(db, paper, stored, data_dir=Path(runtime.data_dir))
         finish_step(db, run, "store", stored)
         if paper.status == PaperStatus.FAILED:
             return
@@ -252,6 +265,8 @@ async def intake_paper(runtime: Runtime, db: Session, paper: Paper, run: Pipelin
             finish_step(db, run, "diagnose", {"skipped": True}, status=StepStatus.SKIPPED)
         else:
             finish_step(db, run, "diagnose", await _diagnose(runtime, db, paper, student, pack))
+    if "insight" not in done:
+        finish_step(db, run, "insight", await _insight(runtime, db, paper, pack, stored))
 
 
 def _keep(db: Session, run: PipelineRun, **fields: object) -> None:
@@ -393,15 +408,7 @@ async def _prepare(
     items = [dict(item) for item in run.context.get("items") or []]
     catalogue = kb.catalogue_upto(db, paper.grade or student.grade, subject=paper.subject)
     label = grade_label(paper.grade or student.grade)
-    pages = pages_of(db, paper)
-    images: dict[int, crops.Page] = {}
-
-    def page_image(number: int) -> crops.Page:
-        if number not in images:
-            artifact = pages[number - 1]
-            images[number] = crops.Page(load_page(Path(runtime.data_dir) / artifact.path))
-        return images[number]
-
+    page_image = _page_images(runtime, db, paper)
     ready = [index for index, item in enumerate(items) if item.get("prepared")]
     _progress(db, run, "prepare", len(ready), len(items))
     todo = [index for index, item in enumerate(items) if not item.get("prepared")]
@@ -462,37 +469,179 @@ async def _prepare_item(
         item.update(
             kp_ids=list(tag.kp_ids), tier=tag.difficulty_tier, question_type=tag.question_type
         )
-        # 卷子上的题不问能不能进题库，只问怎么解；把这道题在卷面上的样子（连同配图）一起给它。
-        picture = question_image(item, page_image)
-        solved = await invoke(
-            runtime.provider,
-            solving_request(
-                pack,
-                stem=text,
-                grade_label=label,
-                figure_note=item["figure_note"],
-                images=[picture] if picture is not None else None,
-            ),
-            student_id=paper.student_id,
-            log=runtime.log,
-            fallback=verification_fallback(),
-            # 压轴题一次要想一分多钟。重试一次就够，别让整份卷子卡在一道题上。
-            retries=1,
-            sleep=runtime.sleep,
-        )
-        solution = solved.finalise()
-        if solution.verdict == "pass" and solution.solution_steps:
-            item.update(
-                solution_steps=list(solution.solution_steps),
-                final_answer=solution.final_answer or solution.solution_steps[-1],
-                key_idea=solution.key_idea,
-                verification=solution.model_dump(),
-            )
+        if teacher_says_correct(item):
+            # 老师判对的题用不到参考解答：讲评只讲没拿到分的，也不进错题本。先不解：这一步占录卷
+            # 开销的四成。家长核对时改成了没做对，入库前补解（见 solve_changed）；以后想看解答，
+            # 卷子页上点“解出来”（见 solve_item）。
+            item["solution_deferred"] = True
         else:
-            item["solution_missing"] = "；".join(solution.reasons) or "验题员没能解出这道题"
+            await _solve(runtime, paper, item, pack, label, page_image)
     else:
         item["solution_missing"] = "题干没读出来，没有参考解答"
     await _judge(runtime, paper, item, pack)
+    return item
+
+
+def teacher_says_correct(item: dict) -> bool:
+    """老师批改过，而且判的是全对。"""
+    marked = bool(item["teacher_mark"]) or item["score_got"] is not None
+    return marked and (
+        teacher_mark(
+            item["teacher_mark"], score_full=item["score_full"], score_got=item["score_got"]
+        )
+        == "correct"
+    )
+
+
+async def _solve(
+    runtime: Runtime, paper: Paper, item: dict, pack, label: str, page_image: PageImages
+) -> None:
+    """让验题员解出这道题：参考解答记在 item 上，解不出来写明原因。
+
+    卷子上的题不问能不能进题库，只问怎么解；把这道题在卷面上的样子（连同配图）一起给它。
+    """
+    picture = question_image(item, page_image)
+    solved = await invoke(
+        runtime.provider,
+        solving_request(
+            pack,
+            stem=question_text(item),
+            grade_label=label,
+            figure_note=item["figure_note"],
+            images=[picture] if picture is not None else None,
+        ),
+        student_id=paper.student_id,
+        log=runtime.log,
+        fallback=verification_fallback(),
+        # 压轴题一次要想一分多钟。重试一次就够，别让整份卷子卡在一道题上。
+        retries=1,
+        sleep=runtime.sleep,
+    )
+    solution = solved.finalise()
+    if solution.verdict == "pass" and solution.solution_steps:
+        item.update(
+            solution_steps=list(solution.solution_steps),
+            final_answer=solution.final_answer or solution.solution_steps[-1],
+            key_idea=solution.key_idea,
+            verification=solution.model_dump(),
+        )
+    else:
+        item["solution_missing"] = "；".join(solution.reasons) or "验题员没能解出这道题"
+
+
+def _page_images(runtime: Runtime, db: Session, paper: Paper) -> PageImages:
+    """按页号取这一页的图，裁题目、看配图用。同一页只载入一次。"""
+    pages = pages_of(db, paper)
+    images: dict[int, crops.Page] = {}
+
+    def page_image(number: int) -> crops.Page:
+        if number not in images:
+            artifact = pages[number - 1]
+            images[number] = crops.Page(load_page(Path(runtime.data_dir) / artifact.path))
+        return images[number]
+
+    return page_image
+
+
+async def solve_changed(
+    runtime: Runtime, db: Session, paper: Paper, run: PipelineRun, stored: dict, pack
+) -> dict:
+    """家长核对时，把“老师判对、先没解”的题改成了没做对：参考解答这时候用得上了（讲评、错题本、
+    题库），入库前把这几道补解了。解出来的写回家长交回来的那几道题上。"""
+    items = stored.get("items")
+    if stored.get("status") == "rejected" or not isinstance(items, list):
+        return stored
+    deferred = {
+        str(item.get("key")): item
+        for item in run.context.get("items") or []
+        if item.get("solution_deferred")
+    }
+    todo = [
+        (entry, deferred[str(entry.get("key"))])
+        for entry in items
+        if isinstance(entry, dict)
+        and str(entry.get("key")) in deferred
+        and str(entry.get("mark") or "none") != "correct"
+    ]
+    if not todo:
+        return stored
+    student = db.get(Student, paper.student_id)
+    label = grade_label(paper.grade or student.grade)
+    page_image = _page_images(runtime, db, paper)
+    gate = asyncio.Semaphore(PREPARE_CONCURRENCY)
+
+    async def one(entry: dict, original: dict) -> None:
+        async with gate:
+            # 题干、配图这些以家长核对以后交回来的为准。
+            view = {**original, **{name: entry[name] for name in EDITABLE if name in entry}}
+            try:
+                await _solve(runtime, paper, view, pack, label, page_image)
+            except Exception:  # noqa: BLE001  解不出来就不带参考解答入库，和验题员没解出来一样
+                log.warning(
+                    "卷子 %s 的一道题补解出错（题号 %s）",
+                    paper.id,
+                    entry.get("number"),
+                    exc_info=True,
+                )
+                view["solution_missing"] = "验题员没能解出这道题"
+            for name in SOLUTION_FIELDS:
+                if name in view:
+                    entry[name] = view[name]
+                else:
+                    entry.pop(name, None)
+
+    await asyncio.gather(*(one(entry, original) for entry, original in todo))
+    return stored
+
+
+async def solve_item(
+    runtime: Runtime, db: Session, paper: Paper, item: PaperItem, pack
+) -> PaperItem:
+    """入库以后补解一道题的参考解答（老师判对、录卷时先没解的）。解出来的记在这道题上，也放进题库。
+
+    解不出来抛 ValueError，话是给家长看的。
+    """
+    if item.solution_steps:
+        return item
+    student = db.get(Student, paper.student_id)
+    view = {
+        "stem": item.stem,
+        "options": list(item.options),
+        "figure_note": item.figure_note,
+        "boxes": [[item.page, list(item.box)]] if item.box else [],
+    }
+    await _solve(
+        runtime,
+        paper,
+        view,
+        pack,
+        grade_label(paper.grade or student.grade),
+        _page_images(runtime, db, paper),
+    )
+    if not view.get("solution_steps"):
+        raise ValueError(view.get("solution_missing") or "验题员没能解出这道题")
+    item.solution_steps = view["solution_steps"]
+    item.final_answer = view["final_answer"]
+    item.key_idea = view["key_idea"]
+    known = {
+        kp_id
+        for kp_id, _ in kb.catalogue_upto(db, paper.grade or student.grade, subject=paper.subject)
+    }
+    entry = {
+        "number": item.number,
+        "stem": item.stem,
+        "kind": item.kind,
+        "kp_ids": [kp_id for kp_id in item.kp_ids if kp_id in known],
+        "tier": item.tier,
+        "question_type": "",
+        "solution_steps": item.solution_steps,
+        "final_answer": item.final_answer,
+        "key_idea": item.key_idea,
+        "verification": view.get("verification"),
+    }
+    if entry["stem"] and entry["kp_ids"]:
+        item.question_id, _ = _bank_question(db, paper, student, entry, question_text(view))
+    db.commit()
     return item
 
 
@@ -708,6 +857,9 @@ def clean_items(entries: object, known: set[str]) -> list[dict]:
         cleaned.append(
             {
                 "number": number,
+                # 稿子里这道题的编号：入库前补解“先没解”的题时，靠它找回读出来的原样
+                # （见 solve_changed）。
+                "key": str(entry.get("key") or "").strip()[:40],
                 "boxes": boxes,
                 "stem": stem,
                 "options": [
@@ -780,7 +932,9 @@ def store_paper(db: Session, paper: Paper, resolution: dict, *, data_dir: Path) 
     if not entries:
         raise ValueError(NEED_ITEMS)
     paper.title = str(resolution.get("title") or "").strip()[:120] or paper.title
-    paper.exam_date = str(resolution.get("exam_date") or "").strip()[:20]
+    # 核对时提了考试日期就以它为准（空的也算提了）；没提，留着建档那天填的。
+    if "exam_date" in resolution:
+        paper.exam_date = str(resolution.get("exam_date") or "").strip()[:20]
     paper.total_score = _number(resolution.get("total_score"))
     paper.score = _number(resolution.get("score"))
     paper.note = ""
@@ -788,8 +942,18 @@ def store_paper(db: Session, paper: Paper, resolution: dict, *, data_dir: Path) 
     images: dict[int, crops.Page] = {}
     shared = mistake_count = 0
     # 整份卷子一处作答都没有、老师也没批过：是一份空白的卷子（多半是电子版）。只收题目。
+    # 录入员写了“[看不清]”的不算作答：空白卷上印着的横线、括号常被当成笔迹，判不了对错。
+    # 不这么算的话，一份没做过的卷子会记成“全都没做”的考试：三十道错题、掌握度全跌。
+    unread = [
+        entry["number"]
+        for entry in entries
+        if entry["student_answer"].strip() == UNCLEAR_MARK or entry["mark"] == "none"
+    ]
     blank = not any(
-        entry["student_answer"] or entry["teacher_mark"] or entry["mark"] != "blank"
+        entry["teacher_mark"]
+        or entry["score_got"] is not None
+        or entry["student_answer"].strip() not in ("", UNCLEAR_MARK)
+        or entry["mark"] in ("correct", "partial", "wrong")
         for entry in entries
     )
     for position, entry in enumerate(entries, start=1):
@@ -806,8 +970,9 @@ def store_paper(db: Session, paper: Paper, resolution: dict, *, data_dir: Path) 
             options=entry["options"],
             kind=entry["kind"],
             figure_note=entry["figure_note"],
-            student_answer=entry["student_answer"],
-            mark=entry["mark"],
+            # 空白卷上“看不清”的那几道也记成没做：这份卷子不算考试成绩，前后要一致。
+            student_answer="" if blank else entry["student_answer"],
+            mark="blank" if blank else entry["mark"],
             score_full=entry["score_full"],
             score_got=entry["score_got"],
             teacher_comment=entry["teacher_mark"],
@@ -857,6 +1022,8 @@ def store_paper(db: Session, paper: Paper, resolution: dict, *, data_dir: Path) 
     if blank:
         # 没做过就不动学生模型，也不算"录过卷子"。
         paper.note = BLANK_NOTE.format(shared=shared)
+        if unread:
+            paper.note += UNREAD_NOTE.format(numbers="、".join(unread))
         db.commit()
         return {
             "stored": True,
@@ -1031,6 +1198,75 @@ async def _diagnose(runtime: Runtime, db: Session, paper: Paper, student: Studen
         student.onboarding_state = "calibrated"
     db.commit()
     return {"report": report.id, "focus": list(diagnosis.focus)}
+
+
+async def _insight(runtime: Runtime, db: Session, paper: Paper, pack, stored: dict) -> dict:
+    """记忆管理员看一份刚录进来的卷子：从整份卷子看得出来的一两条观察，记进这一科的记忆。
+
+    一场练习的小结记的是那一场；卷子看得出来的是跨题的习惯（书写跳步、哪类题总丢分）。
+    练的时候教练就知道了，不用等下一次练习自己发现。看不出就不记；模型没回话也不记，
+    卷子本身已经入库了。全对的卷子不记。
+    """
+    items = items_of_paper(db, paper)
+    if stored.get("blank") or len(items) < 2 or all(item.mark == "correct" for item in items):
+        return {"notes": 0, "skipped": True}
+    covered = list(dict.fromkeys(kp_id for item in items for kp_id in item.kp_ids))
+    shown, known_ids = memory.known(
+        db, student_id=paper.student_id, subject=paper.subject, kp_ids=covered
+    )
+    outcome = await invoke(
+        runtime.provider,
+        paper_insight_request(
+            pack,
+            paper_log=paper_log(db, items, pack) + shown,
+            knowledge_points=[(kp_id, kb.kp_name(db, kp_id)) for kp_id in covered],
+        ),
+        student_id=paper.student_id,
+        log=runtime.log,
+        fallback=Fallback(SessionSummary(), "记忆管理员没有回话，这份卷子不记观察"),
+        sleep=runtime.sleep,
+    )
+    if outcome.used_fallback:
+        outcome.finalise()
+        return {"notes": 0}
+    checked, changes = check_summary(
+        outcome.value,
+        kp_ids=set(covered),
+        error_types=set(pack.error_type_ids()),
+        known=known_ids,
+    )
+    final = outcome.finalise(checked, changes)
+    written = memory.add_notes(
+        db,
+        student_id=paper.student_id,
+        notes=final.memory_notes,
+        kp_ids=covered,
+        subject=paper.subject,
+        resolved=final.resolved_memory_ids,
+    )
+    return {"notes": len(written)}
+
+
+def paper_log(db: Session, items: list[PaperItem], pack) -> str:
+    """给记忆管理员看的卷面：每道题考了什么、对错、错在第几步、他写了什么。
+
+    和给诊断员的作答记录不一样：这里做对的题也带上他写的，跨题的书写习惯要从全部作答里看。
+    """
+    lines = []
+    for item in items:
+        names = "、".join(kb.kp_name(db, kp_id) for kp_id in item.kp_ids) or "没有标知识点"
+        detail = ""
+        if item.mark == "wrong" and item.error_type:
+            detail = f"，错因是{pack.error_type_name(item.error_type)}"
+            if item.first_error_step:
+                detail += f"，第 {item.first_error_step} 步出错"
+        lines.append(
+            f"- 第 {item.number} 题（{names}，第 {item.tier} 档）：{MARK_WORDS[item.mark]}{detail}"
+        )
+        written = " ".join(item.student_answer.split())
+        if written:
+            lines.append(f"  他写的：{written[:240]}")
+    return "\n".join(lines)
 
 
 def _has_report(db: Session, student_id: int, kind: str, *, subject: str = "") -> bool:
@@ -1259,6 +1495,7 @@ def summary(db: Session, paper: Paper) -> dict:
     return {
         "id": paper.id,
         "student_id": paper.student_id,
+        "subject": paper.subject,
         "title": paper.title,
         "status": paper.status,
         "note": paper.note,

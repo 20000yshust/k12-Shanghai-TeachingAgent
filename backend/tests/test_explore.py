@@ -17,7 +17,8 @@ from app.db.models import (
     MemoryKind,
     StudentKpState,
 )
-from app.harness import extensions
+from app.harness import active as explore_active
+from app.harness import explore
 from app.llm.usage import utcnow
 from tests import test_api_practice as api_tests
 from tests.test_api_practice import KP, KP_NAME
@@ -137,11 +138,11 @@ def test_a_page_is_turned_into_text_and_only_whitelisted_pages_are_fetched(app, 
         "<p>圆周率是圆的周长和直径的比。</p><p>圆周率是圆的周长和直径的比。</p>"
         "<style>p { color: red }</style><p>它是一个无理数。</p></body></html>"
     )
-    assert extensions.page_text(html) == (
+    assert explore.page_text(html) == (
         "圆周率 -- 例子",
         "圆周率是圆的周长和直径的比。\n它是一个无理数。",
     )
-    assert extensions.page_text("<p>没写完的网页") == ("", "没写完的网页")
+    assert explore.page_text("<p>没写完的网页") == ("", "没写完的网页")
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/away":
@@ -157,7 +158,7 @@ def test_a_page_is_turned_into_text_and_only_whitelisted_pages_are_fetched(app, 
     real_client = httpx.AsyncClient
 
     monkeypatch.setattr(
-        extensions.httpx,
+        explore.httpx,
         "AsyncClient",
         lambda **options: real_client(transport=httpx.MockTransport(handler), **options),
     )
@@ -211,7 +212,7 @@ def test_a_page_that_refuses_to_be_fetched_can_be_pasted_in_instead(app, monkeyp
 
     real_client = httpx.AsyncClient
     monkeypatch.setattr(
-        extensions.httpx,
+        explore.httpx,
         "AsyncClient",
         lambda **options: real_client(transport=httpx.MockTransport(handler), **options),
     )
@@ -438,7 +439,7 @@ def test_a_child_can_explore_a_question_without_touching_mastery(app):
         "为什么圆周率是算不尽的？",
         "active",
     )
-    assert view["item"] is None and session["limit_seconds"] == 10 * 60  # 预备班一次最多聊 10 分钟
+    assert view["item"] is None and "limit_seconds" not in session  # 不设时长上限
     explore = view["session"]["explore"]
     assert explore["question"] == "为什么圆周率是算不尽的？"
     assert explore["kp_names"] == [KP_NAME] and explore["plan_pending"] is True
@@ -536,7 +537,7 @@ def test_a_child_can_explore_a_question_without_touching_mastery(app):
     assert app.client.post("/api/explore/99/open", json={"index": 0}).status_code == 404
 
 
-def test_exploring_counts_toward_the_day_and_stops_at_its_own_limit(app):
+def test_exploring_counts_toward_the_day_and_is_not_stopped_by_the_clock(app, monkeypatch):
     child = app.child()
     app.script(
         js({"kp_ids": [], "confidence": 0}), say("先猜一猜：0.999… 无限写下去，会不会停下来？")
@@ -547,15 +548,26 @@ def test_exploring_counts_toward_the_day_and_stops_at_its_own_limit(app):
     explore = view["session"]["explore"]
     assert explore["picks"] == [] and explore["plan_pending"] is False
     assert [role for role, _ in rules_of(app, child["id"])] == ["标注员", "教练"]
-    with app.container.db.session() as db:
-        from app.harness.store import get_session
+    # 练习页开着，报了十一分钟的“还在”（两声之间不超过十分钟才连得上）。
+    clock = [utcnow()]
+    monkeypatch.setattr(explore_active, "utcnow", lambda: clock[0])
 
-        get_session(db, session["id"]).created_at = utcnow() - timedelta(minutes=11)
-        db.commit()
+    def still_here() -> None:
+        said = app.client.post(f"/api/sessions/{session['id']}/presence", json={"active": True})
+        assert said.status_code == 200, said.text
+
+    still_here()
+    for minutes in (5, 6):
+        clock[0] += timedelta(minutes=minutes)
+        still_here()
+
+    # 过了学段原来定的 10 分钟：还开着，等孩子自己结束。
+    assert app.view(session["id"])["session"]["status"] == "active"
 
     app.script(js({"summary": "聊了 0.999… 为什么等于 1。", "interests": []}))
-    view = app.act(session["id"], action="tick")
-    assert view["session"]["status"] == "ended" and view["session"]["end_reason"] == "time_up"
+    app.client.post(f"/api/sessions/{session['id']}/end")
+    view = app.view(session["id"])
+    assert view["session"]["status"] == "ended" and view["session"]["end_reason"] == "student"
     assert view["session"]["summary"]["stats"]["explore"]["interests"] == 0
     parent = app.client.get("/api/parent").json()["children"][0]
     assert parent["today"]["used"] >= 10 * 60  # 探索的时间算进今天练了多久

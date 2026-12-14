@@ -23,7 +23,7 @@ from app.db.models import (
     StudyProgress,
     WeeklyPlanStatus,
 )
-from app.harness import parent, planning, progress, promotion, reports, selection
+from app.harness import parent, planning, progress, promotion, reports
 from app.harness import subjects as subject_book
 from app.llm.usage import utcnow
 from app.packs import stage_for_grade
@@ -51,7 +51,7 @@ D1, D2, D3 = "M8-0101", "M8-0102", "M8-0201"
 
 
 @pytest.fixture
-def year(container, house):
+def year(saturday, container, house):
     """七年级读完了：方程的应用练过三次只对过一次（不稳），分数运算连着对（稳），
     比和比例两次都没做出来（不会）。这一天排过计划，这一周出过草案。"""
     monday = dates.week_start(dates.today())
@@ -93,8 +93,8 @@ def test_the_preview_says_what_changes_what_stays_and_what_to_catch_up_on(contai
         view = promotion.preview(db, student)
     assert (view["can"], view["from_grade"], view["to_grade"]) == (True, 7, 8)
     assert (view["from_label"], view["to_label"]) == ("七年级（初一）", "八年级（初二）")
-    # 八年级新开物理、化学；这个孩子练哪几科是写死的名单，新课要家长勾了才加。
-    assert view["opening"] == ["physics", "chemistry"] and view["pinned"] is True
+    # 八年级新开物理、化学、生命科学；这个孩子练哪几科是写死的名单，新课要家长勾了才加。
+    assert view["opening"] == ["physics", "chemistry", "biology"] and view["pinned"] is True
     assert (view["stage"]["from"]["name"], view["stage"]["to"]["name"]) == ("初中基础", "初中分化")
     assert view["stage"]["to"]["daily_limit"] == stage_for_grade(8).daily_limit_minutes
     today = dates.today().isoformat()
@@ -188,7 +188,7 @@ def test_promoting_archives_bridges_activates_and_replans(container, year):
             (A2, "学年衔接说这里还不稳"),
         ]
         assert "学年衔接" not in entries[2][1]
-        assert selection.focus_of_report(db, student, subject="math") == entries[:2]
+        assert planning.focus_of_report(db, student, subject="math") == entries[:2]
         after = promotion.preview(db, student)
         assert [(row["from_grade"], row["to_grade"]) for row in after["moves"]] == [(7, 8)]
         assert (after["from_grade"], after["to_grade"]) == (8, 9)
@@ -207,6 +207,10 @@ def test_without_a_fixed_list_the_new_subjects_come_by_themselves(container, yea
             "english",
             "physics",
             "chemistry",
+            "biology",
+            "geography",
+            "history",
+            "politics",
         ]
 
 
@@ -276,7 +280,7 @@ def test_the_bridge_report_names_what_to_catch_up_on_for_longer_than_a_month(con
         )
         db.commit()
         # 六十天前的补漏诊断早就不算了；学年衔接管四个月。
-        assert selection.focus_of_report(db, student, subject="math") == [
+        assert planning.focus_of_report(db, student, subject="math") == [
             (A1, "学年衔接说这里还不稳")
         ]
 

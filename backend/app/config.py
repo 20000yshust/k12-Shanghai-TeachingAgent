@@ -9,6 +9,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = BACKEND_DIR.parent
 
+# 同时最多向模型接口发这么多请求（见 Settings.max_concurrency）。
+DEFAULT_CONCURRENCY = 24
+
 
 class Settings(BaseSettings):
     """进程级配置，来自环境变量。
@@ -37,5 +40,18 @@ class Settings(BaseSettings):
     frontend_dist: Path | None = None
     # 学生做题的时候，后台先把下一道题备好。测试里按剧本给模型的回话对号，要关掉它。
     stock_next: bool = True
+    # 孩子正等着的那道题，同时出几份、哪一份先验过用哪份：快，可几份都要花 token。
+    # 真实模型量过（中档思考）：出一份中位 38.5 秒、最慢 107 秒，十回里四回超过一分钟，0.05 元；
+    # 出两份 42 秒、66 秒，一回超过一分钟，0.07–0.08 元。
+    # 2026-12-12 晚按你的决定默认出一份：多出一份要多花一半上下，中位只快几秒。
+    # 嫌慢设成 2（环境变量 TUTOR_DRAFT_LANES）。
+    draft_lanes: int = Field(default=1, ge=1, le=4)
+    # 同时最多向模型接口发这么多请求，超出的在应用里排队。DeepSeek 的并发上限和账号余额挂钩：
+    # 接口回过“余额 6.25 元，上限 156 路”，也就是余额的 25 倍。练习卷几十道一起出时自己先限住，
+    # 免得把自己挤到 429。余额充得多可以调高（环境变量 TUTOR_MAX_CONCURRENCY）。
+    max_concurrency: int = Field(default=DEFAULT_CONCURRENCY, ge=1, le=500)
     # 应用启动时，装了学科包、知识库里却还没有的学科，照数据文件自动载入。测试里关掉。
     autoload_kb: bool = True
+    # 功能开关的文件夹放在哪（“关闭-某个功能”）。不填就是应用的顶层目录；测试里指到一个临时目录。
+    # 见 app/plugins.py。
+    feature_dir: Path | None = None

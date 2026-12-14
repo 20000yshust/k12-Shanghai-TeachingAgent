@@ -17,11 +17,20 @@
   --info-soft: #e9efff;
   --radius: 12px;
   --shadow: 0 1px 2px rgba(20, 30, 60, 0.06), 0 6px 20px rgba(20, 30, 60, 0.05);
+  /* 布局跟着屏幕大小走。
+     基准字号：2270 像素宽以下的屏幕都是 15 像素，往上慢慢长到 18；样式表里的字号都写成 rem，跟着它变。
+     侧栏宽度、正文最宽、页边留白也是这样。窗口不到 1580 像素宽时，正文和原来一样宽（1060），只是居中了。 */
+  font-size: clamp(15px, 0.66vw, 18px);
+  --side: clamp(216px, 10.5vw, 276px);
+  --wide: clamp(1060px, calc(100vw - 520px), 1840px);
+  /* 读和填表的页面（使用指导、问怎么用、家长出题）正文窄一些，一行不要太长；窄屏上和原来差不多宽。 */
+  --read: clamp(900px, calc(100vw - 1400px), 1040px);
+  --pad-x: clamp(44px, 2.5vw, 64px);
+  --pad-top: clamp(36px, 2.2vw, 56px);
   color: var(--text);
   font-family:
     -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue",
     "Microsoft YaHei", sans-serif;
-  font-size: 15px;
   line-height: 1.65;
 }
 
@@ -41,14 +50,14 @@ p {
 }
 
 h2 {
-  font-size: 17px;
+  font-size: 1.1333rem;
   margin-bottom: 8px;
 }
 
 code,
 pre {
   font-family: ui-monospace, "SF Mono", Menlo, monospace;
-  font-size: 13px;
+  font-size: 0.8667rem;
 }
 
 code {
@@ -73,7 +82,7 @@ pre {
 
 .shell {
   display: grid;
-  grid-template-columns: 216px minmax(0, 1fr);
+  grid-template-columns: var(--side) minmax(0, 1fr);
   min-height: 100vh;
 }
 
@@ -93,7 +102,7 @@ pre {
   align-items: center;
   gap: 10px;
   font-weight: 650;
-  font-size: 17px;
+  font-size: 1.1333rem;
   padding: 4px 10px 18px;
 }
 
@@ -105,18 +114,19 @@ pre {
   border-radius: 9px;
   background: var(--primary);
   color: #fff;
-  font-size: 16px;
+  font-size: 1.0667rem;
 }
 
+/* 导航一共十项，行距沿用收紧后的样子：矮屏上整栏也放得下，不用滚。 */
 .nav-heading {
-  font-size: 12px;
+  font-size: 0.8rem;
   color: var(--muted);
-  padding: 14px 10px 6px;
+  padding: 10px 10px 4px;
 }
 
 .nav-item {
   display: block;
-  padding: 8px 10px;
+  padding: 3px 10px;
   border-radius: 8px;
   color: var(--text);
   text-decoration: none;
@@ -150,17 +160,24 @@ pre {
 
 .version {
   color: var(--muted);
-  font-size: 12px;
+  font-size: 0.8rem;
 }
 
+/* 正文居中，最宽跟着屏幕变。 */
 .main {
-  padding: 36px 44px 64px;
-  max-width: 1060px;
+  padding: var(--pad-top) var(--pad-x) 64px;
+  max-width: var(--wide);
+  margin: 0 auto;
   width: 100%;
 }
 
+/* 卡片之间、页面上头的说明文字一行别太长（六十来个汉字），右边空着就空着。 */
+.main > p:not(.banner) {
+  max-width: 62em;
+}
+
 .page-title {
-  font-size: 26px;
+  font-size: 1.7333rem;
   font-weight: 650;
   margin-bottom: 10px;
 }
@@ -238,7 +255,7 @@ pre {
   display: inline-block;
   padding: 1px 9px;
   border-radius: 999px;
-  font-size: 12.5px;
+  font-size: 0.8333rem;
   font-weight: 600;
   white-space: nowrap;
 }
@@ -353,7 +370,7 @@ a.button.primary {
 }
 
 .field > span {
-  font-size: 13px;
+  font-size: 0.8667rem;
   color: var(--muted);
   font-weight: 600;
 }
@@ -401,7 +418,7 @@ a.button.primary {
   width: 100%;
   border-collapse: collapse;
   margin-top: 14px;
-  font-size: 14px;
+  font-size: 0.9333rem;
 }
 
 .data th,
@@ -415,7 +432,7 @@ a.button.primary {
 .data th {
   color: var(--muted);
   font-weight: 600;
-  font-size: 13px;
+  font-size: 0.8667rem;
 }
 
 /* 题目、对话里的表：格子有边线、居中，窄表不铺满。 */
@@ -437,7 +454,10 @@ a.button.primary {
 
 .cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  grid-template-columns: repeat(
+    auto-fill,
+    minmax(clamp(320px, 26vw, 680px), 1fr)
+  );
   gap: 16px;
   margin-top: 18px;
 }
@@ -454,6 +474,14 @@ a.button.primary {
   gap: 14px;
 }
 
+/* 窗口窄的时候，档案卡底下那一排按钮放不下就折行，不往右溢出。 */
+@media (max-width: 1100px) {
+  .student-card .row {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+}
+
 /* 卡片网格里占满一整行：升年级的面板紧跟在那个孩子的卡片下面。 */
 .card-span {
   grid-column: 1 / -1;
@@ -468,7 +496,7 @@ a.button.primary {
 
 .student-head h2 {
   margin: 0;
-  font-size: 18px;
+  font-size: 1.2rem;
 }
 
 .student-avatar {
@@ -478,7 +506,7 @@ a.button.primary {
   height: 48px;
   border-radius: 14px;
   background: #f1f3f9;
-  font-size: 26px;
+  font-size: 1.7333rem;
 }
 
 .choice {
@@ -487,7 +515,7 @@ a.button.primary {
   border: 1px solid var(--border);
   border-radius: 10px;
   background: #fff;
-  font-size: 22px;
+  font-size: 1.4667rem;
   cursor: pointer;
 }
 
@@ -519,7 +547,7 @@ a.button.primary {
 }
 
 .facts dt {
-  font-size: 13px;
+  font-size: 0.8667rem;
   color: var(--muted);
   font-weight: 600;
 }
@@ -529,14 +557,110 @@ a.button.primary {
   word-break: break-all;
 }
 
+.mobile-bar,
+.sidebar-backdrop {
+  display: none;
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+.drop-active {
+  outline: 2px dashed var(--primary);
+  outline-offset: 4px;
+}
+
+.phone-url {
+  font-size: 1.15rem;
+  word-break: break-all;
+}
+
+/* 手机传图的二维码挨着网址：黑格用字色画，底是白的，四周留白在 SVG 里。 */
+.phone-link {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+}
+
+.phone-link p {
+  margin: 0;
+}
+
+.qr-code {
+  flex: none;
+  padding: 6px;
+  color: #111;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+/* 运行状态页里折起来的技术细节。 */
+.status-technical > summary {
+  cursor: pointer;
+  font-weight: 600;
+  margin: 10px 0;
+}
+
+.field.inline.grow {
+  flex: 1 1 240px;
+  min-width: 240px;
+}
+
+.field.inline.grow input {
+  width: 100%;
+  min-width: 180px;
+}
+
 @media (max-width: 860px) {
   .shell {
     grid-template-columns: 1fr;
   }
 
+  .mobile-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 16px;
+    background: #fff;
+    border-bottom: 1px solid var(--border);
+    position: sticky;
+    top: 0;
+    z-index: 40;
+  }
+
+  .mobile-bar-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 650;
+  }
+
+  .sidebar-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.36);
+    z-index: 50;
+  }
+
   .sidebar {
-    position: static;
-    height: auto;
+    display: none;
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: 264px;
+    max-width: 82vw;
+    height: 100vh;
+    overflow-y: auto;
+    z-index: 60;
+    box-shadow: 0 14px 40px rgba(15, 23, 42, 0.25);
+  }
+
+  .sidebar.open {
+    display: flex;
   }
 
   .main {
@@ -551,7 +675,7 @@ a.button.primary {
 /* ---------- 练习这一轮加的 ---------- */
 
 .small {
-  font-size: 13px;
+  font-size: 0.8667rem;
 }
 
 .link {
@@ -575,7 +699,7 @@ a.button.primary {
   border-radius: 999px;
   background: #fff;
   cursor: pointer;
-  font-size: 13.5px;
+  font-size: 0.9rem;
 }
 
 .chip.selected {
@@ -655,7 +779,7 @@ a.button.primary {
 
 .subject-chips .chip {
   padding: 1px 10px;
-  font-size: 13px;
+  font-size: 0.8667rem;
 }
 
 .who-item.selected {
@@ -672,7 +796,7 @@ a.button.primary {
   height: 34px;
   border-radius: 10px;
   background: #f1f3f9;
-  font-size: 19px;
+  font-size: 1.2667rem;
   flex: none;
 }
 
@@ -690,7 +814,7 @@ a.button.primary {
 }
 
 .who-grade {
-  font-size: 12px;
+  font-size: 0.8rem;
   color: var(--muted);
 }
 
@@ -717,7 +841,73 @@ a.button.primary {
 
 .rich h4 {
   margin: 12px 0 4px;
-  font-size: 15.5px;
+  font-size: 1.0333rem;
+}
+
+/* 应用照画法画的配图：题目文字里的一行地址，这里换成图。宽度跟着栏宽走，高度不超过一屏的三分之一。 */
+.rich-figure {
+  margin: 8px 0 6px;
+  text-align: center;
+}
+
+.rich img.figure {
+  width: auto;
+  height: auto;
+  max-width: min(100%, 560px);
+  max-height: 340px;
+}
+
+/* 要写公式的输入框：下面一排常用符号，再下面是排出来的样子。 */
+.math-area {
+  display: block;
+  min-width: 0;
+}
+
+.math-pads {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.math-pads .pad {
+  min-width: 28px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 0.9333rem;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.math-pads .pad:hover {
+  background: var(--bg);
+}
+
+.math-preview {
+  margin-top: 6px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: var(--bg);
+  font-size: 0.9333rem;
+}
+
+.math-preview > span {
+  color: var(--muted);
+}
+
+.math-preview .rich {
+  display: inline;
+}
+
+.math-preview .rich p {
+  display: inline;
+  margin: 0;
+}
+
+.math-preview .rich ul {
+  margin: 0;
 }
 
 .formula-block {
@@ -726,7 +916,7 @@ a.button.primary {
   overflow-x: auto;
 }
 
-/* 开始区 */
+/* 起手的那一块（今日的“还想练别的”、解题辅导、课外探索）：左边一大块，右边竖着几张小卡 */
 
 .start-grid {
   display: grid;
@@ -842,7 +1032,7 @@ a.button.primary {
 }
 
 .picker-mark {
-  font-size: 30px;
+  font-size: 2rem;
 }
 
 .photo-preview {
@@ -866,8 +1056,9 @@ a.button.primary {
 
 /* 一次练习 */
 
+/* 一次练习：对话和题目的卡片要地方，比别的页面宽；太宽了字离得太远，也有个上限。 */
 .main:has(.session) {
-  max-width: none;
+  max-width: var(--wide);
 }
 
 .session-bar {
@@ -943,6 +1134,121 @@ a.button.primary {
   flex: 1;
 }
 
+/* 对话里教练讲题用的图（见 ChatFigure）：贴着讲到它的那句话——题目图跟在教练第一句话后面，提示的图
+   跟在提示后面，参考解答里一步一张。占的是对话内容的地方，对话框本身的大小不变。图再高也不超过
+   三分之一屏上下，看不清的点开看大的（下面 .lightbox）。 */
+.chat-figure {
+  margin: 2px 0;
+  padding: 8px 12px 10px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  border-top-left-radius: 4px;
+  background: #fff;
+}
+
+.chat-figure-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.chat-figure-open {
+  display: block;
+  max-width: 100%;
+  margin: 6px auto 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+}
+
+.chat-figure-open > img {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: min(38vh, 340px);
+  margin: 0 auto;
+}
+
+/* 参考解答里一步一张的图：点一下也盖住整页看大的。 */
+.transcript .rich img.figure {
+  cursor: zoom-in;
+}
+
+/* 点开的大图：盖住整页。上面一排换“画到第几步”，点空白处、点“关掉”、按 Esc 都能关掉。 */
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 20px;
+  background: rgba(18, 22, 38, 0.88);
+}
+
+.lightbox > img {
+  width: min(96vw, 1100px);
+  height: auto;
+  max-height: calc(100vh - 200px);
+  border-radius: 10px;
+  background: #fff;
+  cursor: default;
+}
+
+.lightbox-steps {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+.lightbox-steps button {
+  padding: 6px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.lightbox-steps button.selected {
+  border-color: #fff;
+  background: #fff;
+  color: var(--primary);
+}
+
+.lightbox-note {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin: 0;
+  color: #fff;
+  font-size: 1.0667rem;
+  text-align: center;
+}
+
+.lightbox-note .muted {
+  color: rgba(255, 255, 255, 0.75);
+}
+
+.lightbox-shut {
+  flex: none;
+}
+
+/* 图还在后台画：先在它将来的位置上说一声。 */
+.chat-figure-wait {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
 .bubble {
   padding: 10px 14px;
   border-radius: 14px;
@@ -983,14 +1289,14 @@ a.button.primary {
   place-items: center;
   border-radius: 50%;
   background: var(--primary-soft);
-  font-size: 16px;
+  font-size: 1.0667rem;
 }
 
 .note-line {
   align-self: center;
   text-align: center;
   color: var(--muted);
-  font-size: 13.5px;
+  font-size: 0.9rem;
 }
 
 .note-line .rich p {
@@ -1057,6 +1363,29 @@ a.button.primary {
   padding: 10px 14px;
   border-radius: 10px;
   background: var(--ok-soft);
+}
+
+/* 解题辅导里一道题问完了：说一声怎么收场的，再给出去处（再练一道、往下走、再问一道）。
+   排在批改结果后面：先看到做得怎么样，再看到接下来做什么。 */
+.card.question-done {
+  margin-top: 14px;
+}
+
+.question-done h3,
+.next-steps h3 {
+  margin: 0 0 6px;
+  font-size: 1rem;
+}
+
+.next-steps {
+  margin-top: 14px;
+}
+
+/* 去处一行：名字在上、理由在下。题目卡旁边的侧栏窄，排成一行放不下。 */
+.next-steps .kp-text {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
 }
 
 .card.grading {
@@ -1132,6 +1461,11 @@ a.button.primary {
   color: #fff;
 }
 
+/* 一页最上面的那一排栏（原来分开的几页并成了一页里的几栏）：贴着正文顶上，页标题跟在它后面。 */
+.page-tabs {
+  margin-top: 0;
+}
+
 .card.confirm {
   border-color: var(--warn);
   box-shadow: 0 0 0 4px var(--warn-soft);
@@ -1160,6 +1494,13 @@ a.button.primary {
   animation: spin 0.9s linear infinite;
 }
 
+/* 等待提示下面的小字：现在是谁在干活、等了多久。 */
+.waiting-note {
+  margin: 10px 0 0 32px;
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+
 @keyframes spin {
   to {
     transform: rotate(360deg);
@@ -1168,7 +1509,7 @@ a.button.primary {
 
 .card.summary {
   margin-top: 18px;
-  max-width: 720px;
+  max-width: 48em;
 }
 
 .stats {
@@ -1180,10 +1521,12 @@ a.button.primary {
   padding: 6px 14px;
   border-radius: 10px;
   background: #f4f6fb;
+  white-space: nowrap;
+  word-break: keep-all;
 }
 
 .stat strong {
-  font-size: 19px;
+  font-size: 1.2667rem;
   margin: 0 2px;
 }
 
@@ -1220,7 +1563,7 @@ a.button.primary {
   border-radius: 50%;
   background: #fff;
   cursor: pointer;
-  font-size: 24px;
+  font-size: 1.6rem;
 }
 
 .face.selected {
@@ -1261,7 +1604,7 @@ a.button.primary {
   list-style: none;
   margin: 8px 0 0;
   padding: 0;
-  font-size: 13.5px;
+  font-size: 0.9rem;
 }
 
 .run-steps li {
@@ -1323,7 +1666,7 @@ a.button.primary {
 }
 
 .sources {
-  font-size: 13.5px;
+  font-size: 0.9rem;
   color: var(--muted);
 }
 
@@ -1349,6 +1692,16 @@ a.button.primary {
 
 .memory-row:last-child {
   border-bottom: 0;
+}
+
+/* 收起来的那一段：折着，点开才看。 */
+.memory-hidden > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.memory-hidden[open] > summary {
+  margin-bottom: 8px;
 }
 
 /* 练习记录 */
@@ -1431,8 +1784,15 @@ a.button.primary {
 
 /* 使用指导 */
 
+/* 使用指导、问怎么用、家长出题是读和填表的页面：整栏窄一些，标题和内容一起居中。 */
+.main:has(.guide),
+.main:has(.ask),
+.main:has(.sheets) {
+  max-width: calc(var(--read) + 2 * var(--pad-x));
+}
+
 .guide > .card {
-  max-width: 860px;
+  max-width: none;
 }
 
 .guide-toc {
@@ -1449,7 +1809,7 @@ a.button.primary {
   background: #fff;
   color: inherit;
   text-decoration: none;
-  font-size: 13.5px;
+  font-size: 0.9rem;
   font-weight: 500;
 }
 
@@ -1459,7 +1819,7 @@ a.button.primary {
 }
 
 .guide h3 {
-  font-size: 15.5px;
+  font-size: 1.0333rem;
   margin: 22px 0 6px;
 }
 
@@ -1503,7 +1863,7 @@ a.button.primary {
   border: 1px solid var(--border);
   border-radius: 6px;
   background: #f6f7fb;
-  font-size: 13px;
+  font-size: 0.8667rem;
   font-weight: 600;
   white-space: nowrap;
 }
@@ -1542,7 +1902,7 @@ a.button.primary {
   border-radius: 50%;
   background: #eef0f6;
   color: var(--muted);
-  font-size: 13.5px;
+  font-size: 0.9rem;
   font-weight: 650;
 }
 
@@ -1557,7 +1917,7 @@ a.button.primary {
 }
 
 .setup p {
-  font-size: 14px;
+  font-size: 0.9333rem;
 }
 
 .faq {
@@ -1611,9 +1971,10 @@ a.button.primary {
   transition: width 0.4s;
 }
 
+/* 核对卷子：左边是卷面的扫描件，要地方；也有个上限。 */
 .main:has(.paper-confirm),
 .main:has(.source-picker) {
-  max-width: 1560px;
+  max-width: clamp(1200px, calc(100vw - 480px), 1880px);
 }
 
 /* 解题辅导：从一页上挑题。 */
@@ -1753,7 +2114,7 @@ a.button.primary {
   border-radius: 4px 0 4px 0;
   background: rgba(59, 110, 245, 0.85);
   color: #fff;
-  font-size: 12px;
+  font-size: 0.8rem;
   font-weight: 700;
   pointer-events: none;
 }
@@ -1766,7 +2127,7 @@ a.button.primary {
   border-radius: 6px 6px 0 0;
   background: var(--danger);
   color: #fff;
-  font-size: 12px;
+  font-size: 0.8rem;
   font-weight: 700;
   cursor: grab;
 }
@@ -1838,6 +2199,16 @@ a.button.primary {
   white-space: nowrap;
 }
 
+.drop-active {
+  outline: 2px dashed var(--primary);
+  outline-offset: 4px;
+}
+
+.phone-url {
+  font-size: 1.15rem;
+  word-break: break-all;
+}
+
 .item-nav {
   display: flex;
   flex-wrap: wrap;
@@ -1861,7 +2232,7 @@ a.button.primary {
   min-height: 96px;
   padding: 12px;
   color: var(--muted);
-  font-size: 13.5px;
+  font-size: 0.9rem;
   text-align: center;
 }
 
@@ -1967,6 +2338,173 @@ a.button.primary {
   min-width: 0;
 }
 
+/* 试卷汇总：要家长动手的卷子、各科现状、趋势线、每一次考试。 */
+a.banner {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+}
+
+a.banner:hover {
+  text-decoration: underline;
+}
+
+.exam-hint {
+  margin-top: 10px;
+}
+
+.exam-subjects {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+  gap: 16px;
+  margin-top: 18px;
+}
+
+.card.exam-subject {
+  margin-top: 0;
+}
+
+.card.exam-subject h3,
+.exam-group h3,
+.exam-tables h3 {
+  font-size: 1rem;
+  margin: 16px 0 8px;
+}
+
+.exam-subject .stats {
+  margin-bottom: 8px;
+}
+
+.exam-trend {
+  display: block;
+  width: 100%;
+  max-width: 440px;
+  height: auto;
+  margin-top: 8px;
+}
+
+.exam-trend-base {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.exam-trend-line {
+  fill: none;
+  stroke: var(--primary);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.exam-trend-dot {
+  fill: var(--primary);
+  stroke: var(--surface);
+  stroke-width: 1.5;
+}
+
+.exam-trend-dot:hover {
+  fill: var(--primary-hover);
+}
+
+.exam-trend-label,
+.exam-trend-value {
+  font-size: 11px;
+  fill: var(--muted);
+}
+
+.exam-trend-value {
+  fill: var(--text);
+  font-weight: 600;
+}
+
+.exam-weak {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.exam-weak > li {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.exam-chapter {
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: #eef0f6;
+  color: var(--muted);
+  font-size: 0.8667rem;
+}
+
+.exam-chapter.ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.exam-chapter.warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.exam-chapter.danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.exam-up {
+  color: var(--ok);
+  font-weight: 600;
+}
+
+.exam-down {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+/* 表比页面宽的时候自己横向滚动。 */
+.exam-scroll {
+  overflow-x: auto;
+}
+
+.exam-history {
+  min-width: 720px;
+}
+
+.exam-tables {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 16px;
+}
+
+.exam-table th,
+.exam-table td {
+  white-space: nowrap;
+}
+
+.exam-table td:first-child {
+  min-width: 6em;
+  white-space: normal;
+}
+
+.exam-marks {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 0.8333rem;
+  font-weight: 600;
+}
+
+.exam-tables h3 {
+  margin-top: 10px;
+}
+
 .page-strip {
   display: flex;
   gap: 12px;
@@ -1990,6 +2528,12 @@ a.button.primary {
 
 .page-cell .button {
   padding: 2px 8px;
+}
+
+/* 一格只有 120 像素宽：“第几页”和三个按钮放不下一行，折成两行，别把字挤成竖的。 */
+.page-cell .row {
+  flex-wrap: wrap;
+  row-gap: 2px;
 }
 
 button.page-cell {
@@ -2052,7 +2596,7 @@ button.page-cell {
   border: 1px solid var(--border);
   border-radius: 8px;
   color: var(--primary);
-  font-size: 12.5px;
+  font-size: 0.8333rem;
   font-weight: 600;
   text-decoration: none;
 }
@@ -2133,7 +2677,7 @@ button.page-cell {
   height: 24px;
   border: 1px solid var(--border);
   border-radius: 50%;
-  font-size: 13px;
+  font-size: 0.8667rem;
 }
 
 .stepper li.done .stepper-dot {
@@ -2199,7 +2743,7 @@ button.page-cell {
 
 .mistake-more > summary {
   color: var(--muted);
-  font-size: 13.5px;
+  font-size: 0.9rem;
   cursor: pointer;
 }
 
@@ -2233,7 +2777,7 @@ button.page-cell {
   border: 1px solid var(--border);
   border-radius: 10px;
   background: #fafbfe;
-  font-size: 13px;
+  font-size: 0.8667rem;
   text-align: center;
 }
 
@@ -2250,7 +2794,7 @@ button.page-cell {
 
 .review-when {
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 0.8333rem;
 }
 
 .review-steps li.done {
@@ -2362,7 +2906,7 @@ button.page-cell {
   height: 22px;
   border: 1.5px solid var(--border);
   border-radius: 50%;
-  font-size: 13px;
+  font-size: 0.8667rem;
   color: #fff;
 }
 
@@ -2421,7 +2965,7 @@ button.page-cell {
   padding: 8px;
   border-radius: 8px;
   background: #f4f6fb;
-  font-size: 14px;
+  font-size: 0.9333rem;
 }
 
 .week-item p {
@@ -2435,7 +2979,7 @@ button.page-cell {
 
 .week-tools select {
   padding: 3px 6px;
-  font-size: 12.5px;
+  font-size: 0.8333rem;
 }
 
 .week-talk {
@@ -2467,7 +3011,7 @@ button.page-cell {
 .week-say.parent p {
   padding: 0 12px;
   background: none;
-  font-size: 13px;
+  font-size: 0.8667rem;
 }
 
 .week-say-box {
@@ -2570,7 +3114,7 @@ button.page-cell {
 
 .review-list summary {
   cursor: pointer;
-  font-size: 14px;
+  font-size: 0.9333rem;
 }
 
 .review-list ol {
@@ -2585,7 +3129,7 @@ button.page-cell {
 .review-list li {
   display: flex;
   gap: 6px;
-  font-size: 13.5px;
+  font-size: 0.9rem;
 }
 
 .review-list li.explained > span:first-child,
@@ -2627,7 +3171,7 @@ button.page-cell {
 .review-notes {
   margin: 6px 0;
   padding-left: 18px;
-  font-size: 13.5px;
+  font-size: 0.9rem;
 }
 
 .variant-block {
@@ -2697,7 +3241,7 @@ button.page-cell {
 /* 课外探索、拓展库、每周推荐 */
 
 .explore-question {
-  font-size: 16px;
+  font-size: 1.0667rem;
   font-weight: 600;
   line-height: 1.6;
 }
@@ -2741,7 +3285,7 @@ button.page-cell {
 
 .explore-map summary {
   cursor: pointer;
-  font-size: 14px;
+  font-size: 0.9333rem;
 }
 
 .explore-map ol {
@@ -2758,7 +3302,7 @@ button.page-cell {
   flex-wrap: wrap;
   align-items: baseline;
   gap: 2px 12px;
-  font-size: 13.5px;
+  font-size: 0.9rem;
 }
 
 .explore-map li a {
@@ -2826,21 +3370,17 @@ button.page-cell {
 }
 
 .profile-number {
-  font-size: 58px;
+  font-size: 3.8667rem;
   font-weight: 700;
   line-height: 1.05;
   color: var(--tint, var(--primary));
 }
 
 .profile-number small {
-  font-size: 17px;
+  font-size: 1.1333rem;
   font-weight: 600;
   color: var(--muted);
   margin-left: 4px;
-}
-
-.profile-radar {
-  text-align: center;
 }
 
 .radar {
@@ -2878,7 +3418,7 @@ button.page-cell {
 }
 
 .radar-label {
-  font-size: 13.5px;
+  font-size: 0.9rem;
   font-weight: 600;
   fill: var(--text);
 }
@@ -2930,7 +3470,7 @@ button.page-cell {
 }
 
 .curve-label {
-  font-size: 12px;
+  font-size: 0.8rem;
   fill: var(--muted);
 }
 
@@ -3002,7 +3542,7 @@ button.page-cell {
   flex-shrink: 0;
 }
 
-/* 练习页底部的那一条：挑了哪几个知识点、什么时候能开始。 */
+/* “今日”页底部的那一条：挑了哪几个知识点、什么时候能开始。 */
 .combo-bar {
   position: fixed;
   left: 50%;
@@ -3038,7 +3578,7 @@ button.page-cell {
   border-radius: 999px;
   background: var(--primary-soft);
   color: var(--primary);
-  font-size: 13.5px;
+  font-size: 0.9rem;
 }
 
 .combo-chip button {
@@ -3047,7 +3587,7 @@ button.page-cell {
   padding: 0 5px;
   cursor: pointer;
   color: var(--primary);
-  font-size: 16px;
+  font-size: 1.0667rem;
   line-height: 1.2;
 }
 
@@ -3085,11 +3625,11 @@ button.page-cell {
 /* 问怎么用 */
 
 .ask {
-  max-width: 860px;
+  max-width: none;
 }
 
 .ask-intro h2 {
-  font-size: 17px;
+  font-size: 1.1333rem;
 }
 
 .ask-quick {
@@ -3131,7 +3671,7 @@ button.page-cell {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  font-size: 13.5px;
+  font-size: 0.9rem;
   color: var(--muted);
 }
 
@@ -3145,7 +3685,7 @@ button.page-cell {
   border-radius: 10px;
   background: #fff;
   padding: 8px 12px;
-  font-size: 14px;
+  font-size: 0.9333rem;
 }
 
 .ask-passage > summary {
@@ -3157,7 +3697,7 @@ button.page-cell {
 .ask-more {
   display: inline-block;
   margin-top: 6px;
-  font-size: 13.5px;
+  font-size: 0.9rem;
   color: var(--primary);
 }
 
@@ -3183,13 +3723,13 @@ button.page-cell {
   border-radius: 4px;
   background: var(--primary-soft);
   color: var(--primary);
-  font-size: 11.5px;
+  font-size: 0.7667rem;
 }
 
 /* 家长出题 */
 
 .sheets {
-  max-width: 900px;
+  max-width: none;
 }
 
 .sheet-picks {
@@ -3246,6 +3786,23 @@ button.page-cell {
   align-items: center;
 }
 
+/* 模拟卷的卷首照真题：标题、考试时间和满分居中。 */
+.sheet-head.is-mock h1 {
+  text-align: center;
+  font-size: 1.35rem;
+  letter-spacing: 1px;
+}
+
+.sheet-head.is-mock .sheet-examline {
+  text-align: center;
+}
+
+/* 这一大题每题分值不一样的时候，题号后面标上这一题几分。 */
+.sheet-score {
+  font-weight: 400;
+  color: #444;
+}
+
 .sheet-list {
   list-style: none;
   margin: 10px 0 0;
@@ -3270,6 +3827,62 @@ button.page-cell {
 }
 
 /* 练习卷：屏幕上是一张纸，打印时只留它 */
+
+/* ---------- 屏幕很宽时，一整行拉得太长的页面 ---------- */
+
+/* 这几个外壳平时不参与排版（display: contents）：卡片还是页面正文的直接下一代，一张挨一张。 */
+.today-page,
+.today-body,
+.today-main,
+.today-side,
+.road-chapters,
+.settings-page {
+  display: contents;
+}
+
+/* 今日：左边是今天要做的事和“还想练别的”（挑知识点、组合题），
+   右边上下叠着两张去问教练的入口卡、这周的课外推荐和“练过的”。 */
+@media (min-width: 1180px) {
+  .today-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+    column-gap: 20px;
+    align-items: start;
+  }
+
+  /* 两栏各自是一个整体（平时是 display: contents，卡片会被网格各自认领，排乱）。 */
+  .today-main,
+  .today-side {
+    display: block;
+    min-width: 0;
+  }
+}
+
+/* “还想练别的”并排放不下两块（宽屏上它在左栏里）：知识点和组合题上下排，窄屏上也是。 */
+.today-main .start-grid {
+  grid-template-columns: 1fr;
+}
+
+/* 成长路线：一章一张卡，屏幕够宽时两章并排，一行里名字和按钮不至于隔着一米远。 */
+@media (min-width: 1580px) {
+  .road-chapters {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 20px;
+    align-items: start;
+  }
+}
+
+/* 一张练习卷：卷面是定宽的一张纸，标题和工具条跟着它收成一栏，摆在正中，
+   工具条两头的按钮不至于隔得很远。 */
+.main:has(.sheet-paper) {
+  max-width: calc(820px + 2 * var(--pad-x));
+}
+
+/* 设置是填表的页面，不用拉到最宽。 */
+.main:has(.settings-page) {
+  max-width: min(var(--wide), 1360px);
+}
 
 .sheet-paper {
   background: #fff;
@@ -3347,6 +3960,28 @@ button.page-cell {
   font-size: 17px;
 }
 
+/* 模拟卷卷首的一句话：这份卷子在整场考试里是什么（综合测试里的物理部分、不含听说的笔试卷）。 */
+.sheet-examnote {
+  margin: 2px 0 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+
+/* 模拟卷一大题里的小标题：（一）默写与运用（13 分）。 */
+.sheet-part {
+  margin: 14px 0 8px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+/* 交代在卷面上的一句话（听力材料由家长照着读）。 */
+.sheet-note {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
 .sheet-answer {
   margin-bottom: 12px;
   font-size: 14.5px;
@@ -3408,10 +4043,17 @@ button.page-cell {
   line-height: 1.65;
 }
 
-/* 整道题（文章、小题、作答的地方）放得下一页就整块挪到下一页：作答的横线不单独落到下一页。 */
-.sheet-question.long .sheet-body {
+/* 大题的标题、小标题和它们下面第一道题的题干放在这一块里，整块不拆：打印分页时标题永远跟着题走，
+   标题自己也不会被拆到两页上。（“标题后面不分开”那条规则浏览器支持得不好，试出来标题会被拆开，
+   还会把整页让空。）放得下一页就整块挪到下一页；作答的地方在块的外面，可以接着排到下一页。 */
+.sheet-keep {
   break-inside: avoid;
   page-break-inside: avoid;
+}
+
+/* 作答的地方在题干下面另起一行，和题干左对齐：照着一个看不见的题号留出左边。 */
+.sheet-blank {
+  visibility: hidden;
 }
 
 /* 题干本身（一整篇文章连同小题）放得下一页就整块挪到下一页，不从文章中间断开。 */
@@ -3443,8 +4085,6 @@ button.page-cell {
   margin: 20px 0 10px;
   font-size: 16px;
   font-weight: 700;
-  break-after: avoid;
-  page-break-after: avoid;
 }
 
 .sheet-block:first-of-type .sheet-section {
@@ -3460,6 +4100,13 @@ button.page-cell {
   margin: 0 0 4px;
 }
 
+/* 完形填空每空一行的四个选项：字小一号、行距紧一点，十五行选项连同短文多半排得进一页。 */
+.sheet-text .rich p.opts {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
 .sheet-focus {
   margin: 2px 0 0;
   font-size: 12.5px;
@@ -3472,6 +4119,16 @@ button.page-cell {
 
 .sheet-work.lines {
   height: calc(var(--lines, 6) * 10mm);
+}
+
+/* 作图题：一块方格（5 毫米一格），在上面画光线、力、电路。 */
+.sheet-work.grid {
+  height: 52mm;
+  border: 1px solid #9aa0b4;
+  background-image:
+    linear-gradient(#d9dce6 1px, transparent 1px),
+    linear-gradient(90deg, #d9dce6 1px, transparent 1px);
+  background-size: 5mm 5mm;
 }
 
 /* 作文：一个带框的地方，横线密一些，一篇长作文可以写到下一页。 */
@@ -3496,6 +4153,11 @@ button.page-cell {
     margin: 14mm;
   }
 
+  /* 打印出来多大和屏幕多大没关系：字号回到基准。 */
+  :root {
+    font-size: 15px;
+  }
+
   .sidebar,
   .sheet-tools,
   .no-print {
@@ -3506,7 +4168,8 @@ button.page-cell {
     display: block;
   }
 
-  .main {
+  .main,
+  .main:has(.sheet-paper) {
     padding: 0;
     max-width: none;
   }
@@ -3523,5 +4186,177 @@ button.page-cell {
   .sheet-essay {
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
+  }
+
+  /* 卷面上的配图：一道题的图最高不超过六厘米，辅助线的颜色也印出来。 */
+  .rich img.figure {
+    max-width: 80mm;
+    max-height: 56mm;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}
+
+/* 真题库：左边挑卷子，右边看卷子或者看规律。 */
+.exams-body {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.exams-list {
+  position: sticky;
+  top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+}
+
+.exams-list h3 {
+  margin: 0 0 4px;
+  font-size: 0.95rem;
+}
+
+.exams-list ul {
+  margin: 0;
+}
+
+.exams-list li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+}
+
+.exams-list .link.is-here {
+  color: var(--primary);
+}
+
+.exams-paper h2 {
+  margin-top: 0;
+}
+
+.exams-section {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.exams-section h3 {
+  margin: 0 0 8px;
+}
+
+.exams-material {
+  margin-bottom: 10px;
+  padding: 6px 12px;
+  border-left: 3px solid var(--border);
+}
+
+.exams-questions {
+  list-style: none;
+  padding-left: 0;
+}
+
+.exams-questions > li {
+  margin-bottom: 14px;
+}
+
+.exams-questions > li > p {
+  margin: 0;
+}
+
+.exams-answers {
+  margin-top: 20px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--border);
+}
+
+.exams-hot {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9333rem;
+}
+
+.exams-hot th,
+.exams-hot td {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.exams-rows > li {
+  margin-bottom: 8px;
+}
+
+/* 往题库里贴一份卷子：表单，和切出来的样子。 */
+.exams-add {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.exams-add textarea {
+  width: 100%;
+  line-height: 1.6;
+}
+
+.exams-cut {
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.exams-cut h3 {
+  margin: 0 0 6px;
+}
+
+.exams-cut h4 {
+  margin: 12px 0 4px;
+}
+
+.exams-cut ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.exams-cut ul > li {
+  margin: 3px 0;
+  font-size: 0.9333rem;
+}
+
+/* 押题卷的依据：只给家长看（在 no-print 里，不印）。 */
+.sheet-predict {
+  margin: 6px 0 10px;
+}
+
+.sheet-predict summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.sheet-predict ol {
+  max-height: 340px;
+  overflow: auto;
+}
+
+.sheet-predict li {
+  margin-bottom: 4px;
+  font-size: 0.9333rem;
+}
+
+@media (max-width: 860px) {
+  .exams-body {
+    grid-template-columns: 1fr;
+  }
+
+  .exams-list {
+    position: static;
+    max-height: none;
   }
 }

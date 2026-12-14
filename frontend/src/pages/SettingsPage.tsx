@@ -32,6 +32,20 @@ const CAPABILITIES: { flag: Flag; label: string; why: string }[] = [
   },
 ];
 
+// 常用的接口：点一下把地址和模型名填好，还能再改。模型名和定价照各家公开的文档，2026 年 12 月查的。
+const PRESETS = [
+  {
+    name: "DeepSeek",
+    base_url: "https://api.deepseek.com",
+    model: "deepseek-flash",
+  },
+  {
+    name: "智谱 GLM",
+    base_url: "https://open.bigmodel.cn/api/paas/v4",
+    model: "glm-5.4",
+  },
+];
+
 const EMPTY_FORM: LlmSettingsInput = {
   base_url: "",
   model: "",
@@ -63,6 +77,7 @@ export default function SettingsPage() {
   const [testResult, setTestResult] = useState<TestChat | null>(null);
   const [capabilities, setCapabilities] = useState<Capabilities | null>(null);
   const [saved, setSaved] = useState(false);
+  const [keyDraft, setKeyDraft] = useState("");
 
   // 第二个参数为 false 时保留界面上已有的探测结果：模拟模式下设置里不带能力信息，
   // 探测后再刷新设置会把刚拿到的结果清掉。
@@ -110,7 +125,7 @@ export default function SettingsPage() {
   const modeLocked = settings.mode !== "auto";
 
   return (
-    <>
+    <div className="settings-page">
       <h1 className="page-title">模型接入</h1>
 
       {settings.active_provider === "mock" ? (
@@ -134,6 +149,30 @@ export default function SettingsPage() {
         <h2>接入设置</h2>
         <p className="muted">
           任何 OpenAI 兼容的接口都能接。模型名以服务商列出的名字为准。
+        </p>
+        <div className="row wrap">
+          <span className="muted">常用的接口：</span>
+          {PRESETS.map((preset) => (
+            <button
+              key={preset.name}
+              type="button"
+              className="button ghost"
+              onClick={() =>
+                setForm({
+                  ...form,
+                  base_url: preset.base_url,
+                  model: preset.model,
+                })
+              }
+            >
+              {preset.name}
+            </button>
+          ))}
+        </div>
+        <p className="muted small">
+          智谱 GLM（glm-5.4）官方定价是输入 8 元、输出 28 元每百万 token，比
+          deepseek-flash 贵不少，模型名可以换成智谱列出的别的型号。
+          换了接口记得换密钥：各家的密钥只发给各家的地址。
         </p>
         <div className="grid-2">
           <label className="field">
@@ -226,18 +265,42 @@ export default function SettingsPage() {
         ) : (
           <>
             <p className="muted">
-              密钥只存在这台机器上，不进代码，也不进数据目录。两种方式任选一种：
+              密钥只存在这台机器上，不进代码，也不进数据目录。最简单：直接粘贴到下面保存。
             </p>
+            <div className="row wrap">
+              <input
+                type="password"
+                autoComplete="off"
+                value={keyDraft}
+                placeholder="粘贴 API Key"
+                onChange={(event) => setKeyDraft(event.target.value)}
+              />
+              <button
+                className="button primary"
+                disabled={busy || !keyDraft.trim()}
+                onClick={() =>
+                  run("保存密钥", async () => {
+                    adopt(await api.llm.saveKey(keyDraft.trim()));
+                    setKeyDraft("");
+                  })
+                }
+              >
+                保存密钥
+              </button>
+            </div>
+            <p className="muted small">也可以用下面两种方式：</p>
             <ol className="steps">
               <li>
-                推荐。在终端运行下面的命令，按提示粘贴密钥。输入时不显示，存进
+                推荐，只在苹果电脑上可用。在终端运行下面的命令，按提示粘贴密钥。输入时不显示，存进
                 macOS 钥匙串。
                 <pre>{setKeyCommand}</pre>
               </li>
               <li>
-                或者直接把密钥贴进这个文件，单独一行：
+                或者直接把密钥贴进这个文件，单独一行。Windows{" "}
+                上没有钥匙串，用这一种：
                 <pre>{settings.env_file}</pre>
-                也可以写成 <code>DEEPSEEK_API_KEY=你的密钥</code>。
+                也可以写成 <code>DEEPSEEK_API_KEY=你的密钥</code>；用智谱的写
+                <code>ZHIPU_API_KEY=你的密钥</code>。
               </li>
             </ol>
           </>
@@ -349,6 +412,6 @@ export default function SettingsPage() {
           </>
         )}
       </section>
-    </>
+    </div>
   );
 }

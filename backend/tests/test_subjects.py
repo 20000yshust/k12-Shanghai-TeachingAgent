@@ -29,7 +29,6 @@ from app.harness import (
     parent,
     planning,
     progress,
-    selection,
     store,
     subjects,
 )
@@ -150,7 +149,7 @@ def test_practice_takes_turns_between_the_subjects_a_child_learns(container, lea
         with container.db.session() as db:
             student = db.get(Student, learner)
             assert subjects.of_student(db, student) == ["math", "physics"]
-            plan = selection.plan(db, student, minutes=60)
+            plan = planning.plan(db, student, minutes=60)
     finally:
         third.name = saved
     # 各科轮着取一个：数学一个、物理一个，再数学一个……
@@ -190,7 +189,7 @@ def test_when_only_one_subject_has_marked_its_progress_the_note_names_it(contain
         student = db.get(Student, learner)
         db.delete(progress.load(db, student, subject="physics"))
         db.commit()
-        plan = selection.plan(db, student, minutes=60)
+        plan = planning.plan(db, student, minutes=60)
     # 物理没标讲到哪了：不排没练过的物理；提示里说的是物理，不是笼统的“学校”。
     assert [entry["subject"] for entry in plan["entries"]] == ["math"] * 3
     assert (plan["needs_progress"], plan["progress_missing"]) == (True, ["physics"])
@@ -409,13 +408,27 @@ def test_the_interface_is_told_which_subjects_a_child_learns(app):
         ("english", "英语", []),
         ("physics", "物理", [8]),
         ("chemistry", "化学", []),
-    ]  # 按“语数英理化”的次序；还没有知识库的学科，年级是空的。
+        ("biology", "生命科学", []),
+        ("geography", "地理", []),
+        ("history", "历史", []),
+        ("politics", "思想政治", []),
+    ]  # 按“语数英理化生地史政”的次序；还没有知识库的学科，年级是空的。
     younger = app.child("陈溪", grade=6)
     elder = app.child("陈舟", grade=8)
-    # 六年级：语数英；八年级：加上物理、化学。语文、英语的知识库还没载入，也照数据文件算开课了。
+    # 六年级：语数英和地史政；八年级：加上理化生。知识库还没载入的学科，也照数据文件算开课了。
     assert (younger["subjects"], elder["subjects"]) == (
-        ["math", "chinese", "english"],
-        ["math", "chinese", "english", "physics", "chemistry"],
+        ["math", "chinese", "english", "geography", "history", "politics"],
+        [
+            "math",
+            "chinese",
+            "english",
+            "physics",
+            "chemistry",
+            "biology",
+            "geography",
+            "history",
+            "politics",
+        ],
     )
     refused = app.client.get(
         f"/api/students/{younger['id']}/onboarding", params={"subject": "physics"}
@@ -443,13 +456,17 @@ def test_the_interface_is_told_which_subjects_a_child_learns(app):
     assert setup.status_code == 200 and setup.json()["subject"] == "physics"
     assert app.client.get(f"/api/students/{elder['id']}/onboarding").json()["subject"] == "math"
     today = app.client.get(f"/api/students/{elder['id']}/today").json()
-    # 一科都还没标：五科都等着标。
+    # 一科都还没标：九科都等着标。
     assert today["progress_missing"] == [
         "math",
         "chinese",
         "english",
         "physics",
         "chemistry",
+        "biology",
+        "geography",
+        "history",
+        "politics",
     ]
     assert today["needs_progress"] is True
 
@@ -502,9 +519,9 @@ def test_a_material_belongs_to_one_subject_and_its_digest_only_sees_that_subject
     plain = register("pi", title="圆周率", text="圆周率是圆的周长和直径的比。")
     assert plain.status_code == 201 and plain.json()["subject"] == "math"
     # 没有这个学科的不收，改也改不过去。
-    assert register("story", title="历史故事", subject="history").status_code == 409
+    assert register("story", title="随手记", subject="nowhere").status_code == 409
     changed = app.client.patch(
-        f"/api/extensions/items/{plain.json()['id']}", json={"subject": "history"}
+        f"/api/extensions/items/{plain.json()['id']}", json={"subject": "nowhere"}
     )
     assert changed.status_code == 409 and "没有这个学科" in changed.json()["detail"]
     renamed = app.client.patch(
@@ -544,6 +561,10 @@ def test_a_subject_installed_later_gets_its_knowledge_base_when_the_app_starts(
             "chinese": [],
             "english": [],
             "chemistry": [],
+            "biology": [],
+            "geography": [],
+            "history": [],
+            "politics": [],
         }
     # 再启动一次：载过的原样留着，不会重复建。
     with TestClient(build_app(settings)) as client:
@@ -639,13 +660,24 @@ def test_a_subject_whose_knowledge_base_is_not_loaded_still_starts_from_its_data
         assert subjects.first_grade("physics") == subjects.first_grade("chemistry") == 8
         assert subjects.first_grade("math") == subjects.first_grade("chinese") == 6
         assert subjects.first_grade("nowhere") is None
-        # 库里一个知识点都没有：五科都照数据文件算。
-        assert subjects.of_grade(db, 7) == ["math", "chinese", "english"]
+        # 库里一个知识点都没有：各科都照数据文件算。
+        assert subjects.of_grade(db, 7) == [
+            "math",
+            "chinese",
+            "english",
+            "geography",
+            "history",
+            "politics",
+        ]
         assert subjects.of_grade(db, 8) == [
             "math",
             "chinese",
             "english",
             "physics",
             "chemistry",
+            "biology",
+            "geography",
+            "history",
+            "politics",
         ]
         assert subjects.started(db, "physics", 8) and not subjects.started(db, "physics", 7)

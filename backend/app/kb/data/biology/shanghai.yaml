@@ -1,0 +1,271 @@
+# 上海 生命科学 知识库初稿
+#
+# 这是初稿，请对着课本目录校对（知识地图页可以逐条改名、改要求）。来源和假定见下面的 sources、edition_note。
+# - 一章一条到几条知识点，一条知识点管一章里的一到两节。
+# - level（要求到什么程度）和 cap（这个知识点最高练到第几档）是初判，不是课程标准原文。
+#   档位：1 识记，2 直接应用，3 综合应用，4 变式迁移，5 压轴，6 拔高拓展（竞赛入门、自招、强基风格）。
+# - 整体按拔高定位：每个知识点在每一年级的上限都开到拔高拓展（第 6 档），上限不卡人；
+#   觉得哪个太深，在知识地图里把它的“最高练到第几档”调低，或者把这一条的 cap 写小。
+# - 编号里的四位：前两位是这一章在这个年级里排第几，不是课本上的章号；后两位是知识点在这一章里的次序。
+# - 这个学科从 8 年级开始，到 11 年级（8、9、10、11）。高三复习用前面的。
+
+subject: biology
+code: B
+unit: 章
+region: 上海
+textbook: "初中照义务教育的学习主题写（上海初中教材的分册待核）；高中按课程标准的必修和选择性必修模块"
+edition_note: >
+  上海初中生命科学在哪几个年级开、每一册讲什么，没有查到确切的目录：这里按义务教育课程标准（2022 年版）的六个学习主题，分放在八、九年级，是推定的，要对着上海正在用的课本校对。高中按课程标准：必修一、二放在高一，选择性必修三个模块放在高二（上海的等级考在高二考）。
+sources:
+  - "义务教育生物学课程标准（2022 年版）：学习主题和重要概念"
+  - "普通高中生物学课程标准（2017 年版 2020 年修订）：必修和选择性必修模块"
+
+grades:
+  # ============ 八年级（初二） ============
+  - grade: 8
+    name: "八年级（初二）"
+    default_cap: 6
+    chapters:
+      - number: 1
+        name: "生物体的结构层次"
+        volume: "八年级"
+        strand: "生物体的结构层次"
+        level: 掌握
+        points:
+          - { id: B8-0101, name: "生物的基本特征" }
+          - { id: B8-0102, name: "显微镜的使用" }
+          - { id: B8-0103, name: "细胞的结构与功能" }
+          - { id: B8-0104, name: "细胞分裂与分化", requires: [B8-0103] }
+          - { id: B8-0105, name: "多细胞生物体的结构层次", requires: [B8-0104] }
+      - number: 2
+        name: "生物与环境"
+        volume: "八年级"
+        strand: "生物与环境"
+        level: 掌握
+        points:
+          - { id: B8-0201, name: "生态因素" }
+          - { id: B8-0202, name: "生态系统的组成" }
+          - { id: B8-0203, name: "食物链和食物网", requires: [B8-0202] }
+          - { id: B8-0204, name: "生态平衡与环境保护", requires: [B8-0203] }
+      - number: 3
+        name: "植物的生活"
+        volume: "八年级"
+        strand: "植物的生活"
+        level: 掌握
+        points:
+          - { id: B8-0301, name: "种子的萌发" }
+          - { id: B8-0302, name: "根、茎、叶的结构与功能" }
+          - { id: B8-0303, name: "光合作用", requires: [B8-0302] }
+          - { id: B8-0304, name: "呼吸作用与蒸腾作用", requires: [B8-0303] }
+          - { id: B8-0305, name: "绿色植物在生物圈中的作用", requires: [B8-0303] }
+      - number: 4
+        name: "生物的多样性与微生物"
+        volume: "八年级"
+        strand: "生物的多样性"
+        level: 掌握
+        points:
+          - { id: B8-0401, name: "生物的分类" }
+          - { id: B8-0402, name: "病毒、细菌和真菌" }
+          - { id: B8-0403, name: "生物多样性的保护", requires: [B8-0401] }
+  # ============ 九年级（初三） ============
+  - grade: 9
+    name: "九年级（初三）"
+    default_cap: 6
+    chapters:
+      - number: 1
+        name: "人体的营养和消化"
+        volume: "九年级"
+        strand: "人体生理与健康"
+        level: 掌握
+        points:
+          - { id: B9-0101, name: "食物中的营养物质" }
+          - { id: B9-0102, name: "消化和吸收", requires: [B9-0101] }
+          - { id: B9-0103, name: "合理营养与食品安全" }
+      - number: 2
+        name: "人体的呼吸和循环"
+        volume: "九年级"
+        strand: "人体生理与健康"
+        level: 掌握
+        points:
+          - { id: B9-0201, name: "人体的呼吸" }
+          - { id: B9-0202, name: "血液和血管" }
+          - { id: B9-0203, name: "心脏与血液循环", requires: [B9-0202] }
+          - { id: B9-0204, name: "血型与输血", requires: [B9-0202] }
+      - number: 3
+        name: "人体的调节和排泄"
+        volume: "九年级"
+        strand: "人体生理与健康"
+        level: 掌握
+        points:
+          - { id: B9-0301, name: "神经调节" }
+          - { id: B9-0302, name: "激素调节" }
+          - { id: B9-0303, name: "眼与视觉、耳与听觉", requires: [B9-0301] }
+          - { id: B9-0304, name: "泌尿系统与尿液的形成" }
+      - number: 4
+        name: "健康地生活"
+        volume: "九年级"
+        strand: "人体生理与健康"
+        level: 掌握
+        points:
+          - { id: B9-0401, name: "传染病及其预防" }
+          - { id: B9-0402, name: "人体的免疫", requires: [B9-0401] }
+          - { id: B9-0403, name: "用药与急救" }
+          - { id: B9-0404, name: "生活方式与健康" }
+      - number: 5
+        name: "生物的生殖和发育"
+        volume: "九年级"
+        strand: "生物的生殖和发育"
+        level: 掌握
+        points:
+          - { id: B9-0501, name: "植物的生殖" }
+          - { id: B9-0502, name: "动物（昆虫、两栖类、鸟类）的生殖和发育" }
+          - { id: B9-0503, name: "人的生殖和发育" }
+      - number: 6
+        name: "遗传与变异"
+        volume: "九年级"
+        strand: "遗传与进化"
+        level: 掌握
+        points:
+          - { id: B9-0601, name: "基因控制生物的性状" }
+          - { id: B9-0602, name: "基因在亲子代之间的传递", requires: [B9-0601] }
+          - { id: B9-0603, name: "基因的显性和隐性、人的性别遗传", requires: [B9-0602] }
+          - { id: B9-0604, name: "生物的变异" }
+      - number: 7
+        name: "生物的进化"
+        volume: "九年级"
+        strand: "遗传与进化"
+        level: 掌握
+        points:
+          - { id: B9-0701, name: "生命的起源" }
+          - { id: B9-0702, name: "生物进化的历程" }
+          - { id: B9-0703, name: "生物进化的原因", requires: [B9-0702] }
+      - number: 8
+        name: "生物学与社会·跨学科实践"
+        volume: "九年级"
+        strand: "跨学科实践"
+        level: 掌握
+        points:
+          - { id: B9-0801, name: "生物学与社会议题" }
+          - { id: B9-0802, name: "跨学科实践项目" }
+  # ============ 十年级（高一） ============
+  - grade: 10
+    name: "十年级（高一）"
+    default_cap: 6
+    chapters:
+      - number: 1
+        name: "细胞中的分子"
+        volume: "必修1 分子与细胞"
+        strand: "分子与细胞"
+        level: 掌握
+        points:
+          - { id: B10-0101, name: "细胞中的元素和化合物" }
+          - { id: B10-0102, name: "蛋白质和核酸的结构与功能", requires: [B10-0101] }
+      - number: 2
+        name: "细胞的基本结构"
+        volume: "必修1 分子与细胞"
+        strand: "分子与细胞"
+        level: 掌握
+        points:
+          - { id: B10-0201, name: "细胞膜的结构和功能", requires: [B10-0102] }
+          - { id: B10-0202, name: "细胞器和细胞核" }
+      - number: 3
+        name: "细胞的代谢"
+        volume: "必修1 分子与细胞"
+        strand: "分子与细胞"
+        level: 掌握
+        points:
+          - { id: B10-0301, name: "酶和 ATP", requires: [B10-0102] }
+          - { id: B10-0302, name: "细胞呼吸", requires: [B10-0301] }
+          - { id: B10-0303, name: "光合作用", requires: [B10-0301] }
+      - number: 4
+        name: "细胞的生命历程"
+        volume: "必修1 分子与细胞"
+        strand: "分子与细胞"
+        level: 掌握
+        points:
+          - { id: B10-0401, name: "细胞的增殖", requires: [B10-0202] }
+          - { id: B10-0402, name: "细胞的分化、衰老和死亡", requires: [B10-0401] }
+      - number: 5
+        name: "遗传的细胞基础和分子基础"
+        volume: "必修2 遗传与进化"
+        strand: "遗传与进化"
+        level: 掌握
+        points:
+          - { id: B10-0501, name: "减数分裂和受精作用", requires: [B10-0401] }
+          - { id: B10-0502, name: "DNA 是主要的遗传物质、DNA 的结构和复制" }
+          - { id: B10-0503, name: "基因的表达", requires: [B10-0502] }
+      - number: 6
+        name: "遗传的基本规律"
+        volume: "必修2 遗传与进化"
+        strand: "遗传与进化"
+        level: 掌握
+        points:
+          - { id: B10-0601, name: "分离定律", requires: [B10-0501] }
+          - { id: B10-0602, name: "自由组合定律", requires: [B10-0601] }
+          - { id: B10-0603, name: "伴性遗传", requires: [B10-0602] }
+      - number: 7
+        name: "生物的变异和进化"
+        volume: "必修2 遗传与进化"
+        strand: "遗传与进化"
+        level: 掌握
+        points:
+          - { id: B10-0701, name: "基因突变和基因重组", requires: [B10-0503] }
+          - { id: B10-0702, name: "染色体变异", requires: [B10-0701] }
+          - { id: B10-0703, name: "现代生物进化理论", requires: [B10-0701] }
+  # ============ 十一年级（高二） ============
+  - grade: 11
+    name: "十一年级（高二）"
+    default_cap: 6
+    chapters:
+      - number: 1
+        name: "人体的内环境和稳态"
+        volume: "选择性必修1 稳态与调节"
+        strand: "稳态与调节"
+        level: 掌握
+        points:
+          - { id: B11-0101, name: "内环境的组成和稳态的调节机制" }
+      - number: 2
+        name: "生命活动的调节"
+        volume: "选择性必修1 稳态与调节"
+        strand: "稳态与调节"
+        level: 掌握
+        points:
+          - { id: B11-0201, name: "神经调节", requires: [B11-0101] }
+          - { id: B11-0202, name: "体液调节", requires: [B11-0101] }
+          - { id: B11-0203, name: "免疫调节", requires: [B11-0101] }
+          - { id: B11-0204, name: "植物生命活动的调节" }
+      - number: 3
+        name: "种群和群落"
+        volume: "选择性必修2 生物与环境"
+        strand: "生物与环境"
+        level: 掌握
+        points:
+          - { id: B11-0301, name: "种群及其动态" }
+          - { id: B11-0302, name: "群落及其演替", requires: [B11-0301] }
+      - number: 4
+        name: "生态系统"
+        volume: "选择性必修2 生物与环境"
+        strand: "生物与环境"
+        level: 掌握
+        points:
+          - { id: B11-0401, name: "生态系统的结构", requires: [B11-0302] }
+          - { id: B11-0402, name: "生态系统的功能", requires: [B11-0401] }
+          - { id: B11-0403, name: "生态系统的稳定性", requires: [B11-0402] }
+      - number: 5
+        name: "人与环境"
+        volume: "选择性必修2 生物与环境"
+        strand: "生物与环境"
+        level: 掌握
+        points:
+          - { id: B11-0501, name: "生物多样性及其保护" }
+          - { id: B11-0502, name: "全球生态环境问题与可持续发展", requires: [B11-0501] }
+      - number: 6
+        name: "生物技术与工程"
+        volume: "选择性必修3 生物技术与工程"
+        strand: "生物技术与工程"
+        level: 掌握
+        points:
+          - { id: B11-0601, name: "发酵工程" }
+          - { id: B11-0602, name: "细胞工程", requires: [B10-0401] }
+          - { id: B11-0603, name: "基因工程", requires: [B10-0503] }
+          - { id: B11-0604, name: "生物技术的安全性与伦理", requires: [B11-0603] }

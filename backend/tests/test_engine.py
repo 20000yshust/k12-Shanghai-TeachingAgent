@@ -24,10 +24,8 @@ from app.db.models import (
     StudentKpState,
 )
 from app.harness import guards, memory
-from app.harness.fallbacks import COACH_FALLBACK_REPLY, SETTER_GAVE_UP
-from app.harness.guards import TRY_AGAIN
-from app.harness.invoke import FALLBACK, REWRITTEN, InMemoryDecisionLog
-from app.harness.runtime import Runtime
+from app.harness.guards import COACH_FALLBACK_REPLY, SETTER_GAVE_UP, TRY_AGAIN
+from app.harness.invoke import FALLBACK, REWRITTEN, InMemoryDecisionLog, Runtime
 from app.harness.sessions import PAUSED_NOTE, Engine, EngineError
 from app.harness.store import add_artifact
 from app.llm.scripted import ScriptedProvider
@@ -116,12 +114,14 @@ class Rig:
         *,
         stock: bool = False,
         provider: ScriptedProvider | None = None,
+        runtime: Runtime | None = None,
     ) -> None:
         self.provider = provider or ScriptedProvider(replies, errors=errors)
         self.log = InMemoryDecisionLog()
         self.container = container
         self.engine = Engine(
-            Runtime(
+            runtime
+            or Runtime(
                 provider=self.provider,
                 db=container.db.session_factory,
                 log=self.log,
@@ -575,19 +575,26 @@ async def test_a_coach_that_stops_answering_pauses_the_session_and_can_resume(co
     assert rig.engine.view(practice_id)["session"]["status"] == "active"
 
 
-async def test_when_the_time_is_up_the_session_wraps_up_by_itself(container, children):
+async def test_a_practice_is_not_ended_by_the_clock(container, children):
+    """不设时长上限：练多久都不自己收尾，等孩子点结束。中间走开的两个钟头不算练过。"""
     elder, _ = children
     rig = Rig(container, [DRAFT, VERIFY, HELLO, SUMMARY])
     practice_id = await rig.engine.start(student_id=elder, kp_id="M6-01")
-    assert await rig.engine.tick(practice_id) == ""
+    rig.engine.touch(practice_id)
     with container.db.session() as db:
         practice = db.get(PracticeSession, practice_id)
-        practice.created_at = practice.created_at - timedelta(minutes=25)  # 六年级一次最多 20 分钟
+        practice.active_since = practice.active_since - timedelta(hours=2)
         db.commit()
+    rig.engine.touch(practice_id)
 
-    assert await rig.engine.tick(practice_id) == "time_up"
     view = rig.engine.view(practice_id)
-    assert view["session"]["status"] == "ended" and view["session"]["end_reason"] == "time_up"
+    assert view["session"]["status"] == "active"
+    assert "limit_seconds" not in view["session"]
+    assert view["session"]["elapsed_seconds"] < 5
+
+    await rig.engine.end(practice_id)
+    view = rig.engine.view(practice_id)
+    assert view["session"]["status"] == "ended" and view["session"]["end_reason"] == "student"
 
 
 # ---------- 收尾 ----------
@@ -610,7 +617,8 @@ async def test_ending_a_session_writes_the_summary_into_memory_and_settles_the_s
     assert session["summary"]["moves"] == []
     with container.db.session() as db:
         notes = {item.text: item for item in db.scalars(select(MemoryItem)).all()}
-        assert set(notes) == {"移项时容易忘变号", "喜欢足球", "用天平讲移项，他一下就懂了"}
+        # 交错了就走了：教练没讲过，他也没再开口。小结里写的讲法不记。
+        assert set(notes) == {"移项时容易忘变号", "喜欢足球"}
         assert notes["移项时容易忘变号"].kp_ids == ["M6-01"] and notes["喜欢足球"].kp_ids == []
         state = db.scalars(select(StudentKpState)).one()
         assert (state.attempts, state.correct, state.tier) == (1, 0, 3)
@@ -946,6 +954,25 @@ MULTI_PART_DRAFT = js(
         "final_answer": "(1) $a=1$；(2) $b=2$",
     }
 )
+
+
+async def test_a_draft_that_says_see_the_figure_is_sent_back(container, children):
+    """题目让学生“如图”找条件，出题员又没要配图（天平画不出来）：打回去，让它把图里的条件写进文字。"""
+    elder, _ = children
+    with_figure = js(
+        {
+            "stem": "如图，天平左盘放着 3 个重 $x$ 克的砝码和 1 个 1 克砝码，"
+            "右盘放着 1 个 7 克砝码。求 $x$。",
+            "solution_steps": ["移项，得 $3x=6$", "两边同除以 3，得 $x=2$"],
+            "final_answer": "$x=2$",
+        }
+    )
+    rig = Rig(container, [with_figure, VERIFY, DRAFT, VERIFY, HELLO])
+    practice_id = await rig.engine.start(student_id=elder, kp_id="M6-01")
+
+    assert rig.engine.view(practice_id)["item"]["stem"] == "解方程 $3x+1=7$"
+    said = text_of(rig.seen[2][-1])
+    assert "## 上一道题的问题\n验题员打回了上一道题：题目写着“如图”，可这道题没有配上图" in said
 
 
 async def test_a_question_that_is_easier_than_it_claims_is_sent_back_with_the_reason(

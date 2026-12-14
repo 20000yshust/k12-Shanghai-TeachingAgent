@@ -1,4 +1,5 @@
 import RichText from "../../components/RichText";
+import MathTextarea from "../../components/MathTextarea";
 import type { EditableItem, Mark, Tier } from "../../types";
 import CropThumb from "./CropThumb";
 import { useStickyThumbCap } from "./geometry";
@@ -226,11 +227,11 @@ export default function ItemEditor({
 
         <label className="field">
           <span>题目</span>
-          <textarea
+          <MathTextarea
             rows={4}
             value={item.stem}
-            placeholder="题干原文，公式写成 $...$"
-            onChange={(event) => update({ stem: event.target.value })}
+            placeholder="题干原文。公式直接打就行，比如 x^2、1/2、sqrt(2)"
+            onChange={(stem) => update({ stem })}
           />
         </label>
         {item.kind === "choice" && (
@@ -368,12 +369,12 @@ export default function ItemEditor({
           <div className="stack compact">
             <label className="field">
               <span>参考解答（一行一步）</span>
-              <textarea
+              <MathTextarea
                 rows={5}
                 value={item.solution_steps.join("\n")}
-                onChange={(event) =>
+                onChange={(steps) =>
                   update({
-                    solution_steps: event.target.value
+                    solution_steps: steps
                       .split("\n")
                       .filter((line) => line.trim()),
                   })
@@ -426,6 +427,11 @@ export default function ItemEditor({
         )}
         {item.solution_missing && (
           <p className="note-line">没有参考解答：{item.solution_missing}</p>
+        )}
+        {item.solution_deferred && (
+          <p className="note-line">
+            老师判对了，参考解答先没解：讲评用不到，录一份卷子能省近一半。你把它改成了没做对，入库前会自动补解。
+          </p>
         )}
 
         <div className="item-nav">

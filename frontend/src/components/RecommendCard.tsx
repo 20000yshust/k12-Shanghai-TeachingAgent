@@ -118,7 +118,7 @@ export default function RecommendCard({ studentId }: { studentId: number }) {
             {seen
               ? "这一周的都看过了。"
               : "都在家长同意的网站上。看完有新问题，可以去"}
-            {!seen && <Link to="/explore">课外探索</Link>}
+            {!seen && <Link to="/coach?tab=explore">课外探索</Link>}
             {!seen && "接着问。"}
           </p>
           {!seen && (

@@ -37,6 +37,30 @@ const EXAMPLES: Record<string, string[]> = {
     "汉字是从图画变来的吗？",
     "李白和杜甫写的诗有什么不一样？",
   ],
+  biology: [
+    "人为什么要睡觉？",
+    "为什么伤口会自己愈合？",
+    "光合作用放出的氧气是从哪里来的？",
+    "为什么有的双胞胎长得不一样？",
+  ],
+  geography: [
+    "为什么上海夏天闷热、冬天湿冷？",
+    "为什么月亮有时大白天也看得见？",
+    "长江到了入海口为什么变得那么宽？",
+    "沙尘暴的沙子是从哪里来的？",
+  ],
+  history: [
+    "丝绸之路上的商人怎么互相听懂对方说话？",
+    "古人没有钟，怎么知道时间？",
+    "纸出现以前，人们把字写在哪儿？",
+    "一个朝代为什么会灭亡？",
+  ],
+  politics: [
+    "为什么要有法律？",
+    "为什么要交税？",
+    "网上的话是不是想说什么都行？",
+    "为什么要少数服从多数？",
+  ],
 };
 
 /** 课外探索的开始区：带着一个想知道“为什么”的问题来找教练聊。 */
@@ -67,7 +91,7 @@ function ExploreStart() {
     ])
       .then(([history, nextTopics]) => {
         if (cancelled) return;
-        // 没结束的那次探索：别的练习没练完不在这儿提，练习页自己会提。
+        // 没结束的那次探索：别的练习没练完不在这儿提，“今日”页自己会提。
         setOpen(
           history.find(
             (session) =>
@@ -98,7 +122,7 @@ function ExploreStart() {
             ? "先给孩子建一份档案，再来探索。"
             : "正在读取档案……"}
           <div className="row wrap">
-            <Link className="button primary" to="/students">
+            <Link className="button primary" to="/family">
               去建档案
             </Link>
           </div>
@@ -223,9 +247,7 @@ function ExploreStart() {
                 聊完记下你对什么着迷。探索不算练习，档位和掌握度都不会变。
               </li>
             </ol>
-            <p className="muted small">
-              一次最多聊的分钟数和年级有关，也算在今天的时间里。
-            </p>
+            <p className="muted small">想聊多久都行，聊到你自己点结束。</p>
           </section>
 
           <section className="card">

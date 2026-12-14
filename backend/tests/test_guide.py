@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import re
 from datetime import timedelta
 
 import pytest
@@ -35,14 +34,22 @@ def desk_with(
 
 
 def test_the_real_guide_page_is_read_in_full():
+    """正文只有一份（guide.md）：页面照它显示，这里照它回答。页面怎么排版都不影响这里读。"""
+    assert guide.GUIDE_SOURCE.name == "guide.md"
     book = guide.load()
     source = guide.GUIDE_SOURCE.read_text(encoding="utf-8")
-    # 小节和页面上目录里的一样多、顺序一样、标题一样。目录加了小节、正文却是空的，这里会知道。
-    toc = re.findall(r'^  \["([a-z-]+)", "(.+)"\],$', source, re.M)
+    # 小节和目录里的一样多、顺序一样、标题一样。目录加了小节、正文却是空的，这里会知道。
+    toc = guide.outline(source)
     contents = guide.contents(book)
     assert [key for key, _ in contents] == [key for key, _ in toc] + ["later"]
     assert [title[:3] for _, title in contents[:-1]] == [label[:3] for _, label in toc]
-    assert len(toc) == 20
+    assert len(toc) == 22
+    # 写法上的硬规矩：大标题那一行都写得对，常见问题开一个关一个，正文里没有尖括号。
+    assert all(guide.HEADER.match(line) for line in source.splitlines() if line.startswith("## "))
+    assert source.count(":::faq ") == sum(line.strip() == ":::" for line in source.splitlines())
+    assert "<" not in source.split("-->", 1)[1] and not any(
+        ">" in line[1:] for line in source.split("-->", 1)[1].splitlines()
+    )
     assert len(book) > 50
     for passage in book:
         assert passage.blocks, passage.name
@@ -51,30 +58,37 @@ def test_the_real_guide_page_is_read_in_full():
     # 按钮的名字带着「」，清单里一项的小标题带着【】。
     assert "「拍我的作答」" in joined
     assert "【试卷。】把孩子考过的卷子录进来" in joined
+    # 模拟考试只管出卷：使用指导里不提计时、交卷。
+    mock = "\n".join(p.text for p in book if p.id == "mocks")
+    assert "【卷面。】" in mock and "【导出。】" in mock
+    assert "开始计时" not in mock and "交卷" not in mock
     # 页面上现算的两张表，给模型看时填上了真数。
     assert "第 6 档" in guide.filled(next(p for p in book if p.id == "difficulty").text)
-    assert "一天最多" in guide.filled(next(p for p in book if p.id == "rhythm").text)
+    rhythm = next(p for p in book if p.id == "rhythm").text
+    assert "一次练习按 20 分钟排题，一天按 30 分钟排" in guide.filled(rhythm)
+    # 不设时长上限：页面上不再有“练够了”“到点结束”的说法。
+    assert "一天练多少次都行" in rhythm and "练得够多了" not in joined
     # 写死的表一行一项。
     assert "出第 3 档的题：十几到二十几秒" in next(p for p in book if p.id == "waiting").text
 
 
 def test_a_section_that_no_longer_reads_cleanly_means_no_guide_at_all():
-    # 源码的写法变了，抽出来还带着花括号：宁可当使用指导是空的，不给模型看半截源码。
-    broken = '<section className="card" id="a"><h2>甲</h2><p>还剩 {count} 个</p></section>'
+    # 正文里混进了程序里的东西（花括号）：宁可当使用指导是空的，不给模型看半截记号。
+    broken = "## 甲 {#a}\n\n还剩 {count} 个\n"
     assert guide.extract(broken) == ()
-    bare = '<section className="card" id="a"><h2>甲</h2></section>'
+    bare = "## 甲 {#a}\n"
     assert guide.extract(bare) == ()
+    # 没有编号的那一节页面上有，这里不读（开头那张“页面搬家了”的卡片）。
+    outside = "## 没有编号\n\n不读。\n\n## 有 {#a}\n\n读。\n"
+    assert [passage.text for passage in guide.extract(outside)] == ["读。"]
 
 
 def test_tables_item_titles_and_buttons_are_read_the_way_they_appear():
     source = (
-        '<section className="card" id="x"><h2>甲</h2>'
-        "<p>开头</p><h3>乙</h3>"
-        '<ol className="steps"><li><strong>第一步。</strong>先点\n<Tap>开始</Tap>。</li></ol>'
-        "<table><thead><tr><th>在做什么</th></tr></thead>"
-        "<tbody><tr><td>出题</td><td>十几秒</td></tr></tbody></table>"
-        '<Faq question="照片读错了"><p>确认卡上直接改。</p></Faq>'
-        "</section>"
+        "## 甲 {#x}\n\n开头\n\n### 乙\n\n"
+        "1. **第一步。**先点[[开始]]。\n\n"
+        "| 在做什么 | 多久 |\n| --- | --- |\n| 出题 | 十几秒 |\n\n"
+        ":::faq 照片读错了\n确认卡上直接改。\n:::\n"
     )
     faq, passage = guide.extract(source)
     assert (passage.id, passage.title, passage.heading) == ("x", "甲", "乙")
@@ -83,18 +97,65 @@ def test_tables_item_titles_and_buttons_are_read_the_way_they_appear():
 
 
 def test_a_changed_guide_page_is_read_again(tmp_path, monkeypatch):
-    source = tmp_path / "GuidePage.tsx"
+    source = tmp_path / "guide.md"
     monkeypatch.setattr(guide, "GUIDE_SOURCE", source)
-    page = '<section className="card" id="a"><h2>甲</h2><p>{}</p></section>'
-    source.write_text(page.format("第一版"), encoding="utf-8")
-    assert [passage.text for passage in guide.load()] == ["第一版"]
+    page = "## 甲 {#a}\n\n正文。\n"  # 大标题那行里有花括号，所以不用 format，直接换字
+    source.write_text(page.replace("正文", "第一版"), encoding="utf-8")
+    assert [passage.text for passage in guide.load()] == ["第一版。"]
     # 改了内容，修改时间也跟着变。
     before = source.stat()
-    source.write_text(page.format("第二版"), encoding="utf-8")
+    source.write_text(page.replace("正文", "第二版"), encoding="utf-8")
     os.utime(source, ns=(before.st_atime_ns, before.st_mtime_ns + 2_000_000_000))
-    assert [passage.text for passage in guide.load()] == ["第二版"]
+    assert [passage.text for passage in guide.load()] == ["第二版。"]
     source.unlink()
     assert guide.load() == ()
+
+
+def test_escaped_marks_grey_paragraphs_and_links_read_like_the_page_shows_them():
+    source = (
+        "## 甲 {#a}\n\n> 灰字里有个 \\* 号，还有一行 `x^2`。\n\n"
+        "| 名字 | 说明 |\n| --- | --- |\n| a \\| b | 第二格 |\n\n"
+        "[回到今天](/today)或者看[说明](https://example.com/x)。\n"
+    )
+    (passage,) = guide.extract(source)
+    assert passage.blocks == (
+        "灰字里有个 * 号，还有一行 x^2。",
+        "a | b：第二格",
+        "回到今天或者看说明。",
+    )
+
+
+def test_a_section_marked_with_a_feature_is_only_read_while_the_feature_is_on(
+    tmp_path, monkeypatch
+):
+    """标了 feature= 的节：功能没开，页面上不显示，这里也不读；开着的功能变了，读过的那一份作废。"""
+    source = "## 甲 {#a}\n\n一直有的。\n\n## 乙 {#b feature=模拟考试}\n\n开着才有的。\n"
+    on = [False]
+
+    def shown(feature: str) -> bool:
+        return feature != "模拟考试" or on[0]
+
+    # 平时问的是应用里开着哪些功能（app/plugins.py）。
+    monkeypatch.setattr(guide, "_shown", lambda feature: shown(feature))
+    assert [passage.text for passage in guide.extract(source)] == ["一直有的。"]
+    assert [key for key, _ in guide.outline(source)] == ["a"]
+    on[0] = True
+    assert [passage.text for passage in guide.extract(source)] == ["一直有的。", "开着才有的。"]
+    assert [key for key, _ in guide.outline(source)] == ["a", "b"]
+    # 调用方自己说的算：读文件那一条路认的是文件，功能换了以后，之前读过的那一份不能接着用。
+    on[0] = False
+    assert [passage.text for passage in guide.extract(source, shown=lambda feature: True)] == [
+        "一直有的。",
+        "开着才有的。",
+    ]
+    file = tmp_path / "guide.md"
+    file.write_text(source, encoding="utf-8")
+    monkeypatch.setattr(guide, "GUIDE_SOURCE", file)
+    assert [passage.id for passage in guide.load()] == ["a"]
+    on[0] = True
+    assert [passage.id for passage in guide.load()] == ["a"]  # 文件没变，读的还是旧的
+    guide.forget()
+    assert [passage.id for passage in guide.load()] == ["a", "b"]
 
 
 # ---------- 找段落 ----------
@@ -128,6 +189,9 @@ SOMEWHERE = [
     ("学科画像的分是怎么算的", "profile", ""),
     ("第6档的题是什么样的", "difficulty", ""),
     ("周报在哪里看", "faq", "没看到周报"),
+    ("押题卷怎么出", "exams", ""),
+    ("怎么往真题库里加卷子", "exams", ""),
+    ("做到一半想问问教练", "practice", ""),
 ]
 NOWHERE = ["股票怎么开户", "python 怎么安装", "比特币能买吗", "附近有什么好吃的"]
 
@@ -198,8 +262,9 @@ def test_the_guide_hears_what_is_ready_and_what_waits_not_how_the_children_did(t
     # 只有：模型、载了哪几科、孩子叫什么几年级学哪几科、初始化做到哪。练习里的事一个字都不给。
     assert lines == [
         "模型：测试",
-        "知识地图：数学（230 个知识点）已经载入；语文、英语、物理、化学还没载入",
-        "孩子 小舟：八年级（初二），学数学、语文、英语、物理、化学"
+        "知识地图：数学（230 个知识点）已经载入；"
+        "语文、英语、物理、化学、生命科学、地理、历史、思想政治还没载入",
+        "孩子 小舟：八年级（初二），学数学、语文、英语、物理、化学、生命科学、地理、历史、思想政治"
         "；初始化还差一步：数学：学校讲到哪了",
     ]
 

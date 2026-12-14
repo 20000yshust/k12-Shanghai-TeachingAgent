@@ -1,6 +1,6 @@
-"""周期：今天练什么（每日计划）、这一周怎么排（周计划）、周末回头看（周复盘和家长周报）。
+"""周期：今天先练什么（选题、每日计划）、这一周怎么排（周计划）、周末回头看（周复盘和家长周报）。
 
-计划和数字都由代码按记录算。模型只在两处出手，而且都要过关卡：
+计划和数字都由代码按记录算，选题的次序也是。模型只在两处出手，而且都要过关卡：
 学生和教练商量周计划时给出的改动，周末记忆管理员把一周的观察合并成结论。
 
 日期一律按这台电脑所在的时区算（见 app.dates）。数据库里的时刻是不带时区的 UTC。
@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
@@ -20,6 +21,7 @@ from app import dates
 from app.db.models import (
     DailyPlan,
     ItemSource,
+    KnowledgePoint,
     Mistake,
     Paper,
     PaperItem,
@@ -34,12 +36,12 @@ from app.db.models import (
     WeeklyPlan,
     WeeklyPlanStatus,
 )
-from app.harness import combos, mistakes, paper_review, papers, progress, selection
+from app.harness import combos, mistakes, paper_review, papers, progress, student_model
 from app.harness import subjects as subject_book
 from app.harness.store import focus_kps
 from app.kb import store as kb
 from app.llm.usage import utcnow
-from app.packs import stage_for_grade
+from app.packs import load_subject_pack, stage_for_grade
 
 # 一周最多排几个知识点。
 WEEK_FOCUS = 5
@@ -98,7 +100,10 @@ def local_day(value: datetime) -> date:
 
 
 def daily_limit(student: Student) -> int:
-    """一天最多练多少秒。孩子档案上设了就按它，没设按学段。"""
+    """一天按多少秒排计划。孩子档案上设了就按它，没设按学段。
+
+    只是排计划的量，不是硬上限：练超了、多开几次，代码都不拦。
+    """
     stage = stage_for_grade(student.grade)
     return (student.daily_limit_minutes or stage.daily_limit_minutes) * 60
 
@@ -117,9 +122,416 @@ def used_on(db: Session, student: Student, day: date) -> int:
     return int(used or 0)
 
 
-def daily_left(db: Session, student: Student, day: date | None = None) -> int:
-    """今天还能练多少秒。"""
-    return daily_limit(student) - used_on(db, student, day or dates.today())
+# ---------- 选题：今天先练什么 ----------
+# 选题：今天先练什么。全部由代码按记录来排，不问模型。
+# 次序是定的：到期的错题复习 → 最近的报告点名的重点 → 正在学的那一章 → 学过但上次没做出来的
+# → 学过但练得少的 → 其余学过的。
+# 难度按学生模型来（现在练第几档），不超过这个知识点在这个年级的最高档。
+# 学校没讲过的章不主动出题；家长没说过讲到哪了，就只排练过的和报告点名的。
+# 每一条都带一句理由，孩子看得出为什么是它。
+# 一道复习题、一个知识点练一次，大概各要几分钟。只用来估今天的量够不够。
+REVIEW_MINUTES = 4
+PRACTICE_MINUTES = 10
+# 一次练习最多排几件事：再多了孩子也做不完。
+MAX_ENTRIES = 4
+# 报告点名的重点管多久。过了这么久，以练习记录为准。
+FOCUS_DAYS = 30
+# 一个知识点练够几次，就不算“还在摸底”。
+CALIBRATION_ATTEMPTS = 2
+# 多久没练算“有一阵没练了”。
+RUSTY_DAYS = 14
+
+
+# 哪几种报告会点名“先补这里”，以及在理由里怎么称呼它。
+FOCUS_REPORTS = {
+    "baseline": "上一份报告",
+    "exam": "上一份报告",
+    "gap": "补漏诊断",
+    "weekly": "上一份周报",
+    "bridge": "学年衔接",
+}
+# 学年衔接点名的重点管得久一些：暑假里升的年级，开学以后还要算数。
+BRIDGE_DAYS = 120
+
+
+def focus_of_report(db: Session, student: Student, *, subject: str) -> list[tuple[str, str]]:
+    """最近三十天里各份报告点名的知识点（起点、考后、补漏诊断、周报），新的报告在前。
+    学年衔接报告管 BRIDGE_DAYS 天。
+
+    同一个知识点被几份报告点过，只算一次，理由照最新的那份说。
+    报告出了以后连着做对了两回的，这个重点已经补上了，更早的报告也不再看它。
+    """
+    reports = db.scalars(
+        select(Report)
+        .where(
+            Report.student_id == student.id,
+            # 周报把各科写在一起，记的是“all”：它点名的重点，哪一科都算数。
+            Report.subject.in_((subject, "all")),
+            Report.kind.in_(FOCUS_REPORTS),
+            # 先按管得最久的那种取回来，每一种各看各的期限。
+            Report.created_at >= utcnow() - timedelta(days=BRIDGE_DAYS),
+        )
+        .order_by(Report.id.desc())
+    ).all()
+    focus: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    now = utcnow()
+    for report in reports:
+        days = BRIDGE_DAYS if report.kind == "bridge" else FOCUS_DAYS
+        if report.created_at < now - timedelta(days=days):
+            continue
+        source = FOCUS_REPORTS[report.kind]
+        for conclusion in report.conclusions or []:
+            kp_id = conclusion.get("kp_id")
+            if not kp_id or not conclusion.get("focus") or kp_id in seen:
+                continue
+            if kb.get_kp(db, kp_id) is None:
+                continue
+            state = db.scalars(
+                select(StudentKpState).where(
+                    StudentKpState.student_id == student.id, StudentKpState.kp_id == kp_id
+                )
+            ).first()
+            seen.add(kp_id)
+            if state is not None and state.streak >= 2:
+                continue
+            status = conclusion.get("status")
+            reason = {
+                "shaky": f"{source}说这里还不稳",
+                "missing": f"{source}说这里还不会",
+            }.get(status, f"{source}点名要练的")
+            focus.append((kp_id, reason))
+    return focus
+
+
+def practice_order(db: Session, student: Student, *, subject: str) -> list[tuple[str, str]]:
+    """今天可以练的知识点，该先练谁的排在前面。每一条带着一句理由。"""
+    states = {
+        row.kp_id: row
+        for row in db.scalars(
+            select(StudentKpState).where(StudentKpState.student_id == student.id)
+        ).all()
+    }
+    points = {
+        kp.id: kp
+        for kp in db.scalars(select(KnowledgePoint).where(KnowledgePoint.subject == subject)).all()
+    }
+
+    def attempts(kp_id: str) -> int:
+        state = states.get(kp_id)
+        return state.attempts if state is not None else 0
+
+    def why(kp_id: str, where: str) -> str:
+        state = states.get(kp_id)
+        count = attempts(kp_id)
+        if count == 0:
+            return f"{where}，还没练过：先做一题，看看从第几档合适"
+        if count < CALIBRATION_ATTEMPTS:
+            return f"{where}，练得还少：再做一题摸摸底"
+        if state.streak == 0:
+            return f"{where}，上次在这里没做出来"
+        idle = state.last_practised_at is None or state.last_practised_at < utcnow() - timedelta(
+            days=RUSTY_DAYS
+        )
+        return f"{where}，有一阵没练了" if idle else where
+
+    # 讲得越近的越靠前：先按年级，再按课本顺序，都是从后往前。
+    def recent_first(kp_id: str) -> tuple[int, str]:
+        point = points[kp_id]
+        return point.grade, kp_id
+
+    taught = progress.taught_kps(db, student, subject=subject)
+    if taught is None:
+        # 家长没说过讲到哪了：只排练过的知识点，没讲过的章不能乱推。
+        tried = [kp_id for kp_id in states if attempts(kp_id) > 0 and kp_id in points]
+        latest_first = sorted(tried, key=recent_first, reverse=True)
+        return [(kp_id, why(kp_id, "以前练过")) for kp_id in latest_first]
+
+    current = [
+        kp_id for kp_id in progress.current_kps(db, student, subject=subject) if kp_id in taught
+    ]
+    weak: list[tuple[str, str]] = []
+    thin: list[tuple[str, str]] = []
+    rest: list[tuple[str, str]] = []
+    for kp_id in sorted(taught, key=recent_first, reverse=True):
+        if kp_id in current or kp_id not in points:
+            continue
+        count = attempts(kp_id)
+        if count < CALIBRATION_ATTEMPTS:
+            thin.append((kp_id, why(kp_id, "学过了")))
+        elif states[kp_id].streak == 0:
+            weak.append((kp_id, why(kp_id, "学过了")))
+        else:
+            rest.append((kp_id, why(kp_id, "学过了")))
+
+    ordered = [(kp_id, why(kp_id, "正在学这一章")) for kp_id in current]
+    # 上次没做出来的，掌握度最低的先来；其余的，最久没练的在前。
+    ordered += sorted(weak, key=lambda pair: states[pair[0]].rating)
+    ordered += thin
+    ordered += sorted(
+        rest,
+        key=lambda pair: (
+            states[pair[0]].last_practised_at is not None,
+            states[pair[0]].last_practised_at,
+        ),
+    )
+    return ordered
+
+
+def candidates(
+    db: Session,
+    student: Student,
+    *,
+    subject: str | None = None,
+    subjects: list[str] | None = None,
+) -> list[tuple[str, str]]:
+    """可以练的知识点，该先练谁的排在前面，每条带着一句理由。同一个知识点只留最靠前的理由。
+
+    说了 subject 就只看这一科。不说就是这个孩子学的每一科，各科轮着来；
+    说了 subjects，就按这个次序（排在前面的科先取）。
+    """
+    if subject is not None:
+        return _in_subject(db, student, subject)
+    lists = [
+        _in_subject(db, student, subject_id)
+        for subject_id in subjects or subject_book.of_student(db, student)
+    ]
+    reasons = {kp_id: reason for rows in lists for kp_id, reason in rows}
+    order = interleave([[kp_id for kp_id, _ in rows] for rows in lists])
+    return [(kp_id, reasons[kp_id]) for kp_id in order]
+
+
+def _in_subject(db: Session, student: Student, subject: str) -> list[tuple[str, str]]:
+    ordered: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for kp_id, reason in focus_of_report(db, student, subject=subject) + practice_order(
+        db, student, subject=subject
+    ):
+        if kp_id not in seen:
+            seen.add(kp_id)
+            ordered.append((kp_id, reason))
+    return ordered
+
+
+def interleave(lists: list[list[str]]) -> list[str]:
+    """几份名单轮着各取一个，合成一份，重复的只留第一次。哪一科都不会被挤到最后。"""
+    merged: list[str] = []
+    seen: set[str] = set()
+    for at in range(max((len(items) for items in lists), default=0)):
+        for items in lists:
+            if at < len(items) and items[at] not in seen:
+                seen.add(items[at])
+                merged.append(items[at])
+    return merged
+
+
+# ---------- 从这个知识点往下走 ----------
+# 解题辅导问完一道题、练习练完之后，接下来可以做哪几件事。全部由代码按知识库和他的记录来排，
+# 每一条带一句理由：先补的（做这类题要先会、他练过可上次没能自己做出来的）→ 把刚问过的知识点
+# 练熟 → 接着学的。接着学的找两种：知识库里把它列成先修的；没有录先修关系的学科（现在只有数学
+# 录了），同一章里课本上紧接着的。只列他这个年级和以前年级里就有的：高年级的内容学校还没教，
+# 不往前推。前两种点一下就开练；接着学的先到知识地图上看一眼是什么，再决定练不练。
+AFTER_SHOWN = 2
+
+
+def after(
+    db: Session, student: Student, kp_ids: Sequence[str], *, again: bool = True
+) -> list[dict]:
+    """从这几个知识点往下走，每类最多 AFTER_SHOWN 个。没有可去的就是空的。
+
+    again 说不说“把这个知识点练熟”：解题辅导里一定说，他带着它的问题来的；
+    练完一次之后，已经练稳了的就不再提。
+    """
+    asked = [kp_id for kp_id in dict.fromkeys(kp_ids) if kb.get_kp(db, kp_id) is not None]
+    states = {
+        row.kp_id: row
+        for row in db.scalars(
+            select(StudentKpState).where(StudentKpState.student_id == student.id)
+        ).all()
+    }
+    steps: list[dict] = []
+    taken: set[str] = set()
+
+    def steady(kp_id: str) -> bool:
+        row = states.get(kp_id)
+        return (
+            row is not None
+            and row.attempts >= student_model.LEAST_TRIES
+            and student_model.steady(row)
+        )
+
+    def count(kind: str) -> int:
+        return sum(1 for step in steps if step["kind"] == kind)
+
+    def add(kind: str, kp_id: str, why: str, to: str, *, beyond: bool = False) -> bool:
+        """记下一条去处，回 True。同一个知识点只出现一次。
+
+        beyond：先补的和接着学的不能是刚问过的这几个本身，它们自己有“练熟”那一条。
+        """
+        if kp_id in taken or (beyond and kp_id in asked):
+            return False
+        taken.add(kp_id)
+        steps.append(
+            {"kind": kind, "kp_id": kp_id, "name": kb.kp_name(db, kp_id), "why": why, "to": to}
+        )
+        return True
+
+    for kp_id in asked:
+        if count("first") >= AFTER_SHOWN:
+            break
+        for _, row in student_model.shaky_prerequisites(
+            db, student_id=student.id, kp_ids=[kp_id], limit=AFTER_SHOWN
+        ):
+            add(
+                "first",
+                row.kp_id,
+                f"做这类题要先会它；练过 {row.attempts} 次，上次没能自己做出来",
+                "practice",
+                beyond=True,
+            )
+
+    for kp_id in asked[:AFTER_SHOWN]:
+        if not again and steady(kp_id):
+            continue
+        row = states.get(kp_id)
+        state = (
+            "还没练过"
+            if row is None or not row.attempts
+            else f"练过 {row.attempts} 次，做对 {row.correct} 次，现在从第 {row.tier} 档练起"
+        )
+        add(
+            "practise",
+            kp_id,
+            f"刚练过，{state}，还没练稳"
+            if not again
+            else f"这道题考的就是它。{state}，做几道就熟了",
+            "practice",
+        )
+
+    taught = (
+        progress.taught_kps(db, student, subject=kb.get_kp(db, asked[0]).subject) if asked else None
+    )
+    for kp_id in asked:
+        if count("later") >= AFTER_SHOWN:
+            break
+        later = [
+            point
+            for point in kb.follows(db, kp_id)
+            if point.grade <= student.grade and not steady(point.id)
+        ]
+        why = "往后学它，要用到现在这个知识点"
+        if not later:
+            # 后面没有要用到它的，或者要用到它的都在高年级：退一步，找课本上紧接着的。
+            following = kb.next_in_chapter(db, kp_id)
+            later = (
+                [following]
+                if following is not None
+                and following.grade <= student.grade
+                and not steady(following.id)
+                else []
+            )
+            why = "课本上紧接着它"
+        for point in later:
+            note = "，学校还没讲到" if taught is not None and point.id not in taught else ""
+            if add("later", point.id, why + note, "map", beyond=True):
+                break
+    return steps
+
+
+def review_entry(db: Session, due: list, *, subject: str = "") -> dict:
+    """到期的复习排成一条。知识点名字里常带着顿号，所以只说第一个，再说一共几个。"""
+    names: list[str] = []
+    for review in due:
+        mistake = db.get(Mistake, review.mistake_id)
+        for kp_id in mistake.kp_ids if mistake is not None else []:
+            if kp_id not in names:
+                names.append(kp_id)
+    first = kb.kp_name(db, names[0]) if names else ""
+    scope = f"等 {len(names)} 个知识点" if len(names) > 1 else ""
+    return {
+        "kind": "review",
+        "title": f"复习 {len(due)} 道到期的错题",
+        "reason": f"到期了：{first}{scope}以前做错过，换个样子再做一遍" if first else "到期了",
+        "minutes": REVIEW_MINUTES * min(len(due), mistakes.REVIEW_BATCH),
+        "count": len(due),
+        "kp_ids": names,
+        "subject": subject,
+    }
+
+
+def practice_entry(db: Session, student: Student, kp_id: str, reason: str = "") -> dict:
+    """练一个知识点排成一条：档位按学生模型来，不超过年级最高档。档位的名字照这个知识点
+    所属的学科包说。"""
+    tier = student_model.tier_for(
+        db, student_id=student.id, kp_id=kp_id, tier_cap=kb.tier_cap(db, kp_id, student.grade)
+    )
+    name = kb.kp_name(db, kp_id)
+    subject = subject_book.of_kp(db, kp_id)
+    return {
+        "kind": "practice",
+        "kp_id": kp_id,
+        "kp_name": name,
+        "title": f"练{name}",
+        "reason": reason,
+        "tier": tier,
+        "tier_name": load_subject_pack(subject).tier_name(tier),
+        "minutes": PRACTICE_MINUTES,
+        "subject": subject,
+    }
+
+
+def plan(
+    db: Session, student: Student, *, subjects: list[str] | None = None, minutes: int | None = None
+) -> dict:
+    """今天先练什么。minutes 是今天大概有多少分钟；不说就按这个学段一次练习的时长算。
+
+    subjects 是今天排哪几科、哪一科排在前面；不说就是这个孩子学的每一科。
+    到期的复习一科一条，全排在最前面；练习轮着各科取一个。
+    """
+    subjects = subjects or subject_book.of_student(db, student)
+    budget = minutes or stage_for_grade(student.grade).session_minutes.max
+    entries: list[dict] = []
+    due_count = 0
+    for subject in subjects:
+        due = mistakes.due(db, student.id, subject=subject)
+        if due:
+            due_count += len(due)
+            entries.append(review_entry(db, due, subject=subject))
+    taken: set[str] = set()
+    for kp_id, reason in candidates(db, student, subjects=subjects):
+        if len(entries) >= MAX_ENTRIES or kp_id in taken:
+            break
+        taken.add(kp_id)
+        entries.append(practice_entry(db, student, kp_id, reason))
+    # 今天的量不够就少排一件，至少留一件。
+    while len(entries) > 1 and sum(entry["minutes"] for entry in entries) > budget:
+        entries.pop()
+
+    # 家长没说过讲到哪了：界面除了这句话，还要给出“去标一下”的入口。
+    missing = [
+        subject for subject in subjects if progress.load(db, student, subject=subject) is None
+    ]
+    needs_progress = bool(missing)
+    note = ""
+    if missing:
+        if len(missing) == len(subjects):
+            where = ""  # 一科都没标：和以前只学数学时说的是同一句话
+        else:
+            where = "、".join(subject_book.name(subject) for subject in missing)
+        note = f"还不知道学校{where}讲到哪了。标一下讲到哪几章，这里才会推荐正在学的内容。"
+    elif not entries:
+        note = "今天没有特别要练的。挑一个想练的就行。"
+    return {
+        "day": dates.today().isoformat(),
+        "minutes": budget,
+        "estimated": sum(entry["minutes"] for entry in entries),
+        "due_reviews": due_count,
+        "entries": entries,
+        "note": note,
+        "needs_progress": needs_progress,
+        "subjects": list(subjects),
+        "progress_missing": missing,
+    }
 
 
 # ---------- 每日计划 ----------
@@ -215,16 +627,16 @@ def gap_session(db: Session, student: Student, *, due: bool, subject: str = "mat
 
 def layout(db: Session, student: Student, day: date) -> dict:
     """这一天的计划怎么排：到期的复习在前（一科一条），然后是周计划里定下的；哪一科该补漏
-    诊断了就排诊断；还有空，照 selection 的次序补。
+    诊断了就排诊断；还有空，照选题那一段的次序补。
 
     诊断不靠家长去定周计划：家长没定，它也照样按日子轮到。周计划把它排在这一周别的日子的，
     轮到那一天再排；做过诊断以后，周计划里排着的也不算数了。
-    量和“今天建议”是同一个口径（这个学段一次练习的上限）。周计划里定下的不受这个量限制。
+    量和“今天建议”是同一个口径（这个学段一次练习的时长）。周计划里定下的不受这个量限制。
     数字都由代码算。每一条带着一句为什么。
     """
     # 哪一科打头按日子轮换：没定周计划的日子，不会总是同一科排在最前面。
     order = _rotate(subject_book.of_student(db, student), day)
-    fresh = selection.plan(db, student, subjects=order)
+    fresh = plan(db, student, subjects=order)
     week_sessions = sessions_of(settled_week(db, student, day))
     week_sessions = [
         session
@@ -247,9 +659,7 @@ def layout(db: Session, student: Student, day: date) -> dict:
             )
         elif session.get("kp_id") and session["kp_id"] not in taken:
             taken.add(session["kp_id"])
-            entry = selection.practice_entry(
-                db, student, session["kp_id"], session.get("reason", "")
-            )
+            entry = practice_entry(db, student, session["kp_id"], session.get("reason", ""))
             # 周计划里写了这一天练多久，就按它，不按默认的十分钟。
             entry["minutes"] = session.get("minutes") or entry["minutes"]
             entries.append(entry)
@@ -689,7 +1099,7 @@ def draft_week(
                 "kp_id": "",
                 "kp_ids": entry["kp_ids"],
                 "count": entry["count"],
-                "minutes": selection.REVIEW_MINUTES * min(entry["count"], mistakes.REVIEW_BATCH),
+                "minutes": REVIEW_MINUTES * min(entry["count"], mistakes.REVIEW_BATCH),
                 "title": f"复习 {entry['count']} 道错题",
                 "reason": "到期了",
                 "subject": subject,
@@ -702,7 +1112,7 @@ def draft_week(
     def room(day: date) -> int:
         return limit - load_on(day)
 
-    targets = [kp_id for kp_id, _ in selection.candidates(db, student)][:WEEK_FOCUS]
+    targets = [kp_id for kp_id, _ in candidates(db, student)][:WEEK_FOCUS]
     for subject in subject_book.of_student(db, student):
         gap = gap_session(db, student, due=needs_gap(db, student, subject=subject), subject=subject)
         if gap is None:
@@ -718,7 +1128,7 @@ def draft_week(
         for day in upcoming
         if room(day) >= stage.session_minutes.min and not _study(sessions, day)
     ]
-    reasons = dict(selection.candidates(db, student))
+    reasons = dict(candidates(db, student))
     # 放得下的日子不够，这一周就少练几个：排不上的不写进重点。
     focus = list(zip(targets, _spread(free, len(targets)), strict=False))
     for kp_id, day in focus:
@@ -863,7 +1273,7 @@ def week_view(db: Session, student: Student, row: WeeklyPlan) -> dict:
                 "subject": subject_book.of_kp(db, kp_id),
                 "subject_name": subject_book.name(subject_book.of_kp(db, kp_id)),
             }
-            for kp_id, reason in list(selection.candidates(db, student))[:TOPIC_CHOICES]
+            for kp_id, reason in list(candidates(db, student))[:TOPIC_CHOICES]
         ],
         "can_adjust": row.status == WeeklyPlanStatus.DRAFT and today <= days[-1],
         "note": (row.draft or {}).get("note", ""),
@@ -883,9 +1293,9 @@ class PlanRule:
 
     today: date  # 从哪天起还能排；之前的日子已经过去了
     days: tuple[date, ...]  # 这一周的七天
-    limit: int  # 每天最多练多少分钟
-    shortest: int  # 一项练习至少多少分钟（学段的下限）
-    longest: int  # 一项练习最多多少分钟（学段的上限）
+    limit: int  # 每天按多少分钟排（不是硬上限）
+    shortest: int  # 一项练习至少按多少分钟排（学段的下限）
+    longest: int  # 一项练习最多按多少分钟排（学段的上限）
     topics: dict[str, str]  # 能排的知识点：编号 → 名称。学校没讲过的不在里面
     reasons: dict[str, str]  # 每个能排的知识点为什么排得上：编号 → 一句话
     subject_of: dict[str, str] = field(default_factory=dict)  # 知识点 → 属于哪一科
@@ -904,7 +1314,7 @@ def plan_rule(
     db: Session, student: Student, week_start: date, *, today: date | None = None
 ) -> PlanRule:
     stage = stage_for_grade(student.grade)
-    picked = selection.candidates(db, student)
+    picked = candidates(db, student)
     return PlanRule(
         today=today or dates.today(),
         days=tuple(week_days(week_start)),
@@ -947,7 +1357,7 @@ def day_of(text: str, rule: PlanRule) -> date | None:
 
 def apply_changes(sessions: list[dict], changes: list[dict], rule: PlanRule) -> Applied:
     """把几处改动往日程上落。每一处先过规则：过去的日程不改，一天最多一项练习，
-    每天的时长不超过上限，错题复习只能挪不能去，练习的知识点只能是学过的。
+    每天排的量不超过每天的定数，错题复习只能挪不能去，练习的知识点只能是学过的。
 
     一处改不成不影响其余的。改完的日程是新的列表，原来的不动。
     """
@@ -1111,7 +1521,7 @@ def _crowded(sessions: list[dict], day: date, rule: PlanRule) -> str:
     if _study(sessions, day):
         return f"{_label(day, rule)}已经排了一项练习"
     if _room(sessions, day, rule) < rule.shortest:
-        return f"{_label(day, rule)}排不下：每天最多 {rule.limit} 分钟"
+        return f"{_label(day, rule)}排不下：一天只排 {rule.limit} 分钟"
     return ""
 
 

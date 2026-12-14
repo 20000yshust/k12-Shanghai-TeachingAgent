@@ -110,12 +110,14 @@ function ItemCard({
   open,
   word,
   onCorrect,
+  onSolve,
 }: {
   item: PaperItemView;
   open: boolean;
   word: boolean;
   // 入库的卷子才有：改这道题的参考解答。
   onCorrect?: (input: SolutionInput) => Promise<PaperView | null>;
+  onSolve?: (itemId: number) => Promise<PaperView | null>;
 }) {
   return (
     <details className="paper-item" open={open}>
@@ -153,7 +155,10 @@ function ItemCard({
               ].join("\n")}
             />
             {item.figure_note && (
-              <p className="muted small">配图：{item.figure_note}</p>
+              <div className="muted small">
+                配图：
+                <RichText text={item.figure_note} />
+              </div>
             )}
           </div>
           <div>
@@ -190,7 +195,12 @@ function ItemCard({
           {item.solution_steps.length > 0 ? (
             <div>
               <span className="muted small">参考解答（核对过的）</span>
-              {item.key_idea && <p>关键思路：{item.key_idea}</p>}
+              {item.key_idea && (
+                <div>
+                  关键思路：
+                  <RichText text={item.key_idea} />
+                </div>
+              )}
               <ol>
                 {item.solution_steps.map((step, at) => (
                   <li key={at}>
@@ -201,6 +211,18 @@ function ItemCard({
               {item.final_answer && <p>最终答案：</p>}
               {item.final_answer && <RichText text={item.final_answer} />}
             </div>
+          ) : item.mark === "correct" && onSolve ? (
+            <p className="muted small">
+              这道题老师判对了，录入时先没解。{" "}
+              <button
+                type="button"
+                className="button ghost"
+                onClick={() => void onSolve(item.id)}
+              >
+                解出来
+              </button>{" "}
+              （约半分钟）
+            </p>
           ) : (
             <p className="muted small">这道题没有参考解答。</p>
           )}
@@ -214,9 +236,11 @@ function ItemCard({
 function PaperReady({
   view,
   run,
+  acting,
 }: {
   view: PaperView;
   run: (work: () => Promise<PaperView>) => Promise<PaperView | null>;
+  acting: boolean;
 }) {
   const [search] = useSearchParams();
   const focus = Number(search.get("item")) || null;
@@ -265,6 +289,38 @@ function PaperReady({
         </div>
       )}
 
+      {/* 入了库、报告还没出来：正在写就等着；写了一半断了的，给个按钮补上。 */}
+      {!blank && !view.report && (
+        <section className="card">
+          {view.busy ? (
+            <Spinner>
+              正在写报告，一般一分钟以内。离开这个页面也不会停。
+            </Spinner>
+          ) : view.can_resume ? (
+            <>
+              <p className="banner warn">{view.error}</p>
+              <div className="row wrap">
+                <button
+                  type="button"
+                  className="button primary"
+                  disabled={acting}
+                  onClick={() => run(() => api.papers.intake(paper.id))}
+                >
+                  接着写报告
+                </button>
+                <span className="muted small">
+                  卷子和题都已经入库了，只差报告。
+                </span>
+              </div>
+            </>
+          ) : (
+            <p className="muted small">
+              这份卷子上的题没有挂知识点，所以没有写报告。
+            </p>
+          )}
+        </section>
+      )}
+
       {view.report && (
         <section className="card">
           <div className="row between wrap">
@@ -305,6 +361,7 @@ function PaperReady({
             onCorrect={(input) =>
               run(() => api.papers.correctSolution(paper.id, item.id, input))
             }
+            onSolve={(itemId) => run(() => api.papers.solve(paper.id, itemId))}
           />
         ))}
       </section>
@@ -379,7 +436,9 @@ function PaperSheet({ id }: { id: number }) {
         ) : (
           <Stalled view={view} acting={acting} run={run} setError={setError} />
         ))}
-      {paper.status === "ready" && <PaperReady view={view} run={run} />}
+      {paper.status === "ready" && (
+        <PaperReady view={view} run={run} acting={acting} />
+      )}
       {paper.status === "failed" && (
         <Stalled view={view} acting={acting} run={run} setError={setError} />
       )}

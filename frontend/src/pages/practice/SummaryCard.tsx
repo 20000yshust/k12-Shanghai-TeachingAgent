@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { api, describeError } from "../../api";
 import RichText from "../../components/RichText";
 import { END_REASONS, tierLabel } from "../../labels";
+import NextSteps from "./NextSteps";
 import type { SessionView as View, Tier } from "../../types";
 
 const FACES: [number, string, string][] = [
@@ -57,15 +58,15 @@ export default function SummaryCard({
       回错题本
     </Link>
   ) : helping ? (
-    <Link className="button primary" to="/help">
+    <Link className="button primary" to="/coach">
       再问一道题
     </Link>
   ) : exploring ? (
-    <Link className="button primary" to="/explore">
+    <Link className="button primary" to="/coach?tab=explore">
       再探索一个问题
     </Link>
   ) : (
-    <Link className="button primary" to="/practice">
+    <Link className="button primary" to="/today">
       再去练别的
     </Link>
   );
@@ -125,7 +126,7 @@ export default function SummaryCard({
               </div>
             )}
             <p className="muted small">
-              兴趣记在“教练对我的了解”里，以后挑课外材料会用到。档位和掌握度没有变。
+              兴趣记在“成长”页的“教练对我的了解”里，以后挑课外材料会用到。档位和掌握度没有变。
             </p>
           </>
         ) : (
@@ -240,17 +241,29 @@ export default function SummaryCard({
                 )}
               </span>
             ) : helping ? (
-              <span className="stat">
-                {mistakes > 0 ? (
-                  <>
-                    <strong>{mistakes}</strong>道进了错题本
-                  </>
-                ) : (
-                  <>
-                    <strong>都</strong>自己做出来了
-                  </>
+              <>
+                <span className="stat">
+                  {mistakes > 0 ? (
+                    <>
+                      <Link to="/mistakes">
+                        <strong>{mistakes}</strong>道进了错题本
+                      </Link>
+                    </>
+                  ) : (
+                    <>
+                      <strong>都</strong>自己做出来了
+                    </>
+                  )}
+                </span>
+                {/* 趁热做过的类似的题：做过几道、自己做出来几道。 */}
+                {reviews && reviews.passed + reviews.failed > 0 && (
+                  <span className="stat">
+                    类似的题做过{" "}
+                    <strong>{reviews.passed + reviews.failed}</strong> 道，
+                    自己做出来 <strong>{reviews.passed}</strong> 道
+                  </span>
                 )}
-              </span>
+              </>
             ) : (
               <span className="stat">
                 {summary.stats.top_tier > 0 ? (
@@ -312,6 +325,15 @@ export default function SummaryCard({
       ) : (
         <p className="muted">这次没有写成小结。</p>
       )}
+
+      {/* 解题辅导和练习：从这次练的知识点往下走（先补、练熟、接着学）。
+          复习、诊断、讲评各有各的去处，没有这一块。 */}
+      <NextSteps
+        steps={session.next}
+        studentId={session.student_id}
+        subject={session.subject}
+        title={helping ? "从这道题往下走" : "接下来可以练"}
+      />
 
       <Feedback
         title={

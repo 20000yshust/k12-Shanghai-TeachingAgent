@@ -11,11 +11,13 @@ import asyncio
 import logging
 from collections.abc import Coroutine
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
+from app import plugins
 from app.agents.schemas import CoachAction, CoachTurn, GradingResult
 from app.db.models import (
     Artifact,
@@ -41,12 +43,17 @@ from app.db.models import (
     TierChange,
     TurnKind,
 )
+from app.figures.markers import item_marker, marker, strip
 from app.grades import grade_label
+from app.harness import active as active_time
 from app.harness import coach as coach_turns
 from app.harness import (
     combos,
     crops,
+    drawing,
+    exams,
     explore,
+    guards,
     invoke,
     mistakes,
     paper_review,
@@ -61,7 +68,7 @@ from app.harness import help as helping
 from app.harness.coach import CoachInput, CoachStep
 from app.harness.guards import HINT_LEVELS, is_proof, safe_sentence, valid_box
 from app.harness.help import HelpError
-from app.harness.runtime import Runtime
+from app.harness.invoke import Runtime
 from app.harness.store import (
     add_artifact,
     add_item,
@@ -88,7 +95,7 @@ from app.harness.store import (
 from app.kb import store as kb
 from app.llm.images import load_page
 from app.llm.usage import utcnow
-from app.packs import list_subject_packs, load_subject_pack, stage_for_grade
+from app.packs import list_subject_packs, load_subject_pack
 from app.schemas import iso_z
 
 log = logging.getLogger(__name__)
@@ -103,6 +110,7 @@ CARD_HANDLED = "这张确认卡已经处理过了"
 UNCHECKED = "老师批改过的题要对一下对错，还有 {count} 道没核对"
 READ_FAILED = "这几页没能读出题目。换清楚一点的照片，或者重新读一遍。"
 INTAKE_FAILED = "录入中途出了点问题，点“继续”接着来。"
+REPORT_PENDING = "卷子入库了，报告还没写完。点“接着写报告”补上。"
 STAGE_WORDS = {
     "read": "读卷面",
     "prepare": "备题",
@@ -112,7 +120,6 @@ STAGE_WORDS = {
 }
 RESUMED_NOTE = "我们接着练。"
 NEXT_PHOTO_NOTE = "拍下一道题吧。"
-DAILY_DONE = "今天练得够多了，歇一歇，明天再来。"
 INTERRUPTED = "应用关闭时中断"
 # 解题辅导里，验题员没能先解出来的题：孩子点了“看解答”，教练讲的是它自己的解法。
 UNSOLVED_NOTE = "这道题没有核对过的参考解答。下面是{coach}自己的讲法，答案没有经过验题员核对。"
@@ -134,11 +141,14 @@ DIAGNOSIS_DONE = "这次诊断做完了。"
 GAP_NEXT_NOTE = "下一个知识点：{name}。会就做出来，不会就空着交。"
 NO_HINTS = "诊断的时候不给提示。会就做出来，不会就空着，直接交。"
 BLANK_HANDIN = "（这题空着交了）"
+# 学生给教练看做到一半的照片时，对话里记的那一句。
+DRAFT_PHOTO = "（我做到一半，先给你看看这张照片）"
 # 讲评试卷：卷子上的题不用再交，也不用点提示。
 NO_SUBMIT_IN_REVIEW = "这是讲评，不用再交这道题。想自己试一遍，点“做一道变式题”。"
 NO_HINTS_IN_REVIEW = "讲评里不用点提示：哪里没听懂，直接跟教练说。"
 NO_VARIANT = "这道题没有排着的复习，做不了变式题"
 NOT_ON_PAPER = "现在不是在讲卷子上的题"
+NOT_HELPED = "这道题现在做不了类似的题：还没问完，或者你自己做出来了"
 
 # 确认卡对应的流水线步骤名。两种确认在各自的流水线里都叫 confirm。
 CONFIRM_STEP = "confirm"
@@ -149,6 +159,37 @@ STOCK_WAIT_SECONDS = 150
 
 class EngineError(Exception):
     """流程现在走不下去。话是说给学生或家长听的，界面直接显示。"""
+
+
+# 一场练习孩子离开多久就替他收尾（写小结、记下值得记的）。他常常直接关了网页，不点“结束”；
+# 一场里最要紧的卡点和讲法，不该因为这样全丢了。
+IDLE_WRAP = timedelta(hours=2)
+# 开着应用的时候多久看一回有没有离开太久的练习（秒）。
+SWEEP_EVERY = 600
+
+
+def idle_sessions(db: Session, *, now: datetime | None = None) -> list[int]:
+    """开着没人练的练习：最后一回有动静（人在页面里、说话、交题）到了 IDLE_WRAP 以前，还没收尾的。
+
+    正在跑流程的（出题、批改）不算：那是系统在忙，不是孩子走了。
+    """
+    now = now or utcnow()
+    last = func.max(
+        func.coalesce(PracticeSession.active_since, PracticeSession.updated_at),
+        PracticeSession.updated_at,
+    )
+    running = select(PipelineRun.session_id).where(PipelineRun.status == RunStatus.RUNNING)
+    return list(
+        db.scalars(
+            select(PracticeSession.id)
+            .where(
+                PracticeSession.status != SessionStatus.ENDED,
+                last < now - IDLE_WRAP,
+                PracticeSession.id.not_in(running),
+            )
+            .order_by(PracticeSession.id)
+        ).all()
+    )
 
 
 @dataclass
@@ -210,8 +251,11 @@ class Engine:
             student = db.get(Student, student_id)
             if student is None:
                 raise EngineError("没有这个学生档案")
-            if planning.daily_left(db, student) <= 0:
-                raise EngineError(DAILY_DONE)
+            # 这两个功能家长可以关（顶层目录里的“关闭-”文件夹，见 app/plugins.py）。
+            if kp_ids and len(set(kp_ids)) > 1 and not plugins.on("combo"):
+                raise EngineError(plugins.refusal("combo"))
+            if exploring and not plugins.on("explore"):
+                raise EngineError(plugins.refusal("explore"))
             subject = self._subject_of(
                 db, student, subject, kp_id=kp_id or next(iter(kp_ids or []), "")
             )
@@ -482,7 +526,8 @@ class Engine:
         return True
 
     async def close(self) -> None:
-        """应用要关了：放在后台的事（备题）不做了。"""
+        """应用要关了：放在后台的事（备题、落选的稿子）不做了。"""
+        await pipelines.abandon()
         for task in list(self._tasks):
             task.cancel()
         if self._tasks:
@@ -601,14 +646,9 @@ class Engine:
                     raise EngineError("练习结束后才能评价")
             else:
                 self._require_open(db, practice)
-                needs_item = action not in (
-                    "say",
-                    "next_question",
-                    "add_own_question",
-                    "tick",
-                )
+                needs_item = action not in ("say", "next_question", "add_own_question")
                 self._ensure_active(db, practice, item, need_item=needs_item)
-                if action != "tick" and self._busy(db, practice):
+                if self._busy(db, practice):
                     raise EngineError(STILL_WORKING)
 
     def _require_open(self, db: Session, practice: PracticeSession) -> None:
@@ -708,29 +748,94 @@ class Engine:
                 practice, item = self._load(db, practice_id)
                 self._ensure_active(db, practice, item)
                 self._refuse_help(practice, item)
-                level = max(1, min(HINT_LEVELS, level))
-                level = min(level, item.max_hint_level + 1)  # 逐级解锁
-                item.max_hint_level = max(item.max_hint_level, level)
-                item.viewed_solution = item.viewed_solution or level >= HINT_LEVELS
-                db.commit()
-                if level >= HINT_LEVELS:
-                    # 第四级就是完整解答，由代码直接给出，不用等模型。
-                    self._show_solution(db, practice, item, level=level)
-                else:
+                await self._hint(db, practice, item, level, asked="（你点了第 {level} 级提示）")
+
+    async def _hint(
+        self, db: Session, practice: PracticeSession, item: SessionItem, level: int, *, asked: str
+    ) -> None:
+        """给出下一级提示，最多到 level 这一级。asked 是记在对话里的一句：他是怎么要的提示。"""
+        level = max(1, min(HINT_LEVELS, level))
+        # 逐级解锁。解题辅导里看过解答的，三级提示都开着：
+        # 问完了还想请教练把关键一步再讲一遍。
+        unlocked = item.max_hint_level
+        again = practice.mode == str(ItemSource.PHOTO) and item.viewed_solution
+        if again:
+            unlocked = max(unlocked, HINT_LEVELS - 1)
+        level = min(level, unlocked + 1)
+        item.max_hint_level = max(item.max_hint_level, level)
+        item.viewed_solution = item.viewed_solution or level >= HINT_LEVELS
+        db.commit()
+        if level >= HINT_LEVELS:
+            # 第四级就是完整解答，由代码直接给出，不用等模型。
+            self._show_solution(db, practice, item, level=level)
+            self._question_done(db, practice, item)
+        else:
+            add_turn(
+                db,
+                practice,
+                speaker=Speaker.SYSTEM,
+                kind=TurnKind.NOTE,
+                # 看过解答以后的提示不是往前走，是回头再听一遍。
+                text="（你想把关键一步再听一遍）" if again else asked.format(level=level),
+                meta={"level": level},
+            )
+        step = await coach_turns.turn(
+            self.runtime,
+            db,
+            practice,
+            item=item,
+            coaching=CoachInput(requested_hint_level=level, default_next="give_hint"),
+        )
+        self._notice_coach_fallbacks(db, practice, step)
+        await self._apply(db, practice, step.turn)
+
+    async def draft(
+        self, practice_id: int, *, artifact_id: int | None = None, text: str = ""
+    ) -> None:
+        """学生给教练看做到一半的过程，或者问教练一句。不是交作业：不批改，不算一次作答。
+
+        拍照的先请录入员认字。打字的话是在要提示（“不会”“给点提示”），就当点了一次提示：
+        一级一级来，提示里的图也跟着画。
+        """
+        text = text.strip()
+        async with self._lock(practice_id):
+            with self.runtime.db() as db:
+                practice, item = self._load(db, practice_id)
+                self._ensure_active(db, practice, item)
+                self._refuse_help(practice, item)
+                unread = False
+                if artifact_id is not None:
+                    artifact = self._own_artifact(
+                        db, artifact_id, practice.student_id, ArtifactKind.WORK_PHOTO
+                    )
+                    artifact.session_id = practice.id
+                    artifact.item_id = item.id
+                    db.commit()
+                    read = await pipelines.read_work(self.runtime, db, practice, artifact)
+                    unread = not read
+                    text = DRAFT_PHOTO if unread else f"{DRAFT_PHOTO}\n{read}"
+                elif not text:
+                    raise EngineError("打几个字，或者拍一张照片")
+                if not unread and guards.wants_hint(text):
+                    # 他开口要提示：和点提示按钮是一回事，给下一级。
                     add_turn(
+                        db, practice, speaker=Speaker.STUDENT, kind=TurnKind.MESSAGE, text=text
+                    )
+                    await self._hint(
                         db,
                         practice,
-                        speaker=Speaker.SYSTEM,
-                        kind=TurnKind.NOTE,
-                        text=f"（你点了第 {level} 级提示）",
-                        meta={"level": level},
+                        item,
+                        HINT_LEVELS - 1,
+                        asked="（你开口要了提示，这是第 {level} 级）",
                     )
+                    return
+                add_turn(db, practice, speaker=Speaker.STUDENT, kind=TurnKind.MESSAGE, text=text)
                 step = await coach_turns.turn(
                     self.runtime,
                     db,
                     practice,
                     item=item,
-                    coaching=CoachInput(requested_hint_level=level, default_next="give_hint"),
+                    coaching=CoachInput(draft=True, unread=unread),
                 )
                 self._notice_coach_fallbacks(db, practice, step)
                 await self._apply(db, practice, step.turn)
@@ -747,6 +852,7 @@ class Engine:
                 db.commit()
                 if first_time:
                     self._show_solution(db, practice, item)
+                    self._question_done(db, practice, item)
                 if item.paper_item_id is not None:
                     # 讲评时点“看解答”：把核对过的参考解答摆出来就行，不用教练再说一轮。
                     return
@@ -925,19 +1031,13 @@ class Engine:
                     return
                 await self._wrap_up(db, practice, reason)
 
-    async def tick(self, practice_id: int) -> str:
-        """隔一会儿看一次时间。到了学段上限或今天练够了就收尾。返回收尾的原因，没到返回空。"""
-        async with self._lock(practice_id):
-            with self.runtime.db() as db:
-                practice, _ = self._load(db, practice_id)
-                if practice.status in (SessionStatus.ENDED, SessionStatus.WAITING):
-                    return ""
-                if self._busy(db, practice):
-                    return ""
-                reason = self._time_up(db, practice)
-                if reason:
-                    await self._wrap_up(db, practice, reason)
-                return reason
+    async def sweep_idle(self) -> list[int]:
+        """孩子离开太久的练习，替他收尾：写小结、把值得记的记下来。返回收了哪几场。"""
+        with self.runtime.db() as db:
+            left = idle_sessions(db)
+        for practice_id in left:
+            await self.end(practice_id, reason="idle")
+        return left
 
     async def resume(self, practice_id: int) -> None:
         """暂停之后接着练。"""
@@ -972,7 +1072,7 @@ class Engine:
     # ---------- 讲评试卷 ----------
 
     async def variant(self, practice_id: int) -> None:
-        """讲完卷子上的一道题，马上做一道它的变式题。
+        """刚讲完一道题，马上做一道它的变式题：讲评卷子时，或者解题辅导问完一道题时。
 
         这道变式题就是这道错题排着的第一次复习，挪到现在做：做对了，那一次复习算过了。
         """
@@ -980,9 +1080,40 @@ class Engine:
             with self.runtime.db() as db:
                 practice, item = self._load(db, practice_id)
                 self._ensure_active(db, practice, item)
-                if item is None or item.paper_item_id is None:
+                if item is None:
                     raise EngineError(NOT_ON_PAPER)
-                await self._variant(db, practice, item)
+                if item.paper_item_id is not None:
+                    await self._variant(db, practice, item)
+                elif practice.mode == str(ItemSource.PHOTO) and item.source == str(
+                    ItemSource.PHOTO
+                ):
+                    await self._help_variant(db, practice, item)
+                else:
+                    raise EngineError(NOT_ON_PAPER)
+
+    async def _help_variant(
+        self, db: Session, practice: PracticeSession, item: SessionItem
+    ) -> None:
+        """解题辅导里，学生点了“再练一道类似的”：趁热做一道类似的，当场出题。
+
+        它就是这道错题排着的第一次复习，挪到现在做。不提前备：这一步要不要，由学生自己点，
+        点了才花出题和验题的功夫。
+        """
+        review = mistakes.open_review(db, item)
+        if review is None:
+            raise EngineError(NOT_HELPED)
+        self._review_item(db, practice, review)
+        await self._prepare_current(db, practice)
+
+    def _question_done(self, db: Session, practice: PracticeSession, item: SessionItem) -> None:
+        """解题辅导里学生看了讲解：这道题就问完了。
+
+        没能独立做出来的现在就记进错题本，不等收尾：他要是点“再练一道类似的”，用的就是它排着的
+        第一次复习。记错题不调模型。
+        """
+        if practice.mode != str(ItemSource.PHOTO) or item.source != str(ItemSource.PHOTO):
+            return
+        pipelines.remember(db, practice, item)
 
     async def _variant(self, db: Session, practice: PracticeSession, item: SessionItem) -> None:
         """教练提议或者学生点了“做一道变式题”。没有排着的复习，就当是换下一道。"""
@@ -1083,8 +1214,6 @@ class Engine:
             student = db.get(Student, student_id)
             if student is None:
                 raise EngineError("没有这个学生档案")
-            if self._daily_left(db, student) <= 0:
-                raise EngineError(DAILY_DONE)
             subject = self._subject_of(db, student, subject)
             source = self._own_artifact(db, artifact_id, student_id, ArtifactKind.SOURCE_PAGE)
             practice = create_session(
@@ -1203,13 +1332,16 @@ class Engine:
                 paper = papers.get_paper(db, paper_id)
                 if paper is None:
                     raise EngineError("没有这份卷子")
-                if paper.status == PaperStatus.READY:
-                    raise EngineError(PAPER_IS_READY)
                 if paper.status == PaperStatus.CONFIRMING:
                     raise EngineError(PAPER_NEEDS_CHECK)
                 if self._paper_busy(db, paper):
                     raise EngineError(PAPER_WORKING)
+                # 入了库的卷子，只有流水线停在半路上没跑完的（多半是写报告那一步关了应用，
+                # 或者出了错）才许接着来。入库那一步重复调用不会入两遍，
+                # 所以从停下的那一步接着跑就是了。
                 run = None if fresh else self._resumable_run(db, paper)
+                if paper.status == PaperStatus.READY and run is None:
+                    raise EngineError(PAPER_IS_READY)
                 if run is None:
                     run = start_run(
                         db,
@@ -1221,8 +1353,9 @@ class Engine:
                 else:
                     set_run_status(db, run, RunStatus.RUNNING)
                     run.error = ""
-                paper.status = PaperStatus.IMPORTING
-                paper.note = ""
+                if paper.status != PaperStatus.READY:
+                    paper.status = PaperStatus.IMPORTING
+                    paper.note = ""
                 db.commit()
                 await self._drive_paper(db, paper, run)
 
@@ -1254,9 +1387,12 @@ class Engine:
         title: str = "",
         total_score: float | None = None,
         score: float | None = None,
-        exam_date: str = "",
+        exam_date: str | None = None,
     ) -> None:
-        """家长交回了卷子的确认卡。说读错了就整份作废；核对过的入库、诊断、写报告。"""
+        """家长交回了卷子的确认卡。说读错了就整份作废；核对过的入库、诊断、写报告。
+
+        exam_date 没提（None）就不动它；提了空的，是家长在核对卡上把它去掉了。
+        """
         async with self._paper_lock(paper_id):
             with self.runtime.db() as db:
                 paper = papers.get_paper(db, paper_id)
@@ -1282,8 +1418,9 @@ class Engine:
                     "title": title.strip(),
                     "total_score": total_score,
                     "score": score,
-                    "exam_date": exam_date.strip(),
                 }
+                if exam_date is not None:
+                    resolution["exam_date"] = exam_date.strip()
                 if not rejected:
                     missing = papers.unchecked(draft, items)
                     if missing:
@@ -1320,13 +1457,7 @@ class Engine:
             report = papers.report_of(db, paper)
             items = papers.items_of_paper(db, paper)
             confirmation = papers.pending_confirmation(db, paper)
-            stage = _stage_of(db, run)
-            failed = run is not None and run.status == RunStatus.FAILED
-            error = ""
-            if failed:
-                error = READ_FAILED if run.error == papers.READ_FAILED else INTAKE_FAILED
-            elif paper.status == PaperStatus.FAILED:
-                error = paper.note
+            state = intake_state(db, paper, run)
             return {
                 "paper": {
                     "id": paper.id,
@@ -1356,8 +1487,8 @@ class Engine:
                     for number, artifact in enumerate(pages, 1)
                 ],
                 "busy": self._paper_busy(db, paper),
-                "stage": stage,
-                "stage_word": STAGE_WORDS.get(stage, ""),
+                "stage": state["stage"],
+                "stage_word": STAGE_WORDS.get(state["stage"], ""),
                 "progress": (run.context.get("progress") if run else None),
                 "draft": (
                     papers.draft_view(run, db, pack)
@@ -1371,14 +1502,34 @@ class Engine:
                     if report
                     else None
                 ),
-                "error": error,
+                "error": state["error"],
                 # 读不出来只能重读；别处出错可以从停下的一步接着来。
-                "can_reread": failed and run.error == papers.READ_FAILED,
-                "can_resume": failed
-                and run.error != papers.READ_FAILED
-                and paper.status != PaperStatus.READY,
+                "can_reread": state["can_reread"],
+                "can_resume": state["can_resume"],
                 "runs": self._runs(db, paper.id, paper=True),
             }
+
+    def paper_overview(self, student_id: int) -> dict:
+        """“试卷”页最上面那块汇总：各科到现在的状况、每一次考试、要家长处理的卷子。"""
+        with self.runtime.db() as db:
+            if db.get(Student, student_id) is None:
+                raise EngineError("没有这个学生档案")
+            found = exams.overview(db, student_id)
+        attention = []
+        for row in self.paper_list(student_id):
+            what, word = _needs_parent(row)
+            if what:
+                attention.append(
+                    {
+                        "paper_id": row["id"],
+                        "title": row["title"],
+                        "subject": row["subject"],
+                        "what": what,
+                        "word": word,
+                    }
+                )
+        found["attention"] = attention
+        return found
 
     def paper_review_view(self, paper_id: int) -> dict:
         """一份卷子的讲评：还有哪几道要讲，讲过的每道题上说了什么、做了什么变式题。"""
@@ -1470,6 +1621,13 @@ class Engine:
                 row = papers.summary(db, paper)
                 row["created_at"] = iso_z(paper.created_at)
                 row["confirmed_at"] = iso_z(paper.confirmed_at) if paper.confirmed_at else None
+                state = intake_state(db, paper, papers.latest_run(db, paper))
+                # 录到一半断了、还没入库：列表里得叫人回来接着录，不能一直写着“录入中”。
+                row["stalled"] = state["can_reread"] or (
+                    state["can_resume"] and paper.status != PaperStatus.READY
+                )
+                # 入了库、报告没写完的也一样：卷子在，报告得补上。
+                row["report_pending"] = state["can_resume"] and paper.status == PaperStatus.READY
                 rows.append(row)
             return rows
 
@@ -1499,6 +1657,27 @@ class Engine:
             if note is not None:
                 paper.note = note.strip()[:500]
             db.commit()
+
+    async def solve_paper_item(self, paper_id: int, item_id: int) -> dict:
+        """让验题员解一份入库卷子上的一道题（老师判对、录卷时先没解的）。解不出来，原话告诉家长。"""
+        async with self._paper_lock(paper_id):
+            with self.runtime.db() as db:
+                paper = papers.get_paper(db, paper_id)
+                if paper is None:
+                    raise EngineError("没有这份卷子")
+                if paper.status != PaperStatus.READY:
+                    raise EngineError("卷子还没入库：核对的时候看")
+                item = db.get(PaperItem, item_id)
+                if item is None or item.paper_id != paper.id:
+                    raise EngineError("这份卷子上没有这道题")
+                if not item.solution_steps:
+                    try:
+                        await papers.solve_item(
+                            self.runtime, db, paper, item, load_subject_pack(paper.subject)
+                        )
+                    except ValueError as error:
+                        raise EngineError(f"验题员没能解出这道题：{error}") from error
+        return self.paper_view(paper_id)
 
     def correct_solution(
         self,
@@ -1579,10 +1758,14 @@ class Engine:
             if action == "confirm":
                 if paper.status != PaperStatus.CONFIRMING:
                     raise EngineError(NO_PAPER_CHECK)
-            elif paper.status in (PaperStatus.READY, PaperStatus.CONFIRMING):
-                raise EngineError(
-                    PAPER_IS_READY if paper.status == PaperStatus.READY else PAPER_NEEDS_CHECK
-                )
+            elif paper.status == PaperStatus.CONFIRMING:
+                raise EngineError(PAPER_NEEDS_CHECK)
+            elif (
+                paper.status == PaperStatus.READY
+                and not intake_state(db, paper, papers.latest_run(db, paper))["can_resume"]
+            ):
+                # 入了库、可流水线还停在半路上（报告没写完）的，许接着来。
+                raise EngineError(PAPER_IS_READY)
 
     def _paper_busy(self, db: Session, paper) -> bool:
         running = db.scalar(
@@ -1597,6 +1780,28 @@ class Engine:
 
     # ---------- 界面要看的东西 ----------
 
+    def touch(self, practice_id: int) -> None:
+        """孩子做了一个动作：也算一声“还在”（见 harness/active.py）。"""
+        with self.runtime.db() as db:
+            practice = get_session(db, practice_id)
+            if practice is not None and practice.status != SessionStatus.ENDED:
+                active_time.tick(practice)
+                db.commit()
+
+    def present(self, practice_id: int, *, active: bool = True) -> dict:
+        """练习页报一声“孩子还在”（active 是假：页面切到后台，或者离开了）。
+
+        顺便把练习现在的状态给他。
+        """
+        with self.runtime.db() as db:
+            practice = get_session(db, practice_id)
+            if practice is None:
+                raise EngineError("没有这次练习")
+            if practice.status != SessionStatus.ENDED:
+                active_time.tick(practice, active=active)
+                db.commit()
+        return self.view(practice_id)
+
     def view(self, practice_id: int) -> dict:
         """一次练习现在的全貌。参考解答在学生点"看解答"之前不发出去。"""
         with self.runtime.db() as db:
@@ -1609,7 +1814,7 @@ class Engine:
             confirmation = pending_confirmation(db, practice)
             runs = self._runs(db, practice.id)
             busy = self._busy(db, practice)
-            elapsed, limit = self._clock(db, practice)
+            elapsed = self._elapsed(practice)
             pack = load_subject_pack(practice.subject)
             review = practice.mode == str(ItemSource.REVIEW)
             item_view = (
@@ -1645,11 +1850,12 @@ class Engine:
                 ),
                 # 课外探索：他问了什么、挂了哪些知识点、可以看的材料。
                 "explore": (explore.view(db, practice) if practice.mode == explore.MODE else None),
+                # 从这次练的知识点往下走：先补什么、把这个练熟、接着学什么。见 _where_next。
+                "next": self._where_next(db, practice, item, student),
                 "started_at": iso_z(practice.created_at),
                 "ended_at": iso_z(practice.ended_at) if practice.ended_at else None,
                 "end_reason": practice.end_reason,
                 "elapsed_seconds": elapsed,
-                "limit_seconds": limit,
                 "summary": practice.summary,
                 "feedback_rating": practice.feedback_rating,
                 "feedback_note": practice.feedback_note,
@@ -1662,7 +1868,7 @@ class Engine:
                 "grade_label": grade_label(student.grade),
                 "avatar": student.avatar,
             }
-            turn_views = [_turn_view(turn) for turn in turns]
+            turn_views = _turns_view(turns, item, db)
         return {
             "session": session_view,
             "student": student_view,
@@ -1671,7 +1877,34 @@ class Engine:
             "confirmation": confirmation_view,
             "busy": busy,
             "runs": runs,
+            "at_work": invoke.at_work(practice.id),
         }
+
+    def _where_next(
+        self, db: Session, practice: PracticeSession, item: SessionItem | None, student: Student
+    ) -> list[dict] | None:
+        """从这次练的知识点往下走（怎么排的见 planning.after）。
+
+        解题辅导：手上这道题问完了才有，收尾以后按这次问过的所有知识点算。
+        教练出题的练习：收尾以后有，已经练稳的知识点不再提。
+        """
+        ended = practice.status == SessionStatus.ENDED
+        if practice.mode == str(ItemSource.PHOTO):
+            if ended:
+                asked = [
+                    kp_id
+                    for row in items_of(db, practice)
+                    if row.source == str(ItemSource.PHOTO)
+                    for kp_id in row.kp_ids
+                ]
+            elif item is not None and coach_turns.finished(item):
+                asked = list(item.kp_ids)
+            else:
+                return None
+            return planning.after(db, student, asked) or None
+        if ended and practice.mode == str(ItemSource.COACH):
+            return planning.after(db, student, focus_kps(practice), again=False) or None
+        return None
 
     def _review_progress(self, db: Session, practice: PracticeSession) -> dict:
         """这次复习做到第几道，后面还有几道。"""
@@ -1769,7 +2002,15 @@ class Engine:
             return
         action = turn.next_action
         if action is CoachAction.TRY_VARIANT:
-            await self._variant(db, practice, current_item(db, practice))
+            current = current_item(db, practice)
+            if (
+                practice.mode == str(ItemSource.PHOTO)
+                and current is not None
+                and current.paper_item_id is None
+            ):
+                await self._help_variant(db, practice, current)
+            else:
+                await self._variant(db, practice, current)
         elif action in (CoachAction.NEXT_PROBLEM, CoachAction.CHANGE_DIFFICULTY):
             item = current_item(db, practice)
             nudged = action is CoachAction.CHANGE_DIFFICULTY
@@ -2142,10 +2383,25 @@ class Engine:
             return
         if run.status == RunStatus.RUNNING:
             set_run_status(db, run, RunStatus.DONE)
+            self._start_drawing(db, run)
         if step is not None:
             self._notice_coach_fallbacks(db, practice, step)
             await self._apply(db, practice, step.turn)
         self._restock(db, practice)
+
+    def _start_drawing(self, db: Session, run: PipelineRun) -> None:
+        """解题辅导的题刚解出来，验题员说要配图：放到后台去画（见 pipelines.draw_own_question）。
+
+        只在流水线跑完的时候看一眼。画图不占着会话，教练照常先开口，孩子照常能说话。
+        """
+        if run.kind != "read_own_question" or not run.context.get("item_id"):
+            return
+        item = db.get(SessionItem, run.context["item_id"])
+        if item is None or (item.figures or {}).get("status") != "wanted":
+            return
+        item.figures = {**item.figures, "status": "drawing"}
+        db.commit()
+        self.launch(pipelines.draw_own_question(self.runtime, run.session_id, item.id))
 
     def _recover(self, db: Session, practice: PracticeSession) -> None:
         put_back(db, practice)
@@ -2187,30 +2443,9 @@ class Engine:
             )
         return views
 
-    def _clock(self, db: Session, practice: PracticeSession) -> tuple[int, int]:
-        """已经练了多久，最多能练多久。"""
-        student = db.get(Student, practice.student_id)
-        stage = stage_for_grade(student.grade)
-        end = practice.ended_at or utcnow()
-        return max(0, int((end - practice.created_at).total_seconds())), (
-            stage.explore_minutes * 60
-            if practice.mode == explore.MODE
-            else stage.session_minutes.max * 60
-        )
-
-    def _time_up(self, db: Session, practice: PracticeSession) -> str:
-        """到了哪个时间上限：学段的单次上限，或者今天的总量。"""
-        student = db.get(Student, practice.student_id)
-        elapsed, limit = self._clock(db, practice)
-        if elapsed >= self._daily_left(db, student):
-            return "daily_limit"
-        if elapsed >= limit:
-            return "time_up"
-        return ""
-
-    def _daily_left(self, db: Session, student: Student) -> int:
-        """今天还能练多少秒。“今天”按本地日期算，见 planning。"""
-        return planning.daily_left(db, student)
+    def _elapsed(self, practice: PracticeSession) -> int:
+        """到现在练了多久（秒）：只算孩子在练的那几段（见 harness/active.py）。不设时长上限。"""
+        return active_time.elapsed(practice)
 
 
 def put_back(db: Session, practice: PracticeSession) -> bool:
@@ -2292,6 +2527,42 @@ def _stage_of(db: Session, run: PipelineRun | None) -> str:
     )
 
 
+def _needs_parent(row: dict) -> tuple[str, str]:
+    """列表里的一份卷子要不要家长动手，动什么手。不用就是 ("", "")。"""
+    if row["status"] == PaperStatus.CONFIRMING:
+        return "confirming", "等你核对"
+    if row["report_pending"]:
+        return "report_pending", "入库了，报告没写完"
+    if row["stalled"]:
+        return "stalled", "录到一半断了，接着录"
+    return "", ""
+
+
+def intake_state(db: Session, paper, run: PipelineRun | None) -> dict:
+    """录入停下来了没有。停了：是读不出来（只能重读），还是能从停下的一步接着来。
+
+    入了库的卷子也有一种能接着来：流水线停在写报告那一步（关了应用，或者出了错），把报告补上。
+    别的一律当它是入库了的。
+    """
+    failed = run is not None and run.status == RunStatus.FAILED
+    unreadable = failed and run.error == papers.READ_FAILED
+    stage = _stage_of(db, run)
+    resumable = failed and not unreadable
+    if failed:
+        if unreadable:
+            error = READ_FAILED
+        else:
+            error = REPORT_PENDING if paper.status == PaperStatus.READY else INTAKE_FAILED
+    else:
+        error = paper.note if paper.status == PaperStatus.FAILED else ""
+    return {
+        "stage": stage,
+        "error": error,
+        "can_reread": unreadable,
+        "can_resume": resumable,
+    }
+
+
 def _was_edited(draft: list[dict], submitted: list | None) -> bool:
     """家长改过稿子没有：少了题、多了题，或者稿子上有的字段被改了。"""
     submitted = [entry for entry in (submitted or []) if isinstance(entry, dict)]
@@ -2358,6 +2629,7 @@ def _item_view(item: SessionItem, pack, db: Session) -> dict:
             work_photo = found.id
     rows = artifacts_of_item(db, item.id)
     question_photo = next((row.id for row in rows if row.kind == ArtifactKind.QUESTION_PHOTO), None)
+    stem, steps = _with_item_figures(item)
     return {
         "id": item.id,
         "position": item.position,
@@ -2366,12 +2638,14 @@ def _item_view(item: SessionItem, pack, db: Session) -> dict:
         "tier": item.tier,
         "kp_ids": list(item.kp_ids),
         "kp_names": [kb.kp_name(db, kp_id) for kp_id in item.kp_ids],
-        "stem": item.stem,
+        "stem": stem,
         "figure_note": item.figure_note,
         "attempts": item.attempts,
         "max_hint_level": item.max_hint_level,
+        # 这道题配的图：解答图跟着提示一级一级画；解题辅导的图还在后台画的时候也带着，页面上说一声。
+        "figure": _figure_view(item, db),
         "viewed_solution": item.viewed_solution,
-        "solution_steps": list(item.solution_steps) if item.viewed_solution else [],
+        "solution_steps": steps,
         "final_answer": item.final_answer if item.viewed_solution else "",
         # 有没有核对过的参考解答。没有的话，“看解答”看到的是教练自己的讲法。
         "solution_ready": bool(item.solution_steps),
@@ -2382,10 +2656,112 @@ def _item_view(item: SessionItem, pack, db: Session) -> dict:
         "from_page": any(row.kind == ArtifactKind.SOURCE_PAGE for row in rows),
         # "读错了？"只对拍照交的题有意义：打字交的就是孩子自己打的。
         "can_reopen_reading": item.status == ItemStatus.GRADED and work_photo is not None,
+        # 解题辅导：这道题问完了没有；问完了能不能马上再练一道类似的（错题本里有它、复习还没用过）。
+        "finished": coach_turns.finished(item),
+        "variant_allowed": item.source == str(ItemSource.PHOTO)
+        and mistakes.open_review(db, item) is not None,
+        # 他是自己独立做出来的（没要提示、没看解答）。解题辅导里这样的题不进错题本。
+        "solved_alone": bool(
+            item.grading and item.grading.get("score", 0) >= student_model.CLEAN_WIN
+        ),
         # 这是一道复习题时：哪道错题、第几次复习、这次算不算过关（批改之后才有）。
         "review": _review_view(item, db),
         # 这是卷子上的一道题时（讲评）：他在卷面上怎么写的、老师怎么批的。
         "paper": _paper_view(item, db, pack),
+    }
+
+
+def _with_item_figures(item: SessionItem) -> tuple[str, list[str]]:
+    """题目文字，和点过“看解答”才给的参考解答。
+
+    解题辅导的题配的图不进这两段文字：都摆在对话框里，贴着讲到它的那句话（题目图跟在教练第一句话
+    后面，提示的图跟在提示后面，解答的图在参考解答那一句里，见 _turns_view）。
+    题库的题，记号是存进文字的（见 drawing.hang）。
+    """
+    steps = list(item.solution_steps) if item.viewed_solution else []
+    return item.stem, steps
+
+
+def _turns_view(turns, item: SessionItem | None, db: Session) -> list[dict]:
+    """对话记录发到页面上的样子。手上这道题的解答图分几步加线的，再补两样（图是后台画的，
+    存下的话里带不上）：他要提示的那几句，带上那一级提示画到了第几步，页面好把图贴在提示后面；
+    参考解答那一句，每一步后面带上那一步的图。只改发给页面的这一份，教练看到的还是原样。"""
+    views = [_turn_view(turn) for turn in turns]
+    if item is None:
+        return views
+    held = drawing.of_item(db, item)
+    if held is None or not held.steps:
+        return views
+    for view, turn in zip(views, turns, strict=True):
+        if turn.item_id != item.id:
+            continue
+        if turn.kind == TurnKind.NOTE and (view["meta"] or {}).get("level"):
+            shown = drawing.shown_steps(view["meta"]["level"], len(held.steps))
+            if shown:
+                view["meta"] = {**view["meta"], "figure": shown}
+        elif turn.kind == TurnKind.SOLUTION:
+            view["text"] = _solution_with_figures(item, held)
+    return views
+
+
+def _solution_with_figures(item: SessionItem, held: drawing.Held) -> str:
+    """参考解答，每一步后面摆上那一步的图（页面上认这种记号，见 figures/markers.py）。
+
+    画图员写了每一步的图对应解答的第几步，就一步一张、紧跟在那一步后面；没写的（以前画的）
+    只在最后摆一张完整的。题库的题，文字里原本存的记号先去掉，免得重样。
+    """
+
+    def tag(name: str) -> str:
+        if item.question_id:
+            return marker(item.question_id, name)
+        return item_marker(item.id, name)
+
+    lines = []
+    placed = False
+    for number, step in enumerate(item.solution_steps, 1):
+        lines.append(f"{number}. {strip(step)}")
+        for at, answer in enumerate(held.ats, 1):
+            if answer == number:
+                lines.append(tag(f"solution-{at}"))
+                placed = True
+    if not placed:
+        lines.append(tag("solution"))
+    return pipelines.solution_text(item, lines)
+
+
+def _figure_view(item: SessionItem, db: Session) -> dict | None:
+    """这道题配的图。steps 是解答图分几步加线，shown 是照他点到的提示等级画到了第几步。
+
+    where 说图存在哪：question 是题库那道题（练习、练习卷、错题复习），item 是题目卡（解题辅导）。
+    解题辅导的图还在后台画（drawing）的时候也回一项，页面上好说一声“图正在画”；画失败了、
+    不要图的回 None。提示的图（shown 大于 0）、解题辅导的题目图，页面都摆在对话框里。
+    """
+    if not item.question_id:
+        state = (item.figures or {}).get("status")
+        if state in ("wanted", "drawing"):
+            return {
+                "where": "item",
+                "question_id": None,
+                "item_id": item.id,
+                "state": state,
+                "need": (item.figures or {}).get("need", ""),
+                "steps": 0,
+                "shown": 0,
+                "notes": [],
+            }
+    held = drawing.of_item(db, item)
+    if held is None:
+        return None
+    return {
+        "where": "question" if item.question_id else "item",
+        "question_id": item.question_id,
+        "item_id": item.id,
+        "state": "ready",
+        "need": held.need,
+        "steps": len(held.steps),
+        "shown": drawing.shown_steps(item.max_hint_level, len(held.steps)),
+        # 解答图每一步做了什么（画图员写的一句话），页面把它写在图的旁边。
+        "notes": list(held.steps),
     }
 
 

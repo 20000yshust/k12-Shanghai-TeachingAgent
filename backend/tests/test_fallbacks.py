@@ -15,9 +15,13 @@ from app.agents.roles import (
 )
 from app.agents.schemas import CoachAction, DraftQuestion
 from app.grades import grade_label
-from app.harness.fallbacks import (
+from app.harness.guards import (
     COACH_FALLBACK_REPLY,
     SETTER_GAVE_UP,
+    check_coach_turn,
+    check_grading,
+    check_new_question,
+    check_summary,
     coach_fallback,
     grading_fallback,
     question_reading_fallback,
@@ -26,7 +30,6 @@ from app.harness.fallbacks import (
     verification_fallback,
     work_reading_fallback,
 )
-from app.harness.guards import check_coach_turn, check_grading, check_new_question, check_summary
 from app.harness.invoke import FALLBACK, Change, invoke
 from app.llm.images import image_part
 from app.llm.scripted import ScriptedProvider

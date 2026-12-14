@@ -21,7 +21,7 @@ from app.db.models import (
     WeeklyPlan,
     WeeklyPlanStatus,
 )
-from app.harness import diagnosis, pipelines, planning, progress
+from app.harness import pipelines, planning, progress, reports
 from app.harness.sessions import EngineError
 from app.harness.store import add_item, items_of
 from app.packs import load_subject_pack
@@ -68,7 +68,7 @@ def test_each_question_is_judged_by_what_the_child_did_alone():
         skipped,  # 没交
         void,  # 出坏了的不算
     ]
-    assert [row["status"] for row in diagnosis.judged(items)] == [
+    assert [row["status"] for row in reports.judged(items)] == [
         "mastered",
         "shaky",
         "missing",

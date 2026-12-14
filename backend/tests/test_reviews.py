@@ -15,6 +15,7 @@ from app import dates
 from app.db.models import (
     KnowledgePoint,
     KpGradeRequirement,
+    MemoryItem,
     Mistake,
     PracticeSession,
     Question,
@@ -24,11 +25,12 @@ from app.db.models import (
     Student,
     StudentKpState,
 )
-from app.harness import mistakes, pipelines, progress, selection, student_model
+from app.harness import memory, mistakes, pipelines, planning, progress, student_model
 from app.harness.invoke import REWRITTEN
 from app.harness.sessions import EngineError
 from app.harness.store import create_session
 from app.harness.student_model import Attempt
+from app.kb import store as kb
 from app.llm.usage import utcnow
 from app.packs import load_subject_pack
 from tests.test_api_practice import HELLO, KEEP_GOING, SUMMARY, App
@@ -478,6 +480,52 @@ def test_however_long_the_child_stayed_away_only_the_next_review_is_due(containe
     assert [row.due_day for row in rest] == [in_days(2), in_days(6), in_days(14), in_days(29)]
 
 
+def test_a_relapse_is_remembered_and_mastery_puts_the_old_notes_away(container, children):
+    """隔了几天再做又没做出来：记一条观察，下次教这个知识点时教练知道这道坎还在。
+    五轮都过了：挂着它的旧观察收起来，教练不用再反复提醒；不挂它的不动。"""
+    elder, _ = children
+    with container.db.session() as db:
+        old = memory.add(
+            db, student_id=elder, kind="observation", text="解方程时移项忘变号", kp_ids=[KP]
+        )
+        loose = memory.add(db, student_id=elder, kind="observation", text="喜欢先说思路再动笔")
+        mistake = mistakes.add(
+            db,
+            student_id=elder,
+            source="paper_item",
+            source_id=7,
+            origin="卷子《期中卷》第 5 题",
+            stem="解方程 $3x+1=7$",
+            kp_ids=[KP],
+            error_type="operation",
+        )
+        mistake_id = mistake.id
+        name = kb.kp_name(db, KP)
+        why = load_subject_pack("math").error_type_name("operation")
+        # 第二次复习（隔三天）没过。
+        second = db.scalar(
+            select(Review).where(Review.mistake_id == mistake_id, Review.sequence == 2)
+        )
+        mistakes.settle(db, second, correct=False)
+        db.commit()
+        notes = memory.visible(db, student_id=elder, kinds=["observation"])
+        assert notes[0].text == f"{name}的错题隔了 2 天重做又没做出来，还是错在{why}"
+        assert notes[0].kp_ids == [KP] and notes[0].subject == "math"
+        # 另起一轮，五次都过：掌握。
+        again = db.scalars(
+            select(Review)
+            .where(Review.mistake_id == mistake_id, Review.status == "pending")
+            .order_by(Review.sequence)
+        ).all()
+        assert [row.sequence for row in again] == [1, 2, 3, 4, 5]
+        for row in again:
+            mistakes.settle(db, row, correct=True)
+        db.commit()
+        assert db.get(Mistake, mistake_id).status == "mastered"
+        assert db.get(MemoryItem, old.id).hidden_why == mistakes.OVERCOME_WHY
+        assert db.get(MemoryItem, loose.id).hidden_at is None
+
+
 def test_a_mistake_recorded_in_help_keeps_the_note_about_its_figure(container, children):
     """带图的题进错题本时，图的说法跟题干记在一起：以后照着它出变式要用。"""
     elder, _ = children
@@ -545,7 +593,7 @@ def practice(db, student_id: int, kp_id: str, scores: list[float], tiers: int = 
 def today_plan(container, student_id: int, minutes: int = 60) -> dict:
     """今天的建议。时间默认放宽到一小时，看的是排序；够不够时间另有测试。"""
     with container.db.session() as db:
-        return selection.plan(db, db.get(Student, student_id), minutes=minutes)
+        return planning.plan(db, db.get(Student, student_id), minutes=minutes)
 
 
 def outline(plan: dict) -> list[tuple]:
@@ -673,7 +721,7 @@ def test_a_short_day_leaves_only_what_fits(container, house):
         db.commit()
     # 不说有多少时间：按这个学段一次练习的上限算。七年级是 20 分钟，只排得下复习和一个知识点。
     with container.db.session() as db:
-        default = selection.plan(db, db.get(Student, house))
+        default = planning.plan(db, db.get(Student, house))
     assert outline(default) == [("review", "", 0), ("practice", B1, 3)]
     assert (default["minutes"], default["estimated"]) == (20, 14)
     squeezed = today_plan(container, house, minutes=3)

@@ -1,16 +1,18 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import datetime
 from enum import StrEnum
 
 from sqlalchemy import JSON, DateTime, ForeignKey, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app import dates
 from app.db.base import Base
 
 
 def _utcnow() -> datetime:
-    return datetime.now(UTC).replace(tzinfo=None)
+    """每一行记下自己是什么时候写的。时钟在 app.dates，换时钟时它也跟着走。"""
+    return dates.now_utc()
 
 
 class TimestampMixin:
@@ -122,14 +124,6 @@ class PaperStatus(StrEnum):
     CONFIRMING = "confirming"  # 等人对照确认
     READY = "ready"  # 已入库
     FAILED = "failed"  # 读不出来
-
-
-class Mark(StrEnum):
-    NONE = "none"  # 卷面上没有批改记号
-    CORRECT = "correct"
-    WRONG = "wrong"
-    PARTIAL = "partial"
-    BLANK = "blank"  # 没做
 
 
 class MistakeStatus(StrEnum):
@@ -299,6 +293,9 @@ class Question(Base, TimestampMixin):
     final_answer: Mapped[str]
     key_idea: Mapped[str] = mapped_column(default="")  # 一句话的关键思路，给教练出提示用
     verification: Mapped[dict | None] = mapped_column(JSON, default=None)  # 验题员的解答
+    figures: Mapped[dict | None] = mapped_column(
+        JSON, default=None
+    )  # 配图的画法，见 harness.drawing
     status: Mapped[str] = mapped_column(default="active", index=True)  # active / retired
     retired_reason: Mapped[str] = mapped_column(default="")
     times_used: Mapped[int] = mapped_column(default=0)
@@ -325,8 +322,17 @@ class PracticeSession(Base, TimestampMixin, StudentScopedMixin):
     plan_id: Mapped[int | None] = mapped_column(ForeignKey("daily_plans.id"), default=None)
     title: Mapped[str] = mapped_column(default="")  # 探索的话题，或者讲解的卷子名
     ended_at: Mapped[datetime | None] = mapped_column(default=None)
-    end_reason: Mapped[str] = mapped_column(default="")  # student / time_up / daily_limit / paused
-    elapsed_seconds: Mapped[int] = mapped_column(default=0)  # 结束时由代码算
+    # student / time_up / daily_limit / paused。time_up、daily_limit 是 0.3.2 以前到点收尾留下的：
+    # 现在不按时间收尾了，老记录里还在。
+    end_reason: Mapped[str] = mapped_column(default="")
+    # 练了多久（秒），结束时写的；练习记录、周报、画像读的都是它。
+    elapsed_seconds: Mapped[int] = mapped_column(default=0)
+    # 有效作答时长：只算孩子在练的那几段，一段一段记（见 harness/active.py）。
+    # v16 以前只有上面那一栏，记的是“从开练到结束过了多久”，开着页面睡一觉也算在练。
+    active_seconds: Mapped[int] = mapped_column(default=0)  # 记下来的几段加起来
+    active_since: Mapped[datetime | None] = mapped_column(
+        default=None
+    )  # 这一段从哪一刻起；空的是现在没在练
     summary: Mapped[dict | None] = mapped_column(JSON, default=None)
     feedback_rating: Mapped[int | None] = mapped_column(default=None)
     feedback_note: Mapped[str] = mapped_column(default="")
@@ -361,6 +367,9 @@ class SessionItem(Base, TimestampMixin, StudentScopedMixin):
     paper_item_id: Mapped[int | None] = mapped_column(ForeignKey("paper_items.id"), default=None)
     review_id: Mapped[int | None] = mapped_column(ForeignKey("reviews.id"), default=None)
     mistake_id: Mapped[int | None] = mapped_column(ForeignKey("mistakes.id"), default=None)
+    # 解题辅导的题（学生自己带来的）配的图：画法、要的哪种图、解答分几步、画得怎么样
+    # （见 harness/drawing.py）。练习、练习卷的题图存在题库那道题上，这里空着。
+    figures: Mapped[dict | None] = mapped_column(JSON, default=None)
 
 
 class SessionTurn(Base, StudentScopedMixin):
@@ -409,8 +418,19 @@ class MemoryItem(Base, TimestampMixin, StudentScopedMixin):
     text: Mapped[str]
     kp_ids: Mapped[list] = mapped_column(JSON, default=list)
     error_type: Mapped[str] = mapped_column(default="")
+    # 是哪一科的。空着表示不分科：练哪一科都带给教练。以前记下的都是空着的。
+    subject: Mapped[str] = mapped_column(default="")
     source_session_id: Mapped[int | None] = mapped_column(ForeignKey("sessions.id"), default=None)
     hidden_at: Mapped[datetime | None] = mapped_column(default=None)
+    # 这条记忆被见过几回。模型说“这条和已经知道的那条是同一件事”，或者文字几乎一样的又来了，
+    # 就给那条加一，不另记一条。
+    evidence_count: Mapped[int] = mapped_column(default=1)
+    # 家长写的短期备注到什么时候为止；空的是长期有效。到期了的不再带给教练（见 memory.expire）。
+    expires_at: Mapped[datetime | None] = mapped_column(default=None)
+    # 被哪一条长期结论取代了；空的是没被取代。
+    superseded_by: Mapped[int | None] = mapped_column(default=None)
+    # 收起来的原因，说给家长听的；没收起来是空的。
+    hidden_why: Mapped[str] = mapped_column(default="")
 
 
 class StudentKpState(Base, TimestampMixin, StudentScopedMixin):
@@ -817,6 +837,30 @@ class WorksheetItem(Base, TimestampMixin, StudentScopedMixin):
     # pending 还没出；ok 出好了；failed 几回都没对上，这一题空着
     status: Mapped[str] = mapped_column(default="pending", index=True)
     note: Mapped[str] = mapped_column(default="")  # 没出出来的原因
+
+
+class MockExam(Base, TimestampMixin, StudentScopedMixin):
+    """一场模拟考试：一张照上海中考、高考卷的题型出的整卷，就是练习卷表里的一张。
+
+    卷面上的题就是那张练习卷的题（worksheet_items）。这里只记考试自己的事。
+    """
+
+    __tablename__ = "mock_exams"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    worksheet_id: Mapped[int] = mapped_column(ForeignKey("worksheets.id"), unique=True)
+    subject: Mapped[str] = mapped_column(default="math")
+    style: Mapped[str] = mapped_column(default="")  # 中考 / 高考
+    minutes: Mapped[int] = mapped_column(default=0)  # 限时几分钟
+    total_score: Mapped[float | None] = mapped_column(default=None)  # 满分
+    stretch: Mapped[bool] = mapped_column(default=False)  # 拔高：整体高一档
+    # 出卷时每一道题的位置：[题型编号, 分值, 档位, 补充要求]，按卷面顺序。
+    # 孩子升了学段以后也照这份算分。
+    plan: Mapped[list] = mapped_column(JSON, default=list)
+    # 押题卷：每一道考什么是按真题的排法定的（见 app.exams）。
+    # reasons 是每一道的依据，给家长看的话。
+    predict: Mapped[bool] = mapped_column(default=False)
+    reasons: Mapped[list | None] = mapped_column(JSON, default=None)
 
 
 # ---------- 拓展库（公共数据，不含孩子的内容） ----------

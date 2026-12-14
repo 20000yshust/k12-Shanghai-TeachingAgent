@@ -1,0 +1,514 @@
+# 上海 历史 知识库初稿
+#
+# 这是初稿，请对着课本目录校对（知识地图页可以逐条改名、改要求）。来源和假定见下面的 sources、edition_note。
+# - 初中一课算一个知识点；高中一个单元分成两到四个专题，一个专题算一个知识点。
+# - level（要求到什么程度）和 cap（这个知识点最高练到第几档）是初判，不是课程标准原文。
+#   档位：1 识记，2 直接应用，3 综合应用，4 变式迁移，5 压轴，6 拔高拓展（竞赛入门、自招、强基风格）。
+# - 整体按拔高定位：每个知识点在每一年级的上限都开到拔高拓展（第 6 档），上限不卡人；
+#   觉得哪个太深，在知识地图里把它的“最高练到第几档”调低，或者把这一条的 cap 写小。
+# - 编号里的四位：前两位是这一章在这个年级里排第几，不是课本上的章号；后两位是知识点在这一章里的次序。
+# - 这个学科从 6 年级开始，到 11 年级（6、7、8、9、10、11）。高三不再有新的单元，复习用前面的。
+
+subject: history
+code: H
+unit: 单元
+region: 上海
+textbook: "统编版（人民教育出版社）：初中《中国历史》第一至四册（五·四学制，六到九年级）；高中《中外历史纲要》和选择性必修"
+edition_note: >
+  初中的四册按教育部公布的教材目录：六年级到九年级各一册，六、七、八年级学中国史，九年级学世界历史；2024 年秋起六年级用按 2022 年版课标修订的新版。每一册分几个单元、单元下有几课照统编版的常见排法写，哪一册讲到哪一段（比如中国古代史在六年级、七年级之间怎么分）是推定的，要对着上海正在用的课本目录校对。高中按课程标准：高一是必修《中外历史纲要》上、下，高二是选择性必修三个模块。
+sources:
+  - "教育部《义务教育国家课程教学用书目录》：《中国历史》第一至四册（五·四学制），供六到九年级使用"
+  - "义务教育历史课程标准（2022 年版）、普通高中历史课程标准（2017 年版 2020 年修订）：单元和模块的名称"
+  - "上海市中小学教学用书目录（哪一年级用哪一册）"
+
+grades:
+  # ============ 六年级（预备班） ============
+  - grade: 6
+    name: "六年级（预备班）"
+    default_cap: 6
+    chapters:
+      - number: 1
+        name: "史前时期"
+        volume: "中国历史 第一册"
+        strand: "中国古代史"
+        level: 掌握
+        points:
+          - { id: H6-0101, name: "中国境内早期人类" }
+          - { id: H6-0102, name: "原始农耕生活" }
+          - { id: H6-0103, name: "远古的传说" }
+      - number: 2
+        name: "夏商周时期"
+        volume: "中国历史 第一册"
+        strand: "中国古代史"
+        level: 掌握
+        points:
+          - { id: H6-0201, name: "夏商周的更替" }
+          - { id: H6-0202, name: "青铜器与甲骨文" }
+          - { id: H6-0203, name: "春秋战国时期的动荡变化" }
+          - { id: H6-0204, name: "百家争鸣", requires: [H6-0203] }
+      - number: 3
+        name: "秦汉时期"
+        volume: "中国历史 第一册"
+        strand: "中国古代史"
+        level: 掌握
+        points:
+          - { id: H6-0301, name: "秦统一中国" }
+          - { id: H6-0302, name: "秦末农民起义与秦朝灭亡", requires: [H6-0301] }
+          - { id: H6-0303, name: "西汉建立与文景之治", requires: [H6-0302] }
+          - { id: H6-0304, name: "汉武帝巩固大一统王朝", requires: [H6-0303] }
+          - { id: H6-0305, name: "东汉的兴衰", requires: [H6-0304] }
+          - { id: H6-0306, name: "沟通中外文明的丝绸之路", requires: [H6-0304] }
+      - number: 4
+        name: "三国两晋南北朝"
+        volume: "中国历史 第一册"
+        strand: "中国古代史"
+        level: 掌握
+        points:
+          - { id: H6-0401, name: "三国鼎立", requires: [H6-0305] }
+          - { id: H6-0402, name: "西晋的短暂统一和北方各族的内迁", requires: [H6-0401] }
+          - { id: H6-0403, name: "东晋南朝时期江南地区的开发" }
+          - { id: H6-0404, name: "北魏政治和北方民族大交融", requires: [H6-0402] }
+  # ============ 七年级（初一） ============
+  - grade: 7
+    name: "七年级（初一）"
+    default_cap: 6
+    chapters:
+      - number: 1
+        name: "隋唐时期"
+        volume: "中国历史 第二册"
+        strand: "中国古代史"
+        level: 掌握
+        points:
+          - { id: H7-0101, name: "隋朝的统一与灭亡", requires: [H6-0404] }
+          - { id: H7-0102, name: "从贞观之治到开元盛世", requires: [H7-0101] }
+          - { id: H7-0103, name: "盛唐气象", requires: [H7-0102] }
+          - { id: H7-0104, name: "唐朝的中外文化交流", requires: [H7-0103] }
+          - { id: H7-0105, name: "安史之乱与唐朝衰亡", requires: [H7-0102] }
+      - number: 2
+        name: "辽宋夏金元时期"
+        volume: "中国历史 第二册"
+        strand: "中国古代史"
+        level: 掌握
+        points:
+          - { id: H7-0201, name: "北宋的政治", requires: [H7-0105] }
+          - { id: H7-0202, name: "辽、西夏与北宋的并立" }
+          - { id: H7-0203, name: "金与南宋的对峙", requires: [H7-0201, H7-0202] }
+          - { id: H7-0204, name: "宋代经济的发展" }
+          - { id: H7-0205, name: "蒙古族的兴起与元朝的建立", requires: [H7-0203] }
+          - { id: H7-0206, name: "元朝的统治", requires: [H7-0205] }
+          - { id: H7-0207, name: "宋元时期的都市和文化" }
+          - { id: H7-0208, name: "宋元时期的科技与中外交通", requires: [H7-0206] }
+      - number: 3
+        name: "明清时期"
+        volume: "中国历史 第二册"
+        strand: "中国古代史"
+        level: 掌握
+        points:
+          - { id: H7-0301, name: "明朝的统治", requires: [H7-0206] }
+          - { id: H7-0302, name: "明朝的对外关系" }
+          - { id: H7-0303, name: "明朝的科技、建筑与文学" }
+          - { id: H7-0304, name: "明朝的灭亡", requires: [H7-0301] }
+          - { id: H7-0305, name: "统一多民族国家的巩固和发展", requires: [H7-0304] }
+          - { id: H7-0306, name: "清朝前期社会经济的发展" }
+          - { id: H7-0307, name: "清朝君主专制的强化", requires: [H7-0305] }
+          - { id: H7-0308, name: "清朝前期的文学艺术" }
+  # ============ 八年级（初二） ============
+  - grade: 8
+    name: "八年级（初二）"
+    default_cap: 6
+    chapters:
+      - number: 1
+        name: "中国开始沦为半殖民地半封建社会"
+        volume: "中国历史 第三册"
+        strand: "中国近代史"
+        level: 掌握
+        points:
+          - { id: H8-0101, name: "鸦片战争" }
+          - { id: H8-0102, name: "第二次鸦片战争", requires: [H8-0101] }
+          - { id: H8-0103, name: "太平天国运动" }
+      - number: 2
+        name: "近代化的早期探索与民族危机的加剧"
+        volume: "中国历史 第三册"
+        strand: "中国近代史"
+        level: 掌握
+        points:
+          - { id: H8-0201, name: "洋务运动", requires: [H8-0102] }
+          - { id: H8-0202, name: "甲午中日战争", requires: [H8-0201] }
+          - { id: H8-0203, name: "戊戌变法", requires: [H8-0202] }
+          - { id: H8-0204, name: "八国联军侵华战争", requires: [H8-0202] }
+      - number: 3
+        name: "资产阶级民主革命与中华民国的建立"
+        volume: "中国历史 第三册"
+        strand: "中国近代史"
+        level: 掌握
+        points:
+          - { id: H8-0301, name: "革命先行者孙中山" }
+          - { id: H8-0302, name: "辛亥革命", requires: [H8-0301] }
+          - { id: H8-0303, name: "中华民国的创建", requires: [H8-0302] }
+          - { id: H8-0304, name: "北洋政府的统治", requires: [H8-0303] }
+      - number: 4
+        name: "新民主主义革命的开始"
+        volume: "中国历史 第三册"
+        strand: "中国近代史"
+        level: 掌握
+        points:
+          - { id: H8-0401, name: "新文化运动" }
+          - { id: H8-0402, name: "五四运动", requires: [H8-0401] }
+          - { id: H8-0403, name: "中国共产党诞生", requires: [H8-0402] }
+      - number: 5
+        name: "从国共合作到国共对立"
+        volume: "中国历史 第三册"
+        strand: "中国近代史"
+        level: 掌握
+        points:
+          - { id: H8-0501, name: "北伐战争", requires: [H8-0403] }
+          - { id: H8-0502, name: "井冈山道路", requires: [H8-0501] }
+          - { id: H8-0503, name: "中国工农红军长征", requires: [H8-0502] }
+      - number: 6
+        name: "中华民族的抗日战争"
+        volume: "中国历史 第三册"
+        strand: "中国近代史"
+        level: 掌握
+        points:
+          - { id: H8-0601, name: "从九一八事变到西安事变" }
+          - { id: H8-0602, name: "七七事变与全民族抗战", requires: [H8-0601] }
+          - { id: H8-0603, name: "正面战场和敌后战场", requires: [H8-0602] }
+          - { id: H8-0604, name: "抗日战争的胜利", requires: [H8-0603] }
+      - number: 7
+        name: "人民解放战争"
+        volume: "中国历史 第三册"
+        strand: "中国近代史"
+        level: 掌握
+        points:
+          - { id: H8-0701, name: "内战爆发", requires: [H8-0604] }
+          - { id: H8-0702, name: "三大战役与南京解放", requires: [H8-0701] }
+      - number: 8
+        name: "中华人民共和国的成立和社会主义革命建设"
+        volume: "中国历史 第四册"
+        strand: "中国现代史"
+        level: 掌握
+        points:
+          - { id: H8-0801, name: "中华人民共和国成立", requires: [H8-0702] }
+          - { id: H8-0802, name: "抗美援朝", requires: [H8-0801] }
+          - { id: H8-0803, name: "土地改革", requires: [H8-0801] }
+          - { id: H8-0804, name: "社会主义基本制度的确立", requires: [H8-0803] }
+          - { id: H8-0805, name: "社会主义建设的探索", requires: [H8-0804] }
+          - { id: H8-0806, name: "科技文化成就" }
+      - number: 9
+        name: "社会主义现代化建设新时期"
+        volume: "中国历史 第四册"
+        strand: "中国现代史"
+        level: 掌握
+        points:
+          - { id: H8-0901, name: "伟大的历史转折", requires: [H8-0805] }
+          - { id: H8-0902, name: "改革开放", requires: [H8-0901] }
+          - { id: H8-0903, name: "建设中国特色社会主义", requires: [H8-0902] }
+          - { id: H8-0904, name: "为实现中国梦而奋斗", requires: [H8-0903] }
+          - { id: H8-0905, name: "民族团结与祖国统一" }
+          - { id: H8-0906, name: "外交事业的发展" }
+  # ============ 九年级（初三） ============
+  - grade: 9
+    name: "九年级（初三）"
+    default_cap: 6
+    chapters:
+      - number: 1
+        name: "古代亚非欧文明"
+        volume: "世界历史"
+        strand: "世界古代史"
+        level: 掌握
+        points:
+          - { id: H9-0101, name: "古代埃及" }
+          - { id: H9-0102, name: "古代两河流域" }
+          - { id: H9-0103, name: "古代印度" }
+          - { id: H9-0104, name: "希腊城邦和亚历山大帝国" }
+          - { id: H9-0105, name: "罗马城邦和罗马帝国" }
+          - { id: H9-0106, name: "封建时代的欧洲" }
+          - { id: H9-0107, name: "封建时代的亚洲国家" }
+      - number: 2
+        name: "走向近代"
+        volume: "世界历史"
+        strand: "世界近代史"
+        level: 掌握
+        points:
+          - { id: H9-0201, name: "西欧经济和社会的发展" }
+          - { id: H9-0202, name: "文艺复兴", requires: [H9-0201] }
+          - { id: H9-0203, name: "探寻新航路", requires: [H9-0202] }
+          - { id: H9-0204, name: "早期殖民掠夺", requires: [H9-0203] }
+          - { id: H9-0205, name: "君主立宪制的英国" }
+          - { id: H9-0206, name: "美国的独立" }
+          - { id: H9-0207, name: "法国大革命和拿破仑帝国", requires: [H9-0205] }
+      - number: 3
+        name: "资本主义制度的扩展和第一次工业革命"
+        volume: "世界历史"
+        strand: "世界近代史"
+        level: 掌握
+        points:
+          - { id: H9-0301, name: "俄国改革、美国内战和日本明治维新" }
+          - { id: H9-0302, name: "第一次工业革命", requires: [H9-0205] }
+          - { id: H9-0303, name: "马克思主义的诞生和国际共产主义运动的兴起", requires: [H9-0302] }
+      - number: 4
+        name: "第二次工业革命和近代科学文化"
+        volume: "世界历史"
+        strand: "世界近代史"
+        level: 掌握
+        points:
+          - { id: H9-0401, name: "第二次工业革命", requires: [H9-0302] }
+          - { id: H9-0402, name: "近代科学与文化" }
+      - number: 5
+        name: "第一次世界大战和战后初期的世界"
+        volume: "世界历史"
+        strand: "世界现代史"
+        level: 掌握
+        points:
+          - { id: H9-0501, name: "第一次世界大战", requires: [H9-0401] }
+          - { id: H9-0502, name: "列宁与十月革命", requires: [H9-0501] }
+          - { id: H9-0503, name: "凡尔赛—华盛顿体系", requires: [H9-0501] }
+          - { id: H9-0504, name: "经济大危机与罗斯福新政" }
+          - { id: H9-0505, name: "法西斯国家的侵略扩张", requires: [H9-0504] }
+      - number: 6
+        name: "第二次世界大战和冷战"
+        volume: "世界历史"
+        strand: "世界现代史"
+        level: 掌握
+        points:
+          - { id: H9-0601, name: "第二次世界大战", requires: [H9-0505] }
+          - { id: H9-0602, name: "冷战和对峙的两极格局", requires: [H9-0601] }
+      - number: 7
+        name: "战后世界的发展变化"
+        volume: "世界历史"
+        strand: "世界现代史"
+        level: 掌握
+        points:
+          - { id: H9-0701, name: "资本主义国家的发展变化" }
+          - { id: H9-0702, name: "社会主义国家的发展与变化", requires: [H9-0602] }
+          - { id: H9-0703, name: "亚非拉国家的新发展" }
+      - number: 8
+        name: "走向和平发展的世界"
+        volume: "世界历史"
+        strand: "世界现代史"
+        level: 掌握
+        points:
+          - { id: H9-0801, name: "联合国与世界贸易组织", requires: [H9-0601] }
+          - { id: H9-0802, name: "不断发展的现代社会" }
+          - { id: H9-0803, name: "世界多极化趋势", requires: [H9-0602] }
+  # ============ 十年级（高一） ============
+  - grade: 10
+    name: "十年级（高一）"
+    default_cap: 6
+    chapters:
+      - number: 1
+        name: "从中华文明起源到秦汉统一多民族封建国家的建立"
+        volume: "中外历史纲要（上）"
+        strand: "中国史"
+        level: 掌握
+        points:
+          - { id: H10-0101, name: "中华文明的起源与早期国家" }
+          - { id: H10-0102, name: "春秋战国时期的政治、社会及思想变动", requires: [H10-0101] }
+          - { id: H10-0103, name: "秦汉统一多民族封建国家的建立与巩固", requires: [H10-0102] }
+      - number: 2
+        name: "三国两晋南北朝的民族交融与隋唐统一多民族封建国家的发展"
+        volume: "中外历史纲要（上）"
+        strand: "中国史"
+        level: 掌握
+        points:
+          - { id: H10-0201, name: "三国两晋南北朝的政权更迭与民族交融" }
+          - { id: H10-0202, name: "隋唐时期的制度创新", requires: [H10-0201] }
+          - { id: H10-0203, name: "三国至隋唐的文化" }
+      - number: 3
+        name: "辽宋夏金多民族政权的并立与元朝的统一"
+        volume: "中外历史纲要（上）"
+        strand: "中国史"
+        level: 掌握
+        points:
+          - { id: H10-0301, name: "两宋的政治和军事", requires: [H10-0202] }
+          - { id: H10-0302, name: "辽夏金元的统治" }
+          - { id: H10-0303, name: "辽宋夏金元的经济与社会", requires: [H10-0301] }
+          - { id: H10-0304, name: "辽宋夏金元的文化" }
+      - number: 4
+        name: "明清中国版图的奠定与面临的挑战"
+        volume: "中外历史纲要（上）"
+        strand: "中国史"
+        level: 掌握
+        points:
+          - { id: H10-0401, name: "明朝的政治统治", requires: [H10-0302] }
+          - { id: H10-0402, name: "清朝的疆域与统治", requires: [H10-0401] }
+          - { id: H10-0403, name: "明清时期的经济与文化" }
+          - { id: H10-0404, name: "明清的中国与世界", requires: [H10-0402] }
+      - number: 5
+        name: "晚清时期的内忧外患与救亡图存"
+        volume: "中外历史纲要（上）"
+        strand: "中国史"
+        level: 掌握
+        points:
+          - { id: H10-0501, name: "两次鸦片战争" }
+          - { id: H10-0502, name: "太平天国运动" }
+          - { id: H10-0503, name: "洋务运动", requires: [H10-0501] }
+          - { id: H10-0504, name: "甲午中日战争与瓜分中国狂潮", requires: [H10-0503] }
+          - { id: H10-0505, name: "戊戌变法、义和团运动与八国联军侵华", requires: [H10-0504] }
+      - number: 6
+        name: "辛亥革命与中华民国的建立"
+        volume: "中外历史纲要（上）"
+        strand: "中国史"
+        level: 掌握
+        points:
+          - { id: H10-0601, name: "资产阶级民主革命的兴起" }
+          - { id: H10-0602, name: "辛亥革命", requires: [H10-0601] }
+          - { id: H10-0603, name: "中华民国的建立", requires: [H10-0602] }
+          - { id: H10-0604, name: "北洋军阀的统治", requires: [H10-0603] }
+      - number: 7
+        name: "中国共产党成立与新民主主义革命兴起"
+        volume: "中外历史纲要（上）"
+        strand: "中国史"
+        level: 掌握
+        points:
+          - { id: H10-0701, name: "五四运动与中国共产党的诞生" }
+          - { id: H10-0702, name: "南京国民政府的统治" }
+          - { id: H10-0703, name: "中国共产党开辟革命新道路", requires: [H10-0701] }
+          - { id: H10-0704, name: "红军长征", requires: [H10-0703] }
+      - number: 8
+        name: "中华民族的抗日战争和人民解放战争"
+        volume: "中外历史纲要（上）"
+        strand: "中国史"
+        level: 掌握
+        points:
+          - { id: H10-0801, name: "中华民族的抗日战争" }
+          - { id: H10-0802, name: "人民解放战争", requires: [H10-0801] }
+      - number: 9
+        name: "中华人民共和国成立和社会主义革命与建设"
+        volume: "中外历史纲要（上）"
+        strand: "中国史"
+        level: 掌握
+        points:
+          - { id: H10-0901, name: "中华人民共和国成立" }
+          - { id: H10-0902, name: "社会主义基本制度的确立", requires: [H10-0901] }
+          - { id: H10-0903, name: "社会主义建设在探索中曲折发展", requires: [H10-0902] }
+      - number: 10
+        name: "改革开放与社会主义现代化建设新时期"
+        volume: "中外历史纲要（上）"
+        strand: "中国史"
+        level: 掌握
+        points:
+          - { id: H10-1001, name: "中国特色社会主义道路的开辟与发展", requires: [H10-0903] }
+          - { id: H10-1002, name: "改革开放以来综合国力的提升", requires: [H10-1001] }
+      - number: 11
+        name: "中国特色社会主义新时代"
+        volume: "中外历史纲要（上）"
+        strand: "中国史"
+        level: 掌握
+        points:
+          - { id: H10-1101, name: "新时代的奋斗征程" }
+          - { id: H10-1102, name: "新时代的伟大变革与成就", requires: [H10-1101] }
+      - number: 12
+        name: "古代文明的产生与发展"
+        volume: "中外历史纲要（下）"
+        strand: "世界史"
+        level: 掌握
+        points:
+          - { id: H10-1201, name: "古代文明的产生" }
+          - { id: H10-1202, name: "古代文明的扩展与交流", requires: [H10-1201] }
+      - number: 13
+        name: "中古时期的世界"
+        volume: "中外历史纲要（下）"
+        strand: "世界史"
+        level: 掌握
+        points:
+          - { id: H10-1301, name: "中古时期的欧洲" }
+          - { id: H10-1302, name: "中古时期的亚洲" }
+      - number: 14
+        name: "走向整体的世界"
+        volume: "中外历史纲要（下）"
+        strand: "世界史"
+        level: 掌握
+        points:
+          - { id: H10-1401, name: "全球航路的开辟" }
+          - { id: H10-1402, name: "全球联系的建立", requires: [H10-1401] }
+      - number: 15
+        name: "资本主义制度的确立"
+        volume: "中外历史纲要（下）"
+        strand: "世界史"
+        level: 掌握
+        points:
+          - { id: H10-1501, name: "文艺复兴、宗教改革与近代科学" }
+          - { id: H10-1502, name: "资产阶级革命与资本主义制度的确立", requires: [H10-1501] }
+      - number: 16
+        name: "工业革命与马克思主义的诞生"
+        volume: "中外历史纲要（下）"
+        strand: "世界史"
+        level: 掌握
+        points:
+          - { id: H10-1601, name: "影响世界的工业革命" }
+          - { id: H10-1602, name: "马克思主义的诞生与传播", requires: [H10-1601] }
+      - number: 17
+        name: "世界殖民体系与亚非拉民族独立运动"
+        volume: "中外历史纲要（下）"
+        strand: "世界史"
+        level: 掌握
+        points:
+          - { id: H10-1701, name: "世界殖民体系的形成" }
+          - { id: H10-1702, name: "亚非拉民族独立运动", requires: [H10-1701] }
+      - number: 18
+        name: "两次世界大战、十月革命与国际秩序的演变"
+        volume: "中外历史纲要（下）"
+        strand: "世界史"
+        level: 掌握
+        points:
+          - { id: H10-1801, name: "第一次世界大战与战后国际秩序" }
+          - { id: H10-1802, name: "十月革命的胜利与苏联的社会主义实践", requires: [H10-1801] }
+          - { id: H10-1803, name: "亚非拉民族民主运动的高涨" }
+          - { id: H10-1804, name: "第二次世界大战与战后国际秩序的形成", requires: [H10-1801] }
+      - number: 19
+        name: "20 世纪下半叶世界的新变化"
+        volume: "中外历史纲要（下）"
+        strand: "世界史"
+        level: 掌握
+        points:
+          - { id: H10-1901, name: "冷战与国际格局的演变" }
+          - { id: H10-1902, name: "资本主义国家与社会主义国家的新变化", requires: [H10-1901] }
+          - { id: H10-1903, name: "世界殖民体系的瓦解与新兴国家的发展", requires: [H10-1804] }
+      - number: 20
+        name: "当代世界发展的特点与主要趋势"
+        volume: "中外历史纲要（下）"
+        strand: "世界史"
+        level: 掌握
+        points:
+          - { id: H10-2001, name: "世界多极化与经济全球化" }
+          - { id: H10-2002, name: "和平发展合作共赢的时代潮流", requires: [H10-2001] }
+  # ============ 十一年级（高二） ============
+  - grade: 11
+    name: "十一年级（高二）"
+    default_cap: 6
+    chapters:
+      - number: 1
+        name: "国家制度与社会治理"
+        volume: "选择性必修1"
+        strand: "制度史"
+        level: 掌握
+        points:
+          - { id: H11-0101, name: "政治体制" }
+          - { id: H11-0102, name: "官员的选拔与管理", requires: [H11-0101] }
+          - { id: H11-0103, name: "法律与教化", requires: [H11-0101] }
+          - { id: H11-0104, name: "民族关系与国家关系" }
+          - { id: H11-0105, name: "货币与赋税制度" }
+          - { id: H11-0106, name: "基层治理与社会保障" }
+      - number: 2
+        name: "经济与社会生活"
+        volume: "选择性必修2"
+        strand: "经济史"
+        level: 掌握
+        points:
+          - { id: H11-0201, name: "古代世界的食物生产与生产工具" }
+          - { id: H11-0202, name: "古代的商业贸易与居住" }
+          - { id: H11-0203, name: "现代的交通、医疗与卫生" }
+          - { id: H11-0204, name: "现代经济政策与世界货币体系", requires: [H11-0202] }
+      - number: 3
+        name: "文化交流与传播"
+        volume: "选择性必修3"
+        strand: "文化史"
+        level: 掌握
+        points:
+          - { id: H11-0301, name: "源远流长的中华文化" }
+          - { id: H11-0302, name: "多样发展的世界文化" }
+          - { id: H11-0303, name: "人口迁徙、文化交融与认同" }
+          - { id: H11-0304, name: "商路、贸易与文化交流" }
+          - { id: H11-0305, name: "战争与文化交锋" }
+          - { id: H11-0306, name: "文化的传承与保护", requires: [H11-0305] }

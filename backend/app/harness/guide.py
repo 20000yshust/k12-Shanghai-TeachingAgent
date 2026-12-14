@@ -13,7 +13,6 @@
 from __future__ import annotations
 
 import asyncio
-import html
 import re
 import uuid
 from collections import OrderedDict
@@ -28,7 +27,6 @@ from sqlalchemy.orm import Session
 
 from app.agents.roles import guide_request
 from app.agents.schemas import GuideAnswer
-from app.config import REPO_ROOT
 from app.db.models import KnowledgePoint
 from app.grades import grade_name
 from app.harness import guards, parent
@@ -38,18 +36,17 @@ from app.llm.base import LLMProvider
 from app.llm.usage import utcnow
 from app.packs import list_subject_packs, load_stages, load_subject_pack
 
-# 使用指导那一页的源码。问答的知识从这里来，页面上看到的和这里答的是同一份。
-GUIDE_SOURCE = REPO_ROOT / "frontend" / "src" / "pages" / "GuidePage.tsx"
+# 使用指导的正文。页面照它显示（frontend/src/components/guideBook.tsx），“问怎么用”照它回答：
+# 两边读的是同一份文件，各有一个照同一种写法写的小解析器。写法见那个文件的开头。
+GUIDE_SOURCE = Path(__file__).with_name("guide.md")
 
-SECTION = re.compile(r'<section className="card" id="([^"]+)">(.*?)</section>', re.S)
-HEADING2 = re.compile(r"<h2>(.*?)</h2>", re.S)
-HEADING3 = re.compile(r"<h3>(.*?)</h3>", re.S)
-FAQ = re.compile(r'<Faq\s+question="(.*?)"\s*>(.*?)</Faq>', re.S)
-# 一块文字：一个段落，或者清单里的一项。
-BLOCK = re.compile(r"(<p[^>]*>(.*?)</p>|<li>(.*?)</li>)", re.S)
-TABLE = re.compile(r"<table[^>]*>(.*?)</table>", re.S)
-ROW = re.compile(r"<tr>(.*?)</tr>", re.S)
-CELL = re.compile(r"<td[^>]*>(.*?)</td>", re.S)
+# 一节的大标题：## 大标题 {#编号 …}。编号后面还可以跟“| 目录里显示的名字”“!目录”“feature=功能名”。
+HEADER = re.compile(r"^## (.+?)(?: \{#([a-z0-9-]+)([^}]*)\})?\s*$")
+NOTE = re.compile(r"<!--.*?-->\n?", re.S)  # 文件头上给人看的说明
+MUTED = re.compile(r"^>-? ")
+BULLET = re.compile(r"^- ")
+STEP = re.compile(r"^\d+\. ")
+OPENER = re.compile(r"^(?:## |### |:::|\||>|- |\d+\. |\{\{)")
 # 一项开头的小标题，页面上是粗体：【试卷。】
 LEAD = re.compile(r"^【(.+?)】")
 LINK = re.compile(r"https?://\S+|www\.\S+", re.I)
@@ -59,12 +56,13 @@ CJK_GAP = re.compile(
     r"\s+(?=[\u2018\u2019\u201c\u201d\u2014\u2026\u3000-\u303f\u4e00-\u9fff\uff00-\uffef「」])"
 )
 # 页面上由程序现算的两张表：难度分档、一次练多久。抽文字时先留个记号，给模型看时再填成真的表。
-TIER_TABLE, STAGE_TABLE = "〔难度分档表〕", "〔时长上限表〕"
-DYNAMIC = (
-    (re.compile(r"\{subjectWord\}"), "这一科"),
-    (re.compile(r"<table[^>]*>.*?tiers\.map.*?</table>", re.S), f"<p>{TIER_TABLE}</p>"),
-    (re.compile(r"<table[^>]*>.*?stages.*?\.map.*?</table>", re.S), f"<p>{STAGE_TABLE}</p>"),
-)
+TIER_TABLE, STAGE_TABLE = "〔难度分档表〕", "〔时长表〕"
+# 页面上由程序现算的两张表：抽文字时留个记号，给模型看时再填成真的表（见 filled）。
+LIVE = {"tiers": TIER_TABLE, "stages": STAGE_TABLE}
+# 一块：("p", 样式, 文字) ("h3", 文字) ("list", "ul"或"ol", (各项,)) ("faq", 问题, (几块,))
+#      ("table", ((一格, …), …)) ("dynamic", 名字)
+Block = tuple
+
 
 # 问得很短（“那卷子呢？”）时，把上一个问题一起拿来找。
 SHORT_QUESTION = 8
@@ -136,81 +134,192 @@ class Passage:
 # ---------- 把使用指导抽成文字 ----------
 
 
-def plain(jsx: str) -> str:
-    """一段页面源码里的文字：标签去掉，按钮的名字（<Tap>）加上「」，换行和缩进并成空格。
+def plain(markdown: str) -> str:
+    """正文里一块的文字，照页面上看到的样子。
 
-    清单里一项开头的粗体是这一项的小标题（页面上是粗体的“试卷。”），写成【试卷。】：
-    一眼看得出这一项讲的是什么，拿去找段落也用得上。
-    源码里的换行在页面上就是一个空格；汉字之间的空格去掉，看着和页面上一样。
+    按钮的名字（[[…]]）加上「」；清单里一项开头的粗体是这一项的小标题（页面上是粗体的“试卷。”），
+    写成【试卷。】：一眼看得出这一项讲的是什么，拿去找段落也用得上。链接只留文字，反斜杠的转义去掉。
+    {subject} 是页面上现在选的那一科，这里说成“这一科”。汉字之间的空格去掉，看着和页面上一样。
     """
-    text = re.sub(r"\s*\n\s*", " ", jsx)
-    text = re.sub(
-        r"<Tap>\s*(.*?)\s*</Tap>", lambda found: f"「{found[1].strip()}」", text, flags=re.S
-    )
-    text = re.sub(
-        r"^\s*<strong>(.*?)</strong>", lambda found: f"【{found[1].strip()}】", text, flags=re.S
-    )
-    text = re.sub(r"</?(?:strong|span|em)[^>]*>", "", text)
-    text = html.unescape(re.sub(r"<[^>]+>", "", text))
+    text = re.sub(r"\[\[(.+?)\]\]", lambda found: f"「{found[1].strip()}」", markdown)
+    text = re.sub(r"^\s*\*\*(.+?)\*\*", lambda found: f"【{found[1].strip()}】", text, flags=re.S)
+    text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"\\(.)", r"\1", text)
+    text = text.replace("**", "").replace("`", "").replace("{subject}", "这一科")
     return CJK_GAP.sub("", re.sub(r"\s+", " ", text)).strip()
 
 
-def _rows(table: re.Match[str]) -> str:
-    """写死的表拆成一行一项：两格之间用“：”连起来。"""
-    items = []
-    for row in ROW.finditer(table[1]):
-        cells = [plain(cell[1]) for cell in CELL.finditer(row[1])]
-        if cells:
-            items.append(f"<li>{'：'.join(cells)}</li>")
-    return "<ul>" + "".join(items) + "</ul>"
+def _cells(line: str) -> tuple[str, ...]:
+    """表的一行拆成几格：竖线分开，前面带反斜杠的竖线不算。"""
+    cells, current, escaped = [], "", False
+    row = line.strip()
+    for char in row[1:-1] if row.endswith("|") else row[1:]:
+        if escaped:
+            current += char
+            escaped = False
+        elif char == "\\":
+            escaped = True
+        elif char == "|":
+            cells.append(current.strip())
+            current = ""
+        else:
+            current += char
+    cells.append(current.strip())
+    return tuple(cells)
 
 
-def _tidy(body: str) -> str:
-    """一节的源码先理一遍，才好抽文字：程序现算的两张表留个记号，写死的表拆成一行一项。"""
-    for pattern, replacement in DYNAMIC:
-        body = pattern.sub(replacement, body)
-    return TABLE.sub(_rows, body)
+def _blocks(lines: list[str], at: int, stop: Callable[[str], bool]) -> tuple[list[Block], int]:
+    """从第 at 行读到 stop 认的那一行（那一行不动），或者读完。空行分开块。"""
+    blocks: list[Block] = []
+    while at < len(lines) and not stop(lines[at]):
+        line = lines[at]
+        if not line.strip():
+            at += 1
+        elif line.startswith("### "):
+            blocks.append(("h3", line[4:].strip()))
+            at += 1
+        elif line.strip() in ("{{tiers}}", "{{stages}}", "{{setup}}"):
+            blocks.append(("dynamic", line.strip()[2:-2]))
+            at += 1
+        elif line.startswith(":::faq "):
+            inner, at = _blocks(lines, at + 1, lambda row: row.strip() == ":::")
+            at += 1  # 收尾的 :::
+            blocks.append(("faq", line[len(":::faq ") :].strip(), tuple(inner)))
+        elif line.startswith("|"):
+            rows = []
+            while at < len(lines) and lines[at].startswith("|"):
+                cells = _cells(lines[at])
+                if not all(re.fullmatch(r"-{3,}", cell) for cell in cells):
+                    rows.append(cells)  # 表头和数据行之间那条横线不算
+                at += 1
+            blocks.append(("table", tuple(rows)))
+        elif MUTED.match(line):
+            small = line.startswith(">- ")
+            blocks.append(("p", "small" if small else "muted", line[3 if small else 2 :].strip()))
+            at += 1
+        elif BULLET.match(line) or STEP.match(line):
+            kind = "ul" if BULLET.match(line) else "ol"
+            items = []
+            while at < len(lines) and (
+                BULLET.match(lines[at]) if kind == "ul" else STEP.match(lines[at])
+            ):
+                row = lines[at]
+                items.append(row[2:].strip() if kind == "ul" else row.split(". ", 1)[1].strip())
+                at += 1
+            blocks.append(("list", kind, tuple(items)))
+        else:
+            # 普通段落：连着的几行算一段，换行算空格。
+            row = [line.strip()]
+            at += 1
+            while (
+                at < len(lines)
+                and lines[at].strip()
+                and not OPENER.match(lines[at])
+                and not stop(lines[at])
+            ):
+                row.append(lines[at].strip())
+                at += 1
+            blocks.append(("p", "", " ".join(row)))
+    return blocks, at
 
 
-def _blocks(body: str) -> tuple[str, ...]:
-    return tuple(
-        text for text in (plain(found[2] or found[3]) for found in BLOCK.finditer(body)) if text
-    )
+# 一节：(编号, 大标题, 目录里显示的名字, 进不进目录, 要哪个功能才显示, 这一块的内容)。
+# 文件最前面的引子编号是空的。
+Piece = tuple[str, str, str, bool, str, list[Block]]
 
 
-def extract(source: str) -> tuple[Passage, ...]:
-    """使用指导一页的源码抽成一段一段的文字。一节按小标题切块，常见问题一条一段。
+def _pieces(source: str) -> list[Piece]:
+    lines = NOTE.sub("", source).splitlines()
+    lead, at = _blocks(lines, 0, lambda row: row.startswith("## "))
+    found: list[Piece] = [("", "", "", False, "", lead)] if lead else []
+    while at < len(lines):
+        head = HEADER.match(lines[at]) or re.match(r"^## (.*)$", lines[at])
+        groups = head.groups()
+        title = groups[0].strip()
+        key = (groups[1] or "") if len(groups) > 1 else ""
+        extra = (groups[2] or "") if len(groups) > 2 else ""
+        listed = "!目录" not in extra
+        feature = (re.search(r"feature=([^\s}]+)", extra) or ["", ""])[1]
+        # 编号后面“| ”后面是目录里显示的名字：和正文的大标题不一样的时候才写。
+        label = extra.split("|", 1)[1].strip() if "|" in extra else title
+        blocks, at = _blocks(lines, at + 1, lambda row: row.startswith("## "))
+        found.append((key, title, label, listed, feature, blocks))
+    return found
 
-    源码写法变了、抽不干净（剩下标签或者花括号），宁可当使用指导是空的：给模型看半截源码更糟。
-    测试盯着真的那一页，改坏了会知道。
+
+def outline(source: str, *, shown: Callable[[str], bool] | None = None) -> list[tuple[str, str]]:
+    """目录：(编号, 目录里显示的名字)，照页面上的先后。没有编号的、标了 !目录 的不算。"""
+    rows = []
+    for key, _, label, listed, feature, _ in _pieces(source):
+        if not key or not listed:
+            continue
+        if feature and not (shown(feature) if shown else _shown(feature)):
+            continue
+        rows.append((key, plain(label)))
+    return rows
+
+
+def _texts(blocks: Sequence[Block]) -> tuple[str, ...]:
+    """几块里的文字：一段一项；写死的表一行一项（两格之间用“：”连）；现算的表留个记号。"""
+    found: list[str] = []
+    for block in blocks:
+        if block[0] == "p":
+            found.append(block[2])
+        elif block[0] == "list":
+            found.extend(block[2])
+        elif block[0] == "table":
+            found.extend("：".join(row) for row in block[1][1:])
+        elif block[0] == "dynamic" and block[1] in LIVE:
+            found.append(LIVE[block[1]])
+    return tuple(text for text in (plain(piece) for piece in found) if text)
+
+
+def _shown(feature: str) -> bool:
+    """标了 feature= 的节算不算：看这个功能开着没有（app/plugins.py）。后面写的是功能的名字。"""
+    from app import plugins
+
+    return plugins.named(feature)
+
+
+def extract(source: str, *, shown: Callable[[str], bool] | None = None) -> tuple[Passage, ...]:
+    """使用指导的正文抽成一段一段的文字。一节按小标题切块，常见问题一条一段。
+
+    shown 说哪个功能开着：标了 feature= 的节，功能没开就不算（页面上也不显示它）。
+    写坏了、抽不干净（剩下记号的痕迹），宁可当使用指导是空的。测试盯着真的那一份，改坏了会知道。
     """
     found: list[Passage] = []
-    for section in SECTION.finditer(source):
-        key, body = section[1], _tidy(section[2])
-        heading2 = HEADING2.search(body)
-        title = plain(heading2[1]) if heading2 else key
-        # 这一节除了大标题和常见问题，还剩不剩得下文字。只剩常见问题的不另开一段空的。
+    for key, raw_title, _, _, feature, blocks in _pieces(source):
+        if not key or (feature and not (shown or _shown)(feature)):
+            continue
+        title = plain(raw_title)
         parts: list[Passage] = []
-        for faq in FAQ.finditer(body):
-            question = plain(faq[1])
-            parts.append(Passage(key, title, question, question, _blocks(faq[2])))
-        rest = FAQ.sub("", body)
-        pieces = HEADING3.split(rest)
+        # 常见问题一条一段，排在这一节的最前面。
+        for block in blocks:
+            if block[0] == "faq":
+                question = plain(block[1])
+                parts.append(Passage(key, title, question, question, _texts(block[2])))
+        # 其余的按小标题切块：小标题前面的那一块，然后每个小标题带着它下面的内容。
+        pieces: list = [[]]
+        for block in blocks:
+            if block[0] == "h3":
+                pieces += [block[1], []]
+            elif block[0] != "faq":
+                pieces[-1].append(block)
         if len(pieces) == 1:
-            if lead := _blocks(rest):
+            if lead := _texts(pieces[0]):
                 parts.append(Passage(key, title, "", "", lead))
         else:
-            lead = _blocks(pieces[0])
+            lead = _texts(pieces[0])
             for at in range(1, len(pieces), 2):
-                blocks = _blocks(pieces[at + 1])
+                content = _texts(pieces[at + 1])
                 # 小标题前面只有一两句短话（“这一段给孩子看。”）的，并进第一块；
                 # 前面自成一块的（一串步骤）单独算。
                 if at == 1 and lead and all(len(block) < 80 for block in lead):
-                    blocks = (*lead, *blocks)
+                    content = (*lead, *content)
                 elif at == 1 and lead:
                     parts.append(Passage(key, title, "", "", lead))
-                parts.append(Passage(key, title, plain(pieces[at]), "", blocks))
-        # 一个字都没抽到的（源码写法变了）不要；留着空段落等于告诉模型这里什么都没写。
+                parts.append(Passage(key, title, plain(pieces[at]), "", content))
+        # 一个字都没抽到的不要；留着空段落等于告诉模型这里什么都没写。
         for part in parts:
             if part.blocks:
                 found.extend(_split(part))
@@ -244,7 +353,7 @@ def _split(part: Passage) -> list[Passage]:
 
 
 def _leftover(passage: Passage) -> bool:
-    """这段里还看得到源码的痕迹，或者一个字都没抽到。"""
+    """这段里还看得到记号的痕迹，或者一个字都没抽到。"""
     text = " ".join((*passage.blocks, passage.title, passage.heading))
     return any(char in text for char in "{}<>") or not passage.blocks
 
@@ -252,18 +361,23 @@ def _leftover(passage: Passage) -> bool:
 @lru_cache(maxsize=4)
 def _read(path: str, stamp: tuple[int, int]) -> tuple[Passage, ...]:
     try:
-        return extract(Path(path).read_text(encoding="utf-8"))
+        return extract(Path(path).read_text(encoding="utf-8"), shown=_shown)
     except OSError:
         return ()
 
 
 def load() -> tuple[Passage, ...]:
-    """使用指导现在的内容。那一页改了，下一次问读到的就是新的。找不到源码就当是空的。"""
+    """使用指导现在的内容。正文改了，下一次问读到的就是新的。找不到文件就当是空的。"""
     try:
         info = GUIDE_SOURCE.stat()
     except OSError:
         return ()
     return _read(str(GUIDE_SOURCE), (info.st_mtime_ns, info.st_size))
+
+
+def forget() -> None:
+    """开着的功能变了（放进来、拿走一个插件）：标了 feature= 的节跟着变，读过的那一份作废。"""
+    _read.cache_clear()
 
 
 def contents(book: Sequence[Passage]) -> list[tuple[str, str]]:
@@ -285,8 +399,8 @@ def _tiers() -> str:
 def _stages() -> str:
     return "\n".join(
         f"{stage.name}（{'、'.join(grade_name(grade) for grade in stage.grades)}）："
-        f"一次最多练 {stage.session_minutes.max} 分钟，一次最多探索 {stage.explore_minutes} 分钟，"
-        f"一天最多 {stage.daily_limit_minutes} 分钟"
+        f"一次练习按 {stage.session_minutes.max} 分钟排题，"
+        f"一天按 {stage.daily_limit_minutes} 分钟排"
         for stage in load_stages()
     )
 

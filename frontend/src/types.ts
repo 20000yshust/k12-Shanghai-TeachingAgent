@@ -82,7 +82,6 @@ export interface StageChange {
   session_min: number;
   session_max: number;
   daily_limit: number;
-  explore_minutes: number;
 }
 
 export interface PromotionResult {
@@ -134,7 +133,14 @@ export interface ProfileMilestone {
   progress: [number, number] | null;
 }
 
-/** 一科的学科画像：满分 100 分是清北水平。全由后端按记录算，练完自己会更新。 */
+/** 画像分的尺子按学段怎么叫：高中说清北，初中说竞赛拓展。 */
+export interface ProfileRuler {
+  excellent: string;
+  top: string;
+  line: string;
+}
+
+/** 一科的学科画像：满分 100 分是这个学段拔高拓展的水平（见 ruler）。全由后端按记录算，练完自己会更新。 */
 export interface Profile {
   student_id: number;
   subject: string;
@@ -143,6 +149,8 @@ export interface Profile {
   grade_label: string;
   /** 稳做哪一档的题折多少分，一共六档。 */
   scale: { tier: number; word: string; score: number }[];
+  /** 这个尺子怎么叫。后端还没重启时没有，按高中说。 */
+  ruler?: ProfileRuler;
   /** 一科的分。还没练过是 null。 */
   score: number | null;
   band: {
@@ -164,7 +172,10 @@ export interface Profile {
   facts: {
     sessions: number;
     minutes: number;
+    /** 在这里做过的题。 */
     items: number;
+    /** 录进来的卷子上的题：分也从它们算，可看不出他是怎么做题的。 */
+    paper_items?: number;
     papers: number;
     solved: number;
     clean: number;
@@ -242,8 +253,6 @@ export interface StageInfo {
   grades: number[];
   session_minutes: { min: number; max: number };
   daily_limit_minutes: number;
-  /** 课外探索一次最多聊几分钟。也算在一天的上限里。 */
-  explore_minutes: number;
   parent_involvement: string;
   report_cadence: string;
   rhythm: string;
@@ -277,6 +286,16 @@ export interface Boot {
   stages: StageInfo[];
   subjects: SubjectRef[];
   avatars: string[];
+  /** 哪些功能开着（后端还没重启时没有这一项，一律算开着）。 */
+  features?: FeatureFlag[];
+}
+
+/** 一个能关的功能开着没有：应用文件夹顶层目录里有没有“关闭-某个功能”的文件夹。 */
+export interface FeatureFlag {
+  id: string;
+  name: string;
+  what: string;
+  on: boolean;
 }
 
 export interface Capabilities {
@@ -364,6 +383,8 @@ export interface Health {
   database: string;
   schema_version: number;
   students: number;
+  /** 哪些功能开着。后端还没重启时没有这一栏。 */
+  features?: FeatureFlag[];
 }
 
 /* ---------- 练习、知识库、记忆 ---------- */
@@ -395,7 +416,7 @@ export interface SessionSummary {
     top_tier: number;
     /** 解题辅导里进了错题本的题数。练习没有这一项。 */
     mistakes?: number;
-    /** 错题复习：交了几道，过关、没过关各几道。别的练习没有这一项。 */
+    /** 错题复习（和解题辅导里趁热做的类似的题）：交了几道，过关、没过关各几道。别的练习没有这一项。 */
     reviews?: { passed: number; failed: number };
     /** 补漏诊断：稳、不稳、不会各几个知识点。别的练习没有这一项。 */
     diagnosis?: { mastered: number; shaky: number; missing: number };
@@ -477,14 +498,27 @@ export interface SessionHead {
   paper: PaperProgress | null;
   /** 课外探索：问了什么、可以看的材料。别的练习是 null。 */
   explore: ExploreInfo | null;
+  /** 从这次练的知识点往下走：先补什么、把这个练熟、接着学什么。
+   *  解题辅导要等手上这道题问完才有，收尾以后按这次问过的所有知识点算；没有可去的是 null。 */
+  next: NextStep[] | null;
   started_at: string;
   ended_at: string | null;
   end_reason: string;
   elapsed_seconds: number;
-  limit_seconds: number;
   summary: SessionSummary | null;
   feedback_rating: number | null;
   feedback_note: string;
+}
+
+/** 从一个知识点往下走的一处去处。前两种点一下就开练；接着学的先到知识地图上看一眼。 */
+export interface NextStep {
+  /** first 先补不稳的先修；practise 把刚问过的知识点练熟；later 接着学。 */
+  kind: "first" | "practise" | "later";
+  kp_id: string;
+  name: string;
+  /** 为什么是它，一句话。 */
+  why: string;
+  to: "practice" | "map";
 }
 
 export interface SessionStudent {
@@ -523,6 +557,21 @@ export interface Item {
   figure_note: string;
   attempts: number;
   max_hint_level: number;
+  /** 这道题配的图，页面上贴着讲到它的那句话摆在对话里（见 ChatFigure）。where 说图存在哪：question 是题库那道题
+   *  （练习、练习卷、错题复习），item 是题目卡（解题辅导，学生自己带来的题）。解题辅导的图在后台画：
+   *  state 从 drawing 变 ready；画失败了、不要图的，没有这一栏。steps 是解答图分几步，shown 是照他
+   *  点到的提示画到了第几步。 */
+  figure: {
+    where: "question" | "item";
+    question_id: number | null;
+    item_id: number | null;
+    state: "wanted" | "drawing" | "ready";
+    need: string;
+    steps: number;
+    shown: number;
+    /** 解答图每一步加了什么（画图员写的一句话），页面把它写在图的旁边。 */
+    notes: string[];
+  } | null;
   viewed_solution: boolean;
   solution_steps: string[];
   final_answer: string;
@@ -538,6 +587,12 @@ export interface Item {
   review: ReviewInfo | null;
   /** 这是卷子上的一道题时（讲评）：你当时怎么写的、老师怎么批的。 */
   paper: PaperItemOnCard | null;
+  /** 解题辅导：这道题问完了没有（做对了，或者看过解答；趁热做的那道类似的题交过一次就算）。 */
+  finished: boolean;
+  /** 解题辅导：现在能不能再练一道类似的（这道题在错题本里，复习还没用过）。 */
+  variant_allowed: boolean;
+  /** 他是自己独立做出来的：没要提示、没看解答。 */
+  solved_alone: boolean;
 }
 
 /** 一次试卷讲评：卷子叫什么、讲到第几道、清单上每道题的状态。 */
@@ -729,7 +784,7 @@ export interface TodayPlan {
   needs_progress: boolean;
   /** 还没标“讲到哪了”的是哪几科。 */
   progress_missing: string[];
-  /** 今天已经练了多少秒、一天最多练多少秒。 */
+  /** 今天已经练了多少秒、一天按多少秒排计划。 */
   used_today: number;
   limit_today: number;
 }
@@ -761,7 +816,7 @@ export interface WeekDay {
   past: boolean;
   sessions: WeekSession[];
   minutes: number;
-  /** 一天最多练多少分钟。 */
+  /** 一天按多少分钟排计划。 */
   limit: number;
 }
 
@@ -903,6 +958,14 @@ export interface RunView {
   steps: RunStep[];
 }
 
+/** 此刻哪个角色正在为这次练习调模型（给界面显示进度用）。count 是它同时做几份。
+ *  task 是它在做的那件事的编号：验题员既验题（verifier）也解题（solver），靠它分清。 */
+export interface AtWork {
+  role: string;
+  task: string;
+  count: number;
+}
+
 export interface SessionView {
   session: SessionHead;
   student: SessionStudent;
@@ -911,6 +974,7 @@ export interface SessionView {
   confirmation: Confirmation | null;
   busy: boolean;
   runs: RunView[];
+  at_work: AtWork[];
 }
 
 export interface Action {
@@ -919,12 +983,12 @@ export interface Action {
     | "hint"
     | "view_solution"
     | "submit"
+    | "draft"
     | "confirm"
     | "next_question"
     | "reopen_reading"
     | "add_own_question"
-    | "variant"
-    | "tick";
+    | "variant";
   text?: string;
   level?: number;
   artifact_id?: number;
@@ -981,6 +1045,8 @@ export interface DraftItem {
   key_idea: string;
   verification?: Record<string, unknown>;
   solution_missing?: string;
+  /** 老师判对、录卷时先没解的题：参考解答要用的时候再解。 */
+  solution_deferred?: boolean;
   mark: Mark;
   mark_source: "teacher" | "code" | "system" | "none";
   mark_word: string;
@@ -1037,7 +1103,8 @@ export interface PaperItemView {
   graded_correct: boolean | null;
 }
 
-export interface PaperProgress {
+/** 录入一份卷子的进度：走到哪一步、几页里读完了几页。讲评的进度是另一个 PaperProgress。 */
+export interface IntakeProgress {
   stage: string;
   done: number;
   total: number;
@@ -1071,7 +1138,7 @@ export interface PaperView {
   busy: boolean;
   stage: string;
   stage_word: string;
-  progress: PaperProgress | null;
+  progress: IntakeProgress | null;
   draft: { items: DraftItem[]; notes: string[] } | null;
   items: PaperItemView[];
   confirmation: { id: number } | null;
@@ -1099,8 +1166,175 @@ export interface PaperSummary {
   counts: Record<Mark, number>;
   report_id: number | null;
   report_kind: string;
+  /** 录到一半断了（关了应用、出了错），还没入库：要人回来点“接着录入”。 */
+  stalled: boolean;
+  /** 入了库，报告没写完：要人回来点“接着写报告”。 */
+  report_pending: boolean;
   created_at: string;
   confirmed_at: string | null;
+}
+
+// 试卷汇总。三个口径各算各的：卷面得分是家长填的总分；按分值是卷面上写了分值的题
+// 加起来算；按题数是每道题做对算 1、部分对算半。两份卷子都有分值就按分值比，不然按题数比。
+export type ExamBasis = "points" | "items";
+
+export interface ExamPoints {
+  /** 写了分值的题有几道、满分加起来多少、得了多少。 */
+  items: number;
+  full: number;
+  got: number;
+  rate: number;
+}
+
+export interface ExamCounts {
+  items: number;
+  correct: number;
+  partial: number;
+  wrong: number;
+  blank: number;
+  /** 按题数的得分率。一道判过的题都没有就是 null。 */
+  rate: number | null;
+}
+
+/** 卷面上的一道原题：点得回去看。 */
+export interface ExamProof {
+  id: number;
+  label: string;
+  mark: Mark;
+  paper_id: number;
+  url: string;
+  path: string;
+}
+
+/** 一份卷子在汇总里的样子。 */
+export interface ExamCard {
+  paper_id: number;
+  title: string;
+  subject: string;
+  /** 算哪一天考的：填了考试日期就是那天，没填按入库那天。 */
+  day: string;
+  exam_date: string;
+  items: number;
+  counts: Record<Mark, number>;
+  rate: number | null;
+  /** 题上没写分值就是 null。 */
+  points: ExamPoints | null;
+  score: number | null;
+  total_score: number | null;
+  report_id: number | null;
+  /** 稳到第几档：站稳了的最高一档（两三道几乎都对，或者四道往上做对一半以上）。
+   * 哪一档都说不准就是 0。 */
+  solid_tier: number;
+  weak: { kp_id: string; name: string; status: string }[];
+  /** 汇总里才有：和上一张是按哪个口径比的、涨了多少个百分点（第一份卷子是 null）。 */
+  basis?: ExamBasis;
+  change?: number | null;
+}
+
+export interface ExamShape {
+  tiers: (ExamCounts & {
+    tier: number;
+    name: string;
+    /** 这一档只考了一道，说明不了什么。 */
+    few: boolean;
+    steady: boolean;
+    /** 稳、不稳，还是说不准（题太少，或者对得不多不少）。 */
+    word: string;
+  })[];
+  solid_tier: number;
+  /** 弱的章排在前面。没挂知识点的题算在“没挂知识点”里。 */
+  chapters: (ExamCounts & { chapter: string })[];
+  kinds: (ExamCounts & { kind: string; name: string })[];
+  points: ExamPoints | null;
+}
+
+export type ExamGroup =
+  | "improved"
+  | "regressed"
+  | "still_weak"
+  | "not_tested"
+  | "new_weak"
+  | "unjudged"
+  | "solid";
+
+export interface ExamGroupEntry {
+  kp_id: string;
+  name: string;
+  /** 上一次、这一次诊断员说的：稳、不稳、不会。那一次没考到就是 null。 */
+  before: string | null;
+  now: string | null;
+  before_word: string;
+  now_word: string;
+  before_items: ExamProof[];
+  now_items: ExamProof[];
+  /** 两次考试之间，练习里做了几道、独立做对几道。 */
+  practised: { items: number; clean: number };
+}
+
+export interface ExamCompare {
+  previous: ExamCard;
+  now: ExamCard;
+  basis: ExamBasis;
+  before_rate: number | null;
+  now_rate: number | null;
+  /** 按百分点说的涨落。 */
+  change: number | null;
+  days: number;
+  groups: Record<ExamGroup, ExamGroupEntry[]>;
+  /** 两次都考到的章，退得最多的排在前面。 */
+  chapters: { chapter: string; before: number | null; now: number | null }[];
+  practice: Record<string, { items: number; clean: number }>;
+}
+
+/** 到现在还不稳、不会的知识点。 */
+export interface ExamWeak {
+  kp_id: string;
+  name: string;
+  status: string;
+  status_word: string;
+  /** 最后一次考到它的那份卷子。 */
+  paper_id: number;
+  paper_title: string;
+  day: string;
+  items: ExamProof[];
+  /** 那以后在练习里做了几道、独立做对几道。 */
+  practised: { items: number; clean: number };
+  /** 考完以后练稳了：不用再催。 */
+  settled: boolean;
+}
+
+export interface ExamSubject {
+  subject: string;
+  papers: number;
+  latest: ExamCard;
+  previous: ExamCard | null;
+  solid_tier: number;
+  weak: ExamWeak[];
+  /** 每一章最近一次考得怎么样，弱的在前。 */
+  chapters: (ExamCounts & {
+    chapter: string;
+    paper_id: number;
+    paper_title: string;
+    day: string;
+  })[];
+  /** 最近一份卷子和上一份的对比。只录了一份就是 null。 */
+  compare: ExamCompare | null;
+  trend_basis: ExamBasis;
+  trend: { paper_id: number; day: string; value: number | null }[];
+}
+
+export interface PapersOverview {
+  subjects: ExamSubject[];
+  /** 每一份卷子，新的在前。 */
+  history: ExamCard[];
+  /** 要家长动手的卷子：等着核对的、录到一半断了的、报告没写完的。 */
+  attention: {
+    paper_id: number;
+    title: string;
+    subject: string;
+    what: "confirming" | "stalled" | "report_pending";
+    word: string;
+  }[];
 }
 
 /** 家长核对后交回去的确认卡：每一道题原样带回，改过的字段是新的。 */
@@ -1245,6 +1479,9 @@ export interface ReportView {
   narrative: string;
   source_id: number | null;
   created_at: string;
+  /** 起点报告、考后复盘打开来看的时候带着：这张卷子按档、按章、按题型考得怎么样，
+   * 和同一科上一张比怎么样。列表里和别的报告是 null。 */
+  exam: { shape: ExamShape; compare: ExamCompare | null } | null;
 }
 
 export interface KpPoint {
@@ -1424,7 +1661,40 @@ export interface MemoryItem {
   text: string;
   kp_ids: string[];
   kp_names: string[];
+  /** 这条是哪一科看出来的。空着表示关于他这个人，练哪一科都带着。 */
+  subject: string;
+  subject_name: string;
   created_at: string;
+  /** 同一件事见过几回：模型又写了一遍，或者说它和已经知道的是同一件事，就加一，不另记一条。 */
+  evidence_count: number;
+  /** 哪一场练习里记下来的；卷子上看出来的、家长写的没有。 */
+  source_session_id: number | null;
+  /** 短期备注到什么时候为止；长期有效的是空。 */
+  expires_at: string | null;
+}
+
+/** 收起来的一条：说得出为什么收的，觉得收错了能恢复。 */
+export interface HiddenMemory extends MemoryItem {
+  hidden_at: string | null;
+  /** 收起来的原因，说给家长听的。 */
+  hidden_why: string;
+  /** 被哪一条长期结论取代了。 */
+  superseded_by: number | null;
+}
+
+export interface MemoryHabits {
+  subject: string;
+  subject_name: string;
+  /** 这一科上他平时怎么做题：程序按最近做过的练习题算的几行话。 */
+  lines: string[];
+}
+
+export interface MemoryPage {
+  items: MemoryItem[];
+  kp_states: KpState[];
+  habits: MemoryHabits[];
+  /** 收起来的和并进长期结论的。 */
+  hidden: HiddenMemory[];
 }
 
 export interface KpState {
@@ -1438,16 +1708,23 @@ export interface KpState {
   correct: number;
 }
 
-export interface MemoryPage {
-  items: MemoryItem[];
-  kp_states: KpState[];
-}
-
 export interface MemoryInput {
   student_id: number;
   kind: "preference" | "fact";
   text: string;
   kp_ids: string[];
+  /** 说的是哪一科的事；空着各科都带着。挂了知识点的跟着知识点走。 */
+  subject?: string;
+  /** 临时的备注（这周考试、最近生病）说个有效期，到了就不再带给教练。 */
+  expires?: "长期" | "仅本周" | "30天内";
+}
+
+/** 改一条记忆：以下几样不给就是不改。 */
+export interface MemoryEditInput {
+  text: string;
+  subject?: string;
+  kind?: "preference" | "fact";
+  kp_ids?: string[];
 }
 
 export interface FileRef {
@@ -1700,6 +1977,8 @@ export interface WorksheetItem {
   /** 单题考的知识点；成套的题型（阅读、作文）不绑知识点，是空的。 */
   kp_id: string;
   kp_name: string;
+  /** 组合题串的是哪几个知识点；别的题是空的。 */
+  combo: string[];
   /** 成套的题型这一篇优先围绕的知识点。 */
   focus: string;
   tier: number;
@@ -1708,12 +1987,14 @@ export interface WorksheetItem {
   qtype: string;
   qtype_name: string;
   /** 纸上留多大的作答地方：blank 一大块；short 两三行；lines 几行横线；essay 一篇作文的地方；none 不留。 */
-  work: "blank" | "short" | "lines" | "essay" | "none";
+  work: "blank" | "short" | "lines" | "grid" | "essay" | "none";
   lines: number;
   /** pending 还没出；ok 出好了；failed 几回都没对上，这一题空着 */
   status: "pending" | "ok" | "failed";
   note: string;
   question: WorksheetQuestion | null;
+  /** 模拟考试的卷子：这道题几分。练习卷没有这一项。 */
+  score?: number | null;
 }
 
 export interface WorksheetView {
@@ -1747,4 +2028,245 @@ export interface WorksheetInput {
   tier_mode: string;
   /** 勾上的题型和各出几道：{ reading: 2 }。一个都不给就照老样子出解答题。 */
   qtypes: Record<string, number>;
+  /** 组合题几个知识点一组（0 是不出），出几道。 */
+  combo_size: number;
+  combo_count: number;
+}
+
+/** 卷面上的一大题里的一个小标题下是卷面上第几道题（“默写与运用”下面是第 1 题）。 */
+export interface MockPart {
+  at: number;
+  /** 小标题（“默写与运用”“Section A”）；单题没有。 */
+  label: string;
+}
+
+/** 卷面上的一大题：名字和里面的题在卷面上是第几道。 */
+export interface MockSection {
+  name: string;
+  parts: MockPart[];
+}
+
+/** 一场模拟考试自己的事：照哪种卷子出的、限时多久、卷子出好没有。 */
+export interface MockInfo {
+  id: number;
+  subject: string;
+  /** 照哪种卷子出的：中考还是高考。 */
+  style: string;
+  /** 限时几分钟（印在卷首）。 */
+  minutes: number;
+  total_score: number;
+  /** 拔高：每一道都高一档。 */
+  stretch: boolean;
+  /** 卷首的一句话：纸面上做不了的部分说清楚（听力由家长读、听说测试另行上机考）。 */
+  note: string;
+  /** 这份卷面照什么定的（对着哪一年的真题核的、哪些是推定的）。 */
+  basis: string;
+  /** 分几大题。开完以后卷面结构改过版的，这里是空的，页面按题型分块。 */
+  sections: MockSection[];
+  /** 卷子出好没有：drafting 还在出；ready 出好了；interrupted 出到一半停了。 */
+  status: string;
+  /** 押题卷：每一道考什么是按真题的排法定的，题目照旧是新出的。 */
+  predict: boolean;
+  /** 押题卷上每一道的依据，和卷面上的题一一对应（第几道就是第几条）。 */
+  reasons: string[];
+  /** 押题照的是题库里哪几份真题。 */
+  papers: { year: number; season: string; title: string; kind: string }[];
+}
+
+/** 一场模拟考试的卷子：和练习卷一个样子，每道题多一个分值。 */
+export interface MockView extends WorksheetView {
+  mock: MockInfo;
+}
+
+/** 模拟考试的列表里一行。 */
+export interface MockRow extends MockInfo {
+  title: string;
+  created_at: string;
+  total: number;
+  /** 出好了几道；failed 是几回都没对上、卷子上空着的。 */
+  ready: number;
+  failed: number;
+}
+
+export interface MockChapter {
+  key: string;
+  name: string;
+  /** 这一章一共几个知识点。 */
+  kps: number;
+  /** 其中孩子学过的几个（家长没说过讲到哪就是全部）。 */
+  taught: number;
+}
+
+/** 开一场模拟考试之前给家长看的：卷子长什么样、能考哪些章、大概多久多少钱。 */
+export interface MockForm {
+  /** 这一科能不能开模拟考。不能的话看 reason。 */
+  available: boolean;
+  subject: string;
+  reason?: string;
+  stage?: string;
+  style?: string;
+  minutes?: number;
+  questions?: number;
+  total_score?: number;
+  /** 卷面分几大题，每大题几道、每题几分（成套的题一篇算一道）。 */
+  sections?: { name: string; count: number; scores: number[] }[];
+  /** 卷首的一句话（纸面上做不了的部分说清楚）；没有就不带。 */
+  note?: string;
+  /** 这份卷面照什么定的。 */
+  basis?: string;
+  chapters: MockChapter[];
+  /** 家长说过学校讲到哪了没有。 */
+  known: boolean;
+  minutes_est?: number;
+  cost_est?: number;
+  /** 这一科能不能出押题卷（题库里有真题，或者整理过历年卷面的排法）。 */
+  predict?: boolean;
+  /** 押题是照什么押的，一句实话。 */
+  predict_basis?: string;
+  /** 这一科的内容在知识地图里记到低年级为止时，说一声照哪个年级的出；别的时候是空。 */
+  scope?: string;
+}
+
+/** 题库里的一道真题。 */
+export interface ExamQuestion {
+  /** 卷面上第几道（从 1 数，各大题接着数）。 */
+  at: number;
+  /** 卷面上的题号。 */
+  number: number;
+  /** 题型（对着题型目录的代码）；认不出的空着。 */
+  qtype: string;
+  /** 这一题几分；回忆版上看不到的是 0。 */
+  score: number;
+  /** 考点：知识地图里的知识点名字，或者名字里的一截；没标的空着。 */
+  kps: string[];
+  /** 原题有图（图没有收进来）。 */
+  figure: boolean;
+  /** 这一道前面连着的材料（阅读的正文、实验的流程）。 */
+  lead: string;
+  stem: string;
+  answer: string;
+  solution: string;
+}
+
+export interface ExamSection {
+  name: string;
+  /** 大题后面那一括号（本大题共 6 小题…）。 */
+  note: string;
+  /** 这一大题共用的材料。 */
+  material: string;
+  questions: ExamQuestion[];
+}
+
+/** 题库里的一份卷子。上海不公开发卷，卷头说清出处和可信程度。 */
+export interface ExamPaper {
+  stage: string;
+  subject: string;
+  year: number;
+  /** 高考写春考、秋考；中考留空。 */
+  season: string;
+  title: string;
+  /** 公开转录 / 回忆版。 */
+  kind: string;
+  source: string;
+  /** 给家长看的实话：哪里可能不准。 */
+  quality: string;
+  minutes: number;
+  total: number;
+  /** 卷子全不全。 */
+  complete: boolean;
+  count: number;
+  /** 参考答案整段；回忆版常常对不到每一道题。 */
+  answer_text: string;
+  sections: ExamSection[];
+}
+
+export interface ExamCatalogue {
+  groups: {
+    stage: string;
+    subject: string;
+    papers: {
+      year: number;
+      season: string;
+      title: string;
+      kind: string;
+      complete: boolean;
+      count: number;
+      total: number;
+      minutes: number;
+      quality: string;
+    }[];
+  }[];
+  /** 家长自己收来的卷子放进这个文件夹。 */
+  folder: string;
+  /** 读不出来的文件。 */
+  problems: string[];
+}
+
+/** 家长从网上复制、贴进来的一份卷子：卷头几项，加上卷子的文字。 */
+export interface ExamDraft {
+  subject: string;
+  stage: string;
+  year: number;
+  /** 春考、秋考；中考留空。 */
+  season: string;
+  title: string;
+  kind: string;
+  source: string;
+  quality: string;
+  complete: boolean;
+  text: string;
+}
+
+/** 贴进来的卷子切成了什么样（只看，没存）。 */
+export interface ExamCut {
+  title: string;
+  count: number;
+  minutes: number;
+  total: number;
+  /** 几道题没认出分值。 */
+  unscored: number;
+  /** 没归进任何一道题里的行（卷首的说明之类）。 */
+  outside: string[];
+  sections: {
+    name: string;
+    note: string;
+    material: string;
+    questions: {
+      number: number;
+      score: number;
+      qtype: string;
+      figure: boolean;
+      lead: string;
+      head: string;
+    }[];
+  }[];
+}
+
+/** 一科一个学段的规律：题库里有哪些卷子、考点考过几回、历年卷面每一处常考什么。 */
+export interface ExamPatterns {
+  subject: string;
+  stage: string;
+  available: boolean;
+  papers: {
+    year: number;
+    season: string;
+    title: string;
+    kind: string;
+    complete: boolean;
+    count: number;
+  }[];
+  questions: number;
+  /** 其中标了考点的题数。 */
+  labelled: number;
+  /** 考点频次榜：考过几份卷子、一共几道题、在哪。 */
+  hot: { tag: string; papers: string[]; count: number; where: string }[];
+  /** 历年卷面的排法是照什么整理的。 */
+  notes: string;
+  rows: {
+    section: string;
+    first: number;
+    last: number;
+    topics: string[];
+    how: string;
+  }[];
 }

@@ -57,13 +57,17 @@ def test_boot_meta_covers_every_grade_stage_and_subject(client):
         "senior_advance",
         "exam_sprint",
     ]
-    # 学科按“语数英理化”的次序给。
+    # 学科按“语数英理化生地史政”的次序给。
     assert [subject["id"] for subject in body["subjects"]] == [
         "math",
         "chinese",
         "english",
         "physics",
         "chemistry",
+        "biology",
+        "geography",
+        "history",
+        "politics",
     ]
 
 

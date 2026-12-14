@@ -1,0 +1,24 @@
+subject: english
+stage: 高考
+basis: "按历年上海高考英语卷的常见排法整理的，不是统计；哪一年会有出入，以题库里的真题为准。"
+sections:
+  - section: "Grammar"
+    first: 1
+    last: 2
+    topics: ["语法", "话题词汇"]
+    how: "语法与词汇：短文填空（语法）和词形转换或者小猫钓鱼。"
+  - section: "Reading"
+    first: 1
+    last: 4
+    topics: ["语篇阅读", "完形填空"]
+    how: "完形、两篇阅读、六选四。"
+  - section: "Summary"
+    first: 1
+    last: 2
+    topics: ["概要写作", "翻译"]
+    how: "概要写作（60 词左右）和两句翻译（汉译英）。"
+  - section: "Guided"
+    first: 1
+    last: 1
+    topics: ["写作", "语篇阅读"]
+    how: "作文 80 词左右：应用文或者议论文。"

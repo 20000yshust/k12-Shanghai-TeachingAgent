@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, describeError } from "../../api";
+import MathTextarea from "../../components/MathTextarea";
 import PhotoPicker from "../../components/PhotoPicker";
 import { moment, typingHint } from "../../labels";
 import { useStudent } from "../../student";
@@ -54,7 +55,7 @@ function HelpStart() {
             ? "先给孩子建一份档案，再来解题辅导。"
             : "正在读取档案……"}
           <div className="row wrap">
-            <Link className="button primary" to="/students">
+            <Link className="button primary" to="/family">
               去建档案
             </Link>
           </div>
@@ -143,9 +144,17 @@ function HelpStart() {
         <section className="card">
           <div className="row between wrap">
             <div>
-              <strong>上次还有一次没结束</strong>
+              {/* 没结束的那一次不一定是解题辅导：别的练习没收尾，也从这里找得回来。 */}
+              <strong>
+                {open.mode === "photo"
+                  ? "上次还有一次辅导没结束"
+                  : "上次那一次练习还没结束"}
+              </strong>
               <p className="muted small">
-                {moment(open.started_at)}开始的。接着那次，谈过的才记得住。
+                {moment(open.started_at)}开始的。
+                {open.mode === "photo"
+                  ? "接着那次，谈过的才记得住。"
+                  : "接着做完，做过的才记下来。"}
               </p>
             </div>
             <Link className="button primary" to={`/practice/${open.id}`}>
@@ -213,11 +222,11 @@ function HelpStart() {
               <p className="muted small">
                 把题目原样打出来。{typingHint(subject)}
               </p>
-              <textarea
+              <MathTextarea
                 rows={7}
                 value={typed}
                 placeholder="在这里输入题目……"
-                onChange={(event) => setTyped(event.target.value)}
+                onChange={setTyped}
               />
               <div className="row">
                 <button

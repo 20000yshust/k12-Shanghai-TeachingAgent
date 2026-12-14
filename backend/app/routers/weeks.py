@@ -6,8 +6,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
 
 from app import dates
+from app.container import get_container, get_db
 from app.db.models import Student, WeeklyPlan
-from app.deps import get_container, get_db
 from app.harness import planning, weekly
 from app.schemas import WeekAdjustIn, WeekConfirmIn, WeekTalkIn
 

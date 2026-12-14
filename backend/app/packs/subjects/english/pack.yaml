@@ -31,7 +31,11 @@ error_types:
 grading:
   method: handwritten_steps     # 拍手写作答，逐步批改；也可以打字
 interaction: [handwritten_photo]
-memory_item_types: [wrong_problem, method_insight]
+# 写小结时值得多看一眼的地方，填进记忆管理员的提示词。
+memory_guide:
+  - 语法：时态、从句、非谓语、主谓一致里哪一类反复出错
+  - 词汇：阅读卡在哪些词上，背词是什么习惯
+  - 写作和翻译：句式会不会用、有哪些中式的说法；听力是哪里跟不上
 # 这一科的题和作答怎么写。填进各科共用的提示词里。
 notes:
   # 末尾一句是给出题员看的：只出答案唯一的题，作文、整句翻译这类答案不唯一的不要出。

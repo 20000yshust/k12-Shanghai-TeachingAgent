@@ -39,6 +39,11 @@ class QType:
     def group(self) -> bool:
         return not self.single
 
+    @property
+    def short_answer(self) -> bool:
+        """只答短答案的题型：选择、填空、多选。档位说明里“分几个小问”对它不适用。"""
+        return self.single and self.work == "short"
+
     def shown(self) -> dict:
         return {
             "code": self.code,
@@ -111,7 +116,8 @@ SOLVE = _one(
     "解答题",
     "要写出过程的题，围着知识点出",
     "计算、证明、应用、探究都算，要写过程。可以有 (1)(2)(3) 这样的小问，小问之间前后有联系。"
-    "需要图形的，用文字把图描述清楚，或者用 LaTeX 画出来。",
+    "几何题可以配图（在 figure 里说要哪种图）：图里的点和线、位置关系、已知的长度和角度，"
+    "照样在题目文字里一条一条写清。",
     TEXT,
 )
 MULTI = _one(
@@ -147,7 +153,7 @@ PHYSICS_JUNIOR = [
         "要他画什么、画在哪里。solution_steps 写清作图的依据。"
         "final_answer 用文字写清图该怎么画（方向、位置、经过哪一点）。",
         REVIEW,
-        lines=4,
+        work="grid",
     ),
     _set(
         "lab",
@@ -216,6 +222,35 @@ CHEMISTRY = [
         TEXT,
     ),
 ]
+
+# 2025 年起上海高考物理、化学等级考的卷面变了：不分选择题、填空题，整卷是几道综合题，
+# 每道围绕一个情境，下面的小问有选择、填空、计算、简答（物理还有作图、论证）。
+# 练习卷和模拟卷都用这两个。
+PHYSICS_THEME = _set(
+    "theme",
+    "综合题",
+    "围绕一个情境配几道小问：选择、填空、作图、计算、简答",
+    "一道综合题：围绕一个真实的情境（科技装置、生活现象、体育运动、交通运输、生产实际都行），给出必要的文字、数据，"
+    "表格和图像要用文字一条一条写清楚；配 6 到 8 个小问，由易到难、前后有联系：前一两个小问是选择题"
+    "（四个选项 A、B、C、D 各占一行，写明是单选还是多选），"
+    "中间是填空（一个数带单位、一个物理量或者一句话）"
+    "和作图（用文字把图画清楚），后面是要写出公式、代入数据的计算题和简答、论证题。"
+    "小问编号 (1)(2)(3)。" + _STEPS,
+    REVIEW,
+    lines=12,
+)
+CHEM_THEME = _set(
+    "theme",
+    "综合题",
+    "围绕一个情境配几道小问：选择、填空、简答、计算",
+    "一道综合题：围绕一个真实的情境（工业生产、生活现象、科技进展、实验探究都行），给出必要的文字、数据、流程或者表格"
+    "（表格照写）；配 6 到 8 个小问，由易到难、前后有联系："
+    "前一两个小问是选择题（四个选项 A、B、C、D 各占一行，"
+    "写明是单选还是多选），中间是填空（化学式、化学方程式、仪器、现象或者一个数），后面是简答（用一段话说明理由）"
+    "和计算。小问编号 (1)(2)(3)。" + _STEPS + "参考答案里的化学方程式必须配平。",
+    REVIEW,
+    lines=12,
+)
 
 CHINESE_JUNIOR = [
     _one(
@@ -431,7 +466,8 @@ ENGLISH_JUNIOR = [
         "完形填空",
         "一篇短文挖十个空，每空四选一",
         "一篇短文，十个空，空格用 (1) 到 (10) 编号；每空四个选项 A、B、C、D，四选一，"
-        "选项写在短文后面，一格一组。" + _LETTERS,
+        "每空的四个选项写成一行（A. …　B. …　C. …　D. …），"
+        "照真题的卷面按 (1) 到 (10) 逐行排在短文后面。" + _LETTERS,
         PARTS,
         work="none",
     ),
@@ -507,7 +543,8 @@ ENGLISH_SENIOR = [
         "完形填空",
         "一篇短文挖十五个空，每空四选一",
         "一篇短文，十五个空，空格用 (1) 到 (15) 编号；每空四个选项 A、B、C、D，四选一，"
-        "选项写在短文后面，一格一组。" + _LETTERS,
+        "每空的四个选项写成一行（A. …　B. …　C. …　D. …），"
+        "照真题的卷面按 (1) 到 (15) 逐行排在短文后面。" + _LETTERS,
         PARTS,
         work="none",
     ),
@@ -563,6 +600,50 @@ ENGLISH_SENIOR = [
     ),
 ]
 
+# ---------- 历史、地理、生命科学、思想政治 ----------
+# 读材料、读图表、读地图的题，围着知识点出；答案多半不唯一，由验题员核对参考答案。
+MATERIAL = _one(
+    "material",
+    "材料分析题",
+    "给一段材料，回答两三个问题",
+    "给出一段材料（文字史料、文献、时政、社会现象、图表、地图、数据都行；图表、地图和数据用文字或者表格写清楚），"
+    "提 2 到 3 个由浅入深的问题：先从材料里概括，再结合所学说明，最后谈认识或者评价。"
+    "小问编号 (1)(2)(3)。" + _STEPS,
+    REVIEW,
+    lines=8,
+)
+DISCUSS = _one(
+    "discuss",
+    "论述题",
+    "围绕一个观点写一段短文，有观点、有依据、有结论",
+    "给出一个观点、主题或者两则不同的看法，请他表明观点、举出两三个学过的依据、得出结论，"
+    "写一段 150 到 250 字的短文。"
+    "solution_steps 列出可以用的观点和依据，final_answer 写一篇范文。",
+    REVIEW,
+    work="essay",
+    lines=14,
+)
+HUMAN_THEME = _set(
+    "theme",
+    "综合题",
+    "围绕一则材料配几道小问：选择、填空、概括、说明、论述",
+    "一道综合题：围绕一个主题给出一则或者几则材料（史料、文献、时政、社会现象、图表、地图、实验数据都行；"
+    "图表、地图和数据用文字或者表格写清楚），配 5 到 7 个由浅入深的小问：前一两个是选择题"
+    "（四个选项 A、B、C、D 各占一行，只有一个正确），接着是填空和概括，"
+    "后面是结合材料说明理由、比较评价，最后一问要写出自己的认识和论证。"
+    "小问编号 (1)(2)(3)。" + _STEPS,
+    REVIEW,
+    lines=14,
+)
+HISTORY_JUNIOR = [CHOICE, FILL, MATERIAL, CHEMISTRY[2]]
+HISTORY_SENIOR = [CHOICE, FILL, MATERIAL, CHEMISTRY[2], HUMAN_THEME, DISCUSS]
+POLITICS_JUNIOR = [CHOICE, FILL, CHEMISTRY[2], HUMAN_THEME]
+POLITICS_SENIOR = [CHOICE, FILL, MATERIAL, CHEMISTRY[2], HUMAN_THEME, DISCUSS]
+GEOGRAPHY_JUNIOR = [CHOICE, FILL, MATERIAL, CHEMISTRY[2]]
+GEOGRAPHY_SENIOR = [CHOICE, FILL, MATERIAL, CHEMISTRY[2], HUMAN_THEME]
+BIOLOGY_JUNIOR = [CHOICE, FILL, CHEMISTRY[2], PHYSICS_JUNIOR[3]]
+BIOLOGY_SENIOR = [CHOICE, MULTI, FILL, CHEMISTRY[2], PHYSICS_JUNIOR[3], HUMAN_THEME]
+
 # 每个学段、每一科的题型，按卷面上的先后排。
 CATALOGUE: dict[str, dict[str, list[QType]]] = {
     JUNIOR: {
@@ -571,19 +652,28 @@ CATALOGUE: dict[str, dict[str, list[QType]]] = {
         "chemistry": CHEMISTRY,
         "chinese": CHINESE_JUNIOR,
         "english": ENGLISH_JUNIOR,
+        "history": HISTORY_JUNIOR,
+        "politics": POLITICS_JUNIOR,
+        "geography": GEOGRAPHY_JUNIOR,
+        "biology": BIOLOGY_JUNIOR,
     },
     SENIOR: {
         "math": MATH,
-        "physics": PHYSICS_SENIOR,
-        "chemistry": CHEMISTRY,
+        # 综合题排在实验题后面、计算题前面：练习卷上理科的计算题照旧排在最后。
+        "physics": [*PHYSICS_SENIOR[:-1], PHYSICS_THEME, PHYSICS_SENIOR[-1]],
+        "chemistry": [*CHEMISTRY[:-1], CHEM_THEME, CHEMISTRY[-1]],
         "chinese": CHINESE_SENIOR,
         "english": ENGLISH_SENIOR,
+        "history": HISTORY_SENIOR,
+        "politics": POLITICS_SENIOR,
+        "geography": GEOGRAPHY_SENIOR,
+        "biology": BIOLOGY_SENIOR,
     },
 }
 
-# 纸上作答的地方留多大：blank 一大块；short 两三行；lines 按题型说的行数；
+# 纸上作答的地方留多大：blank 一大块；short 两三行；lines 按题型说的行数；grid 一块方格（作图题）；
 # essay 一篇作文的地方；none 不留。
-WORKS = ("blank", "short", "lines", "essay", "none")
+WORKS = ("blank", "short", "lines", "grid", "essay", "none")
 
 
 def stage_of(grade: int) -> str:
@@ -618,6 +708,8 @@ class Form:
     pool: list[str] = field(default_factory=list)  # 可以顺带考到的知识点
     serial: int = 1  # 同一种题型，这是本卷第几道
     of: int = 1  # 本卷一共几道
+    # 补充要求（模拟卷按真题定的：这一组出几道小题、都是选择题）；和题型里说的不一样时以它为准
+    brief: str = ""
 
     @property
     def tied(self) -> bool:
@@ -641,6 +733,9 @@ class Form:
                 f"\n本卷一共出 {self.of} 道「{self.qtype.name}」，这是第 {self.serial} 道："
                 "选材、考点要和别的几道错开。"
             )
+        if self.brief:
+            asked += f"\n## 这一道题的补充要求\n{self.brief}\n"
+            asked += "和上面题型里说的不一样的地方，以这里为准。"
         return asked
 
 

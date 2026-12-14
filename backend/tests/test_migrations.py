@@ -35,10 +35,10 @@ def _fresh_engine(tmp_path, name: str):
 
 def test_a_fresh_database_is_built_at_the_latest_version(tmp_path):
     engine = _fresh_engine(tmp_path, "new.db")
-    assert apply(engine) == LATEST_VERSION == 12
+    assert apply(engine) == LATEST_VERSION == 18
     columns = {column["name"] for column in inspect(engine).get_columns("llm_call_logs")}
     assert "reasoning_tokens" in columns
-    assert current_version(engine) == LATEST_VERSION == 12
+    assert current_version(engine) == LATEST_VERSION == 18
     assert "key_idea" in {c["name"] for c in inspect(engine).get_columns("questions")}
     assert "key_idea" in {c["name"] for c in inspect(engine).get_columns("session_items")}
 
@@ -59,7 +59,7 @@ def test_a_version_1_database_is_upgraded_and_keeps_its_rows(tmp_path):
             )
         )
 
-    assert apply(engine) == LATEST_VERSION == 12
+    assert apply(engine) == LATEST_VERSION == 18
 
     columns = {column["name"] for column in inspect(engine).get_columns("llm_call_logs")}
     assert "reasoning_tokens" in columns
@@ -79,8 +79,8 @@ def test_running_the_upgrade_again_changes_nothing(tmp_path):
         )
         connection.execute(text(_V1_CALL_LOG))
         connection.execute(text(_V1_STAMP))
-    assert apply(engine) == LATEST_VERSION == 12
-    assert apply(engine) == LATEST_VERSION == 12  # 再跑一次不能重复 ALTER
+    assert apply(engine) == LATEST_VERSION == 18
+    assert apply(engine) == LATEST_VERSION == 18  # 再跑一次不能重复 ALTER
     columns = [column["name"] for column in inspect(engine).get_columns("llm_call_logs")]
     assert columns.count("reasoning_tokens") == 1
 
@@ -99,13 +99,13 @@ def test_a_version_2_database_that_already_has_the_tables_gets_the_new_column(tm
             text("CREATE TABLE session_items (id INTEGER PRIMARY KEY, stem VARCHAR)")
         )
 
-    assert apply(engine) == LATEST_VERSION == 12
+    assert apply(engine) == LATEST_VERSION == 18
     columns = {column["name"] for column in inspect(engine).get_columns("questions")}
     assert "key_idea" in columns
     with Session(engine) as session:
         row = session.execute(text("SELECT stem, key_idea FROM questions")).one()
     assert tuple(row) == ("解方程", "")
-    assert apply(engine) == LATEST_VERSION == 12  # 再跑一次不会重复加列
+    assert apply(engine) == LATEST_VERSION == 18  # 再跑一次不会重复加列
     names = [column["name"] for column in inspect(engine).get_columns("session_items")]
     assert names.count("key_idea") == 1
 
@@ -127,7 +127,7 @@ def test_a_version_3_database_gets_the_new_columns_and_keeps_its_rows(tmp_path):
         for table in ("sessions", "session_items", "confirmations", "pipeline_runs"):
             connection.execute(text(f"CREATE TABLE {table} (id INTEGER PRIMARY KEY)"))
 
-    assert apply(engine) == LATEST_VERSION == 12
+    assert apply(engine) == LATEST_VERSION == 18
 
     inspector = inspect(engine)
     added = {
@@ -151,7 +151,7 @@ def test_a_version_3_database_gets_the_new_columns_and_keeps_its_rows(tmp_path):
             "",
             "[]",
         )
-    assert apply(engine) == LATEST_VERSION == 12  # 再跑一次不会重复加列
+    assert apply(engine) == LATEST_VERSION == 18  # 再跑一次不会重复加列
     names = [column["name"] for column in inspect(engine).get_columns("sessions")]
     assert names.count("paper_id") == 1
 
@@ -177,7 +177,7 @@ def test_a_version_4_database_gets_the_chapter_states_column_and_keeps_its_row(t
             )
         )
 
-    assert apply(engine) == LATEST_VERSION == 12
+    assert apply(engine) == LATEST_VERSION == 18
 
     names = [column["name"] for column in inspect(engine).get_columns("study_progress")]
     assert names.count("chapter_states") == 1
@@ -185,7 +185,7 @@ def test_a_version_4_database_gets_the_chapter_states_column_and_keeps_its_row(t
         assert session.execute(
             text("SELECT student_id, upto_kp_id, chapter_states FROM study_progress")
         ).one() == (1, "M11-0203", "{}")
-    assert apply(engine) == LATEST_VERSION == 12  # 再跑一次不会重复加列
+    assert apply(engine) == LATEST_VERSION == 18  # 再跑一次不会重复加列
     assert [c["name"] for c in inspect(engine).get_columns("study_progress")].count(
         "chapter_states"
     ) == 1
@@ -204,7 +204,7 @@ def test_a_version_5_database_gets_the_turn_item_column_and_keeps_its_rows(tmp_p
         )
         connection.execute(text("INSERT INTO session_turns (seq, text) VALUES (1, '你好')"))
 
-    assert apply(engine) == LATEST_VERSION == 12
+    assert apply(engine) == LATEST_VERSION == 18
 
     names = [column["name"] for column in inspect(engine).get_columns("session_turns")]
     assert names.count("item_id") == 1
@@ -214,7 +214,7 @@ def test_a_version_5_database_gets_the_turn_item_column_and_keeps_its_rows(tmp_p
             "你好",
             None,
         )
-    assert apply(engine) == LATEST_VERSION == 12  # 再跑一次不会重复加列
+    assert apply(engine) == LATEST_VERSION == 18  # 再跑一次不会重复加列
     assert [c["name"] for c in inspect(engine).get_columns("session_turns")].count("item_id") == 1
 
 
@@ -231,7 +231,7 @@ def test_a_version_6_database_gets_the_question_owner_column_and_keeps_its_rows(
         )
         connection.execute(text("INSERT INTO questions (stem, status) VALUES ('1+1=', 'active')"))
 
-    assert apply(engine) == LATEST_VERSION == 12
+    assert apply(engine) == LATEST_VERSION == 18
 
     names = [column["name"] for column in inspect(engine).get_columns("questions")]
     assert names.count("owner_id") == 1
@@ -241,7 +241,7 @@ def test_a_version_6_database_gets_the_question_owner_column_and_keeps_its_rows(
             "1+1=",
             None,
         )
-    assert apply(engine) == LATEST_VERSION == 12  # 再跑一次不会重复加列
+    assert apply(engine) == LATEST_VERSION == 18  # 再跑一次不会重复加列
     assert [c["name"] for c in inspect(engine).get_columns("questions")].count("owner_id") == 1
 
 
@@ -264,7 +264,7 @@ def test_a_version_7_database_gets_the_extension_text_and_topic_picks(tmp_path):
             text("INSERT INTO explore_topics (question) VALUES ('为什么圆周率是无限不循环的')")
         )
 
-    assert apply(engine) == LATEST_VERSION == 12
+    assert apply(engine) == LATEST_VERSION == 18
 
     inspector = inspect(engine)
     assert [c["name"] for c in inspector.get_columns("extension_items")].count("text") == 1
@@ -280,7 +280,7 @@ def test_a_version_7_database_gets_the_extension_text_and_topic_picks(tmp_path):
             "为什么圆周率是无限不循环的",
             "[]",
         )
-    assert apply(engine) == LATEST_VERSION == 12  # 再跑一次不会重复加列
+    assert apply(engine) == LATEST_VERSION == 18  # 再跑一次不会重复加列
     assert [c["name"] for c in inspect(engine).get_columns("explore_topics")].count("picks") == 1
 
 
@@ -305,7 +305,7 @@ def test_a_version_8_database_gets_the_subject_of_each_extension_item(tmp_path):
             )
         )
 
-    assert apply(engine) == LATEST_VERSION == 12
+    assert apply(engine) == LATEST_VERSION == 18
 
     inspector = inspect(engine)
     assert [c["name"] for c in inspector.get_columns("extension_items")].count("subject") == 1
@@ -314,7 +314,7 @@ def test_a_version_8_database_gets_the_subject_of_each_extension_item(tmp_path):
             "圆周率的历史",
             "math",
         )
-    assert apply(engine) == LATEST_VERSION == 12  # 再跑一次不会重复加列
+    assert apply(engine) == LATEST_VERSION == 18  # 再跑一次不会重复加列
     assert [c["name"] for c in inspect(engine).get_columns("extension_items")].count("subject") == 1
 
 
@@ -331,7 +331,7 @@ def test_a_version_9_database_gets_the_session_kp_ids_column_and_keeps_its_rows(
         )
         connection.execute(text("INSERT INTO sessions (focus_kp_id) VALUES ('M8-0102')"))
 
-    assert apply(engine) == LATEST_VERSION == 12
+    assert apply(engine) == LATEST_VERSION == 18
 
     inspector = inspect(engine)
     assert [c["name"] for c in inspector.get_columns("sessions")].count("kp_ids") == 1
@@ -341,7 +341,7 @@ def test_a_version_9_database_gets_the_session_kp_ids_column_and_keeps_its_rows(
             "M8-0102",
             "[]",
         )
-    assert apply(engine) == LATEST_VERSION == 12  # 再跑一次不会重复加列
+    assert apply(engine) == LATEST_VERSION == 18  # 再跑一次不会重复加列
     assert [c["name"] for c in inspector.get_columns("sessions")].count("kp_ids") == 1
 
 
@@ -367,11 +367,229 @@ def test_a_version_10_database_gets_every_ceiling_raised_except_the_ones_a_paren
             )
         )
 
-    assert apply(engine) == LATEST_VERSION == 12
+    assert apply(engine) == LATEST_VERSION == 18
 
     with Session(engine) as session:
         rows = session.execute(
             text("SELECT kp_id, tier_cap FROM kp_grade_requirements ORDER BY kp_id")
         ).all()
     assert rows == [("M6-0101", 6), ("M6-0201", 6), ("编的-1", 3)]
-    assert apply(engine) == LATEST_VERSION == 12  # 再跑一次不会出错
+    assert apply(engine) == LATEST_VERSION == 18  # 再跑一次不会出错
+
+
+def test_a_version_12_database_gets_the_subject_of_each_memory_and_keeps_its_rows(tmp_path):
+    """v13：教练的记忆多了“是哪一科的”。以前记下的都还在，算不分科。"""
+    engine = _fresh_engine(tmp_path, "v12.db")
+    with engine.begin() as connection:
+        connection.execute(
+            text("CREATE TABLE app_meta (key VARCHAR PRIMARY KEY, value VARCHAR NOT NULL)")
+        )
+        connection.execute(text("INSERT INTO app_meta VALUES ('schema_version', '12')"))
+        connection.execute(
+            text(
+                "CREATE TABLE memory_items ("
+                "id INTEGER PRIMARY KEY, student_id INTEGER, kind VARCHAR, text VARCHAR,"
+                " kp_ids JSON, error_type VARCHAR, source_session_id INTEGER, hidden_at DATETIME,"
+                " created_at DATETIME, updated_at DATETIME)"
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO memory_items (student_id, kind, text, kp_ids, error_type) "
+                "VALUES (1, 'observation', '喜欢足球', '[]', '')"
+            )
+        )
+
+    assert apply(engine) == LATEST_VERSION == 18
+
+    inspector = inspect(engine)
+    assert [c["name"] for c in inspector.get_columns("memory_items")].count("subject") == 1
+    with Session(engine) as session:
+        assert session.execute(text("SELECT text, subject FROM memory_items")).one() == (
+            "喜欢足球",
+            "",
+        )
+    assert apply(engine) == LATEST_VERSION == 18  # 再跑一次不会重复加列
+    assert [c["name"] for c in inspect(engine).get_columns("memory_items")].count("subject") == 1
+
+
+def test_a_version_15_database_gets_the_active_time_columns_and_keeps_its_sessions(tmp_path):
+    """v16：练习多了两栏有效作答时长。以前的练习照旧在，“练了多久”那一栏不变。"""
+    engine = _fresh_engine(tmp_path, "v15.db")
+    with engine.begin() as connection:
+        connection.execute(
+            text("CREATE TABLE app_meta (key VARCHAR PRIMARY KEY, value VARCHAR NOT NULL)")
+        )
+        connection.execute(text("INSERT INTO app_meta VALUES ('schema_version', '15')"))
+        connection.execute(
+            text(
+                "CREATE TABLE sessions (id INTEGER PRIMARY KEY, subject VARCHAR, status VARCHAR,"
+                " elapsed_seconds INTEGER, created_at DATETIME, updated_at DATETIME)"
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO sessions (id, subject, status, elapsed_seconds, created_at)"
+                " VALUES (1, 'math', 'ended', 1800, '2026-12-01 10:00:00')"
+            )
+        )
+
+    assert apply(engine) == LATEST_VERSION == 18
+
+    inspector = inspect(engine)
+    names = [c["name"] for c in inspector.get_columns("sessions")]
+    assert names.count("active_seconds") == 1 and names.count("active_since") == 1
+    with Session(engine) as session:
+        found = session.execute(
+            text("SELECT elapsed_seconds, active_seconds, active_since FROM sessions")
+        ).one()
+    assert found == (1800, 0, None)
+    assert apply(engine) == LATEST_VERSION == 18  # 再跑一次不会重复加列
+
+
+def test_a_version_16_database_gets_the_memory_life_columns_and_keeps_its_notes(tmp_path):
+    """v17：记忆多了四栏（见过几回、有效期、被哪一条取代、收起来的原因）。以前的记忆照旧在，
+    都算长期有效、见过一回。"""
+    engine = _fresh_engine(tmp_path, "v16.db")
+    with engine.begin() as connection:
+        connection.execute(
+            text("CREATE TABLE app_meta (key VARCHAR PRIMARY KEY, value VARCHAR NOT NULL)")
+        )
+        connection.execute(text("INSERT INTO app_meta VALUES ('schema_version', '16')"))
+        connection.execute(
+            text(
+                "CREATE TABLE memory_items (id INTEGER PRIMARY KEY, student_id INTEGER,"
+                " kind VARCHAR, text VARCHAR, kp_ids JSON, subject VARCHAR,"
+                " source_session_id INTEGER,"
+                " hidden_at DATETIME, created_at DATETIME, updated_at DATETIME)"
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO memory_items (id, student_id, kind, text, kp_ids, subject, created_at)"
+                " VALUES (1, 1, 'observation', '移项时容易忘变号', '[]', 'math',"
+                " '2026-12-01 10:00:00')"
+            )
+        )
+
+    assert apply(engine) == LATEST_VERSION == 18
+
+    names = [c["name"] for c in inspect(engine).get_columns("memory_items")]
+    for column in ("evidence_count", "expires_at", "superseded_by", "hidden_why"):
+        assert names.count(column) == 1
+    with Session(engine) as session:
+        found = session.execute(
+            text(
+                "SELECT text, evidence_count, expires_at, superseded_by, hidden_why"
+                " FROM memory_items"
+            )
+        ).one()
+    assert found == ("移项时容易忘变号", 1, None, None, "")
+    assert apply(engine) == LATEST_VERSION == 18  # 再跑一次不会重复加列
+
+
+def test_a_version_14_database_gets_the_predict_columns_and_keeps_its_exams(tmp_path):
+    """v15：模拟考试多了“是不是押题卷”“每一道的押题依据”两栏。以前的考试都照旧在。"""
+    engine = _fresh_engine(tmp_path, "v14.db")
+    with engine.begin() as connection:
+        connection.execute(
+            text("CREATE TABLE app_meta (key VARCHAR PRIMARY KEY, value VARCHAR NOT NULL)")
+        )
+        connection.execute(text("INSERT INTO app_meta VALUES ('schema_version', '14')"))
+        connection.execute(
+            text(
+                "CREATE TABLE mock_exams (id INTEGER PRIMARY KEY, worksheet_id INTEGER,"
+                " student_id INTEGER, subject VARCHAR, style VARCHAR, minutes INTEGER,"
+                " total_score FLOAT, stretch BOOLEAN, plan JSON,"
+                " created_at DATETIME, updated_at DATETIME)"
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO mock_exams (worksheet_id, student_id, subject, style, plan)"
+                " VALUES (1, 1, 'math', '中考', :plan)"
+            ).bindparams(plan='[["choice", 4, 1, ""]]')
+        )
+
+    assert apply(engine) == LATEST_VERSION == 18
+
+    inspector = inspect(engine)
+    names = [c["name"] for c in inspector.get_columns("mock_exams")]
+    assert names.count("predict") == 1 and names.count("reasons") == 1
+    with Session(engine) as session:
+        assert session.execute(text("SELECT predict, reasons FROM mock_exams")).one() == (0, None)
+    assert apply(engine) == LATEST_VERSION == 18  # 再跑一次不会重复加列
+
+
+def test_a_version_13_database_gets_the_figures_column_and_keeps_its_questions(tmp_path):
+    """v14：题目多了“配图”一栏。以前的题都还在，没有配图。"""
+    engine = _fresh_engine(tmp_path, "v13.db")
+    with engine.begin() as connection:
+        connection.execute(
+            text("CREATE TABLE app_meta (key VARCHAR PRIMARY KEY, value VARCHAR NOT NULL)")
+        )
+        connection.execute(text("INSERT INTO app_meta VALUES ('schema_version', '13')"))
+        connection.execute(
+            text(
+                "CREATE TABLE questions (id INTEGER PRIMARY KEY, subject VARCHAR,"
+                " source VARCHAR,"
+                " origin VARCHAR, tags JSON, owner_id INTEGER, kp_ids JSON, grade INTEGER,"
+                " difficulty_tier INTEGER, question_type VARCHAR, stem VARCHAR,"
+                " solution_steps JSON,"
+                " final_answer VARCHAR, key_idea VARCHAR, verification JSON, status VARCHAR,"
+                " retired_reason VARCHAR, times_used INTEGER, last_used_at DATETIME,"
+                " created_at DATETIME, updated_at DATETIME)"
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO questions (subject, stem, final_answer, status) "
+                "VALUES ('math', '解方程 $x+1=2$', '$x=1$', 'active')"
+            )
+        )
+
+    assert apply(engine) == LATEST_VERSION == 18
+
+    inspector = inspect(engine)
+    assert [c["name"] for c in inspector.get_columns("questions")].count("figures") == 1
+    with Session(engine) as session:
+        assert session.execute(text("SELECT stem, figures FROM questions")).one() == (
+            "解方程 $x+1=2$",
+            None,
+        )
+    assert apply(engine) == LATEST_VERSION == 18  # 再跑一次不会重复加列
+    assert [c["name"] for c in inspect(engine).get_columns("questions")].count("figures") == 1
+
+
+def test_a_version_17_database_gets_the_figures_column_and_keeps_its_items(tmp_path):
+    """v18：解题辅导的题也配图，画法存在题目卡上。以前的题目卡照旧在，都没有图。"""
+    engine = _fresh_engine(tmp_path, "v17.db")
+    with engine.begin() as connection:
+        connection.execute(
+            text("CREATE TABLE app_meta (key VARCHAR PRIMARY KEY, value VARCHAR NOT NULL)")
+        )
+        connection.execute(text("INSERT INTO app_meta VALUES ('schema_version', '17')"))
+        connection.execute(
+            text(
+                "CREATE TABLE session_items (id INTEGER PRIMARY KEY, session_id INTEGER,"
+                " source VARCHAR, stem VARCHAR, status VARCHAR,"
+                " created_at DATETIME, updated_at DATETIME)"
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO session_items (id, session_id, source, stem, status, created_at)"
+                " VALUES (1, 1, 'photo', '如图，AB=3', 'ready', '2026-12-14 10:00:00')"
+            )
+        )
+
+    assert apply(engine) == LATEST_VERSION == 18
+
+    names = [c["name"] for c in inspect(engine).get_columns("session_items")]
+    assert names.count("figures") == 1
+    with Session(engine) as session:
+        assert session.execute(text("SELECT stem, figures FROM session_items")).one() == (
+            "如图，AB=3",
+            None,
+        )
+    assert apply(engine) == LATEST_VERSION == 18  # 再跑一次不会重复加列

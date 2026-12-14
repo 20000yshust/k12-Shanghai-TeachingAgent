@@ -37,6 +37,7 @@ export default function StatusPage() {
   const [studentId, setStudentId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   async function reload(filter: number | null) {
     setBusy(true);
@@ -58,10 +59,14 @@ export default function StatusPage() {
   }
 
   useEffect(() => {
-    reload(null);
+    // 读完再动状态：一进来不先渲染一遍“空的”，再渲染一遍真的。
+    const timer = window.setTimeout(() => void reload(null), 0);
+    return () => window.clearTimeout(timer);
+    // reload 每次渲染都是新函数，不放进依赖里。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // 五科的知识地图载没载入。没载入的去“知识地图”里切到那一科点“载入”。
+  // 各科的知识地图载没载入。没载入的去“知识地图”里切到那一科点“载入”。
   const maps = boot?.subjects ?? [];
   const loaded = maps.filter((subject) => subject.grades.length > 0);
   const unloaded = maps.filter((subject) => subject.grades.length === 0);
@@ -73,17 +78,54 @@ export default function StatusPage() {
         : `${loaded.map((subject) => subject.name).join("、") || "一科都"}载入了；${unloaded
             .map((subject) => subject.name)
             .join("、")}还没载入`;
-  const facts: [string, string][] = health
+  // 哪些功能关着（顶层目录里“关闭-”文件夹）。后端还没重启时没有这一栏。
+  const offWord = !health
+    ? ""
+    : !health.features
+      ? "后端还没换新，重新打开应用后再看"
+      : health.features.every((feature) => feature.on)
+        ? "都开着"
+        : "关着：" +
+          health.features
+            .filter((feature) => !feature.on)
+            .map((feature) => feature.name)
+            .join("、");
+  // 说给人听的几项。磁盘上的路径、数据库文件这些是给排查问题的人看的，折叠在下面。
+  const plain: [string, string][] = health
     ? [
         ["应用版本", health.version],
+        ["功能开关", offWord],
         ["当前模型", health.is_mock ? "模拟模型" : "真实模型"],
         ["学生档案", `${health.students} 个`],
         ["知识地图", mapsWord],
-        ["数据结构版本", `v${health.schema_version}`],
-        ["数据目录", health.data_dir],
-        ["数据库文件", health.database],
       ]
     : [];
+  const technical: [string, string][] = health
+    ? [
+        ["数据目录", health.data_dir],
+        ["数据库文件", health.database],
+        ["数据结构版本", `v${health.schema_version}`],
+      ]
+    : [];
+
+  // 复制一份诊断摘要：请别人帮你看问题的时候要用的几行，一次拷走，不用对着屏幕念路径。
+  async function copySummary() {
+    const lines = [...plain, ...technical].map(
+      ([label, value]) => `${label}：${value}`,
+    );
+    if (usage) {
+      lines.push(
+        `模型调用：共 ${usage.totals.calls} 次，成功 ${usage.totals.successful} 次`,
+      );
+    }
+    try {
+      await navigator.clipboard.writeText(lines.join("\n"));
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setError("没能复制。请展开下面的技术细节，手动选中抄下来。");
+    }
+  }
 
   return (
     <>
@@ -93,7 +135,7 @@ export default function StatusPage() {
       <section className="card">
         <h2>本机信息</h2>
         <dl className="facts">
-          {facts.map(([label, value]) => (
+          {plain.map(([label, value]) => (
             <div key={label}>
               <dt>{label}</dt>
               <dd>{value}</dd>
@@ -101,8 +143,30 @@ export default function StatusPage() {
           ))}
         </dl>
         <p className="muted">
-          所有数据都在这个目录里。备份时整个目录拷走即可。
+          所有数据都存在这台电脑的一个文件夹里，备份时把那个文件夹整个拷走就行。
+          文件夹在哪、别的技术细节收在下面，平时用不着看。
         </p>
+        <details className="status-technical">
+          <summary>技术细节（排查问题时才用得上）</summary>
+          <dl className="facts">
+            {technical.map(([label, value]) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+          <div className="row">
+            <button
+              type="button"
+              className="button ghost"
+              disabled={copied || !health}
+              onClick={() => void copySummary()}
+            >
+              {copied ? "已复制" : "复制诊断摘要"}
+            </button>
+          </div>
+        </details>
       </section>
 
       <section className="card">
@@ -141,7 +205,7 @@ export default function StatusPage() {
             </p>
             {usage.rows.length === 0 ? (
               <p className="muted">
-                还没有调用记录。到“设置”页点一次“测试连接”就会有。
+                还没有调用记录。到“档案与设置”页的“模型接入”一栏点一次“测试连接”就会有。
               </p>
             ) : (
               <table className="data">

@@ -4,18 +4,23 @@
 - 可以重试的错误会退避重试，最多两次；
 - 实在拿不到结果时，用这个角色事先写好的兜底顶上，不让流程断掉；
 - 每次调用在决策日志里有一行：模型原本说了什么，把关后最终用了什么，改了哪里。
+
+文件最后是 Runtime：引擎跑起来要用的东西（模型接口、数据库、决策日志、数据目录）。
 """
 
 from __future__ import annotations
 
 import asyncio
 import time
+from collections import Counter, defaultdict
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
+from pathlib import Path
 from typing import Generic, Protocol, TypeVar
 
 from pydantic import BaseModel
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.agents.roles import RoleRequest, call_role
 from app.llm.base import LLMProvider, StructuredOutputError
@@ -33,8 +38,27 @@ FAILED = "failed"  # 模型失败且没有兜底，交给上层处理
 
 # 重试前的等待秒数。给接口一点恢复时间，又不让孩子等太久。
 BACKOFF_SECONDS = (0.5, 1.5)
+# 碰到限流（429）等得久一些、多试几次：接口的并发上限和账号余额挂钩，余额少的时候高峰期会挤到。
+# 放弃得太快，孩子看到的就是兜底的话，比多等几秒糟得多。
+RATE_LIMIT_WAITS = (1, 2, 4, 8)
 
 Sleep = Callable[[float], Awaitable[None]]
+
+# 此刻哪些角色正在为哪次练习调模型。只放在内存里：界面轮询时拿去显示“进行到哪一步了”，
+# 应用关了也就不要了。
+_at_work: dict[int, Counter[tuple[str, str]]] = defaultdict(Counter)
+
+
+def at_work(session_id: int) -> list[dict]:
+    """这次练习此刻谁在调模型、在做什么。同一个角色可能同时在做几份（比如同时出了两稿）。
+
+    task 是这件事的编号（RoleSpec.id）：验题员既验题也解题，界面靠它分清说的是哪一件。
+    """
+    return [
+        {"role": role, "task": task, "count": count}
+        for (role, task), count in _at_work.get(session_id, {}).items()
+        if count > 0
+    ]
 
 
 @dataclass(frozen=True)
@@ -144,6 +168,52 @@ async def invoke(
 
     拿到模型结果后日志里是一行"未结"的记录，等把关后调用 Outcome.finalise 回填。
     """
+    if session_id is None:
+        return await _send(
+            provider,
+            request,
+            student_id=student_id,
+            log=log,
+            fallback=fallback,
+            retries=retries,
+            sleep=sleep,
+            salvage=salvage,
+        )
+    # 练习卷、后台备题这些不挂在某次练习上的调用不算：没人盯着屏幕等它们。
+    key = (request.spec.name, request.spec.id)
+    _at_work[session_id][key] += 1
+    try:
+        return await _send(
+            provider,
+            request,
+            student_id=student_id,
+            session_id=session_id,
+            log=log,
+            fallback=fallback,
+            retries=retries,
+            sleep=sleep,
+            salvage=salvage,
+        )
+    finally:
+        counts = _at_work[session_id]
+        counts[key] -= 1
+        if not any(counts.values()):
+            del _at_work[session_id]
+
+
+async def _send(
+    provider: LLMProvider,
+    request: RoleRequest[T],
+    *,
+    student_id: int,
+    session_id: int | None = None,
+    log: DecisionLog | None = None,
+    fallback: Fallback[T] | None = None,
+    retries: int = 2,
+    sleep: Sleep = asyncio.sleep,
+    salvage: Callable[[Exception], T | None] | None = None,
+) -> Outcome[T]:
+    """发一次角色请求，不记进度。平时走 invoke。"""
     entry = DecisionEntry(
         student_id=student_id,
         purpose=request.spec.purpose,
@@ -152,8 +222,10 @@ async def invoke(
     )
     started = time.perf_counter()
     failure: Exception | None = None
-    for attempt in range(retries + 1):
-        entry.attempts = attempt + 1
+    attempt = 0
+    crowded = 0  # 已经因为限流等了几回
+    while True:
+        entry.attempts = attempt + crowded + 1
         try:
             value = await call_role(provider, request, student_id=student_id)
         except StructuredOutputError as error:
@@ -163,9 +235,17 @@ async def invoke(
             break
         except LLMError as error:
             failure = error
+            if error.status == 429:
+                # 限流只花限流的那份耐心：等满了还没有位置，就走兜底。
+                if crowded >= len(RATE_LIMIT_WAITS):
+                    break
+                await sleep(RATE_LIMIT_WAITS[crowded])
+                crowded += 1
+                continue
             if not error.retryable or attempt == retries:
                 break
             await sleep(BACKOFF_SECONDS[min(attempt, len(BACKOFF_SECONDS) - 1)])
+            attempt += 1
         else:
             entry.latency_ms = _elapsed(started)
             entry.proposal = _json(value)
@@ -218,3 +298,24 @@ def _elapsed(started: float) -> int:
 
 def _json(value: BaseModel) -> str:
     return value.model_dump_json(ensure_ascii=False)
+
+
+# ---------- 引擎跑起来要用的东西 ----------
+# 引擎跑起来要用的东西。测试里换成剧本模型、内存日志和不等待的 sleep。
+
+
+@dataclass(frozen=True)
+class Runtime:
+    """模型接口、数据库、决策日志、数据目录。整个引擎只通过这里拿外部东西。"""
+
+    provider: LLMProvider
+    db: sessionmaker[Session]
+    log: DecisionLog
+    data_dir: Path
+    sleep: Sleep = asyncio.sleep
+    # 出题员和验题员的答案比不出一致时，要不要请核对员再看一遍。平时开着。
+    judge_answers: bool = True
+    # 孩子正等着的那道题，第一稿同时出几份、哪一份先验过用哪一份
+    # （见 pipelines.draft_and_verify 的 lanes）。
+    # 后台备题、练习卷不多出：没人干等，多出只是多花 token。
+    draft_lanes: int = 1

@@ -50,12 +50,13 @@ function checked(kinds: Picked): Picked {
   );
 }
 
-// 这张卷子一共出几道：单题是“每个知识点出几道”，整篇的是“这种题型出几篇”。
+// 这张卷子一共出几道：单题是“每个知识点出几道”，整篇的是“这种题型出几篇”，组合题是另加的。
 function totalOf(
   kinds: Picked,
   types: QTypeOption[],
   points: number,
   perKp: number,
+  combos: number,
 ): number {
   let total = 0;
   let singles = 0;
@@ -64,7 +65,7 @@ function totalOf(
     if (item.single) singles += 1;
     else total += kinds[item.code];
   }
-  return total + (singles && points ? points * perKp : 0);
+  return total + (singles && points ? points * perKp : 0) + combos;
 }
 
 export default function SheetsPage() {
@@ -78,6 +79,7 @@ export default function SheetsPage() {
   const [kinds, setKinds] = useState<Picked>({});
   const [perKp, setPerKp] = useState(2);
   const [mode, setMode] = useState("up");
+  const [combo, setCombo] = useState({ size: 0, count: 1 });
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -120,10 +122,16 @@ export default function SheetsPage() {
   // 勾了的单题题型：有它们才围着知识点出题。
   const singles = types.filter((item) => item.single && kinds[item.code]);
   const groups = types.filter((item) => !item.single);
-  const total = totalOf(kinds, types, picked.length, perKp);
-  const said =
-    total > 0
-      ? `一共出 ${total} 道。三道同时出：单题一道十几秒到一两分钟，阅读、作文这类整篇的要几分钟；可以先离开，卷子留在这里。`
+  // 组合题要把勾上的知识点几个几个串起来：勾的不够一组，就先不出。
+  const combosReady = combo.size === 0 || picked.length >= combo.size;
+  const combos = combo.size > 0 && combosReady ? combo.count : 0;
+  const total = totalOf(kinds, types, picked.length, perKp, combos);
+  const said = !combosReady
+    ? `组合题每组要 ${combo.size} 个知识点，先多勾几个`
+    : total > 0
+      ? `一共出 ${total} 道。${
+          combos > 0 ? `其中 ${combos} 道是组合题，出一道要一两分钟；` : ""
+        }整张一起出，等的是最慢的那一道：单题一道十几秒到一两分钟，阅读、作文这类整篇的要几分钟；可以先离开，卷子留在这里。`
       : groups.length === 0
         ? "先勾上至少一个知识点"
         : singles.length > 0
@@ -131,7 +139,7 @@ export default function SheetsPage() {
           : "先勾上至少一种题型";
 
   async function start() {
-    if (studentId === null || total === 0) return;
+    if (studentId === null || total === 0 || !combosReady) return;
     setBusy(true);
     setError("");
     try {
@@ -142,6 +150,8 @@ export default function SheetsPage() {
         per_kp: perKp,
         tier_mode: mode,
         qtypes: checked(kinds),
+        combo_size: combo.size,
+        combo_count: combo.size > 0 ? combo.count : 0,
       });
       navigate(`/sheets/${sheet.id}`);
     } catch (reason) {
@@ -208,7 +218,7 @@ export default function SheetsPage() {
         <h2>出一张练习卷</h2>
         {studentId === null ? (
           <p className="banner info">
-            还没有档案。<Link to="/students">先给孩子建一个</Link>。
+            还没有档案。<Link to="/family">先给孩子建一个</Link>。
           </p>
         ) : shown === null ? (
           <p className="muted">正在找{subjectName(subject)}的薄弱点和题型…</p>
@@ -317,6 +327,47 @@ export default function SheetsPage() {
               </div>
             )}
             <div className="field sheet-radios">
+              <span>组合题</span>
+              {[0, 2, 3].map((size) => (
+                <label key={size} className="sheet-radio">
+                  <input
+                    type="radio"
+                    name="combo"
+                    checked={combo.size === size}
+                    onChange={() =>
+                      setCombo((previous) => ({ ...previous, size }))
+                    }
+                  />
+                  {size === 0 ? "不出" : `${size} 个知识点串一道`}
+                </label>
+              ))}
+            </div>
+            {combo.size > 0 && (
+              <>
+                <div className="field sheet-radios">
+                  <span>组合题出几道</span>
+                  {[1, 2, 3, 4, 5, 6].map((count) => (
+                    <label key={count} className="sheet-radio">
+                      <input
+                        type="radio"
+                        name="combo-count"
+                        checked={combo.count === count}
+                        onChange={() =>
+                          setCombo((previous) => ({ ...previous, count }))
+                        }
+                      />
+                      {count} 道
+                    </label>
+                  ))}
+                </div>
+                <p className="muted small">
+                  组合题排在卷子最后：把勾上的知识点挨着串起来，一道比一道往后挪一个，
+                  每个知识点都必须用上，验题员少认一个就不收。难度跟着这几个里排得最低的那一个走。
+                  出一道要一两分钟，比单题贵。
+                </p>
+              </>
+            )}
+            <div className="field sheet-radios">
               <span>出多难</span>
               {MODES.map(([value, label]) => (
                 <label key={value} className="sheet-radio">
@@ -335,7 +386,7 @@ export default function SheetsPage() {
               <button
                 type="button"
                 className="button primary"
-                disabled={busy || total === 0}
+                disabled={busy || total === 0 || !combosReady}
                 onClick={() => void start()}
               >
                 开始出题

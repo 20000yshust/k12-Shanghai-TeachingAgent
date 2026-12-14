@@ -41,6 +41,7 @@ export default function StudentsPage() {
   const [students, setStudents] = useState<Student[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState<number | null>(null);
   // 正在给哪个孩子看“升年级”。家长总览上的提醒会带着 ?promote=编号 过来。
   const [promoting, setPromoting] = useState<number | null>(() => {
     const wanted = Number(params.get("promote"));
@@ -73,10 +74,13 @@ export default function StudentsPage() {
   // “练哪几科”自己改过没有：没改过就跟着年级走默认的，存进去的是“照年级”。
   const subjectsTouched = useRef(false);
 
-  // 这个年级开了课的学科。知识库都还没载入、看不出哪个年级开课时，先都列上。
+  // 这个年级按开课起点开了哪些学科（与后端 subjects.started 的 first <= grade 对齐）。
   function opened(grade: number): string[] {
     const all = boot?.subjects ?? [];
-    const started = all.filter((subject) => subject.grades.includes(grade));
+    const started = all.filter(
+      (subject) =>
+        subject.grades.length > 0 && Math.min(...subject.grades) <= grade,
+    );
     return (started.length > 0 ? started : all).map((subject) => subject.id);
   }
 
@@ -204,8 +208,12 @@ export default function StudentsPage() {
 
   function closePromotion() {
     setPromoting(null);
-    // 网址上的 ?promote= 一并去掉，下次刷新不会再弹出来。
-    if (params.has("promote")) setParams({}, { replace: true });
+    // 网址上的 ?promote= 一并去掉，下次刷新不会再弹出来；页里开着哪一栏（?tab=）留着，页面不会跳回顶上。
+    if (params.has("promote")) {
+      const next = new URLSearchParams(params);
+      next.delete("promote");
+      setParams(next, { replace: true });
+    }
   }
 
   // 学科画像里每一科的标签。分还没读出来以前先只有名字。
@@ -256,11 +264,11 @@ export default function StudentsPage() {
         每个孩子一份档案，掌握度、记忆、错题本、计划互相隔离。知识图谱由所有档案共用；题库里，教练给谁出的、从谁的卷子上录的题就归谁，开着他下面的开关才分享给别人。
       </p>
       <p className="muted">
-        练哪几科按年级默认全开：预备班、初一是数学、语文、英语，初二起加上物理、化学。不学的在卡片上去掉。每年期末考完，点卡片上的“升年级”：学段、新开的课、这一学年的账，一次换好。
+        练哪几科按年级默认开启：预备班起开设数学、语文、英语、历史、思想政治、地理，八年级起加上物理、化学、生命科学（物理化学按上海考纲起于八/九年级）。不学的在卡片上去掉。每年期末考完，点卡片上的“升年级”：学段、新开的课、这一学年的账，一次换好。
       </p>
       <p className="muted">
         卡片上的“学科画像”是每一科现在大概什么水平：满分 100
-        分是清北水平。按练习和卷子上的记录算，练完自己会更新，点一科能看能力六边形和增长曲线。
+        分是拔高拓展的水平（高中按清北算，初中按竞赛拓展算），比考试的满分难得多。按练习和卷子上的记录算，练完自己会更新，点一科能看能力六边形和增长曲线。
       </p>
       {error && <p className="banner danger">{error}</p>}
 
@@ -277,9 +285,10 @@ export default function StudentsPage() {
                   <div>
                     <h2>
                       {student.name}
-                      {student.nickname && (
-                        <span className="muted">（{student.nickname}）</span>
-                      )}
+                      {student.nickname &&
+                        student.nickname !== student.name && (
+                          <span className="muted">（{student.nickname}）</span>
+                        )}
                     </h2>
                     <div className="muted">
                       {student.grade_label} · {student.stage.name} · 教练“
@@ -327,7 +336,7 @@ export default function StudentsPage() {
                         key={row.subject}
                         type="button"
                         className={open ? "chip selected" : "chip"}
-                        title="这一科现在什么水平（满分 100 是清北水平）、强在哪、这阵子涨了多少"
+                        title="这一科现在什么水平（满分 100 是这个学段拔高拓展的水平）、强在哪、这阵子涨了多少"
                         onClick={() => openProfile(student, row.subject)}
                       >
                         {row.name}{" "}
@@ -386,9 +395,20 @@ export default function StudentsPage() {
                           : "继续初始化"}
                       </button>
                     )}
-                    <span className="muted">
+                    <span className="muted nowrap">
                       建于 {DATE.format(new Date(student.created_at))}
                     </span>
+                    <button
+                      type="button"
+                      className="button ghost"
+                      onClick={() =>
+                        setEditing((cur) =>
+                          cur === student.id ? null : student.id,
+                        )
+                      }
+                    >
+                      编辑
+                    </button>
                     <button
                       className="button ghost danger-text"
                       onClick={() => archive(student)}
@@ -398,6 +418,19 @@ export default function StudentsPage() {
                   </div>
                 </div>
               </article>
+              {editing === student.id && (
+                <div className="card-span">
+                  <EditStudentSheet
+                    student={student}
+                    avatars={boot?.avatars ?? ["🦊"]}
+                    onSaved={async () => {
+                      setEditing(null);
+                      await load();
+                    }}
+                    onClose={() => setEditing(null)}
+                  />
+                </div>
+              )}
               {promoting === student.id && (
                 // 面板占满一整行，紧跟在这个孩子的卡片下面。
                 <div className="card-span">
@@ -485,7 +518,7 @@ export default function StudentsPage() {
               />
             </label>
             <label className="field">
-              <span>每日时长上限（分钟，可留空）</span>
+              <span>每天练多久（分钟，按它排计划；可留空）</span>
               <input
                 type="number"
                 min={5}
@@ -583,8 +616,9 @@ export default function StudentsPage() {
           </div>
           {stage && (
             <p className="banner info">
-              {stage.name}：单次 {stage.session_minutes.min}–
-              {stage.session_minutes.max} 分钟。{stage.rhythm}。
+              {stage.name}：一次练习按 {stage.session_minutes.min} 到{" "}
+              {stage.session_minutes.max} 分钟排题，一天按{" "}
+              {stage.daily_limit_minutes} 分钟排。{stage.rhythm}。
               {stage.interaction}。
             </p>
           )}
@@ -598,11 +632,146 @@ export default function StudentsPage() {
             </button>
             <span className="muted">
               建档之后，点卡片上的“开始初始化”，几分钟告诉教练学校讲到哪了、孩子最近的卷子做得怎么样。
-              不做也能直接去“练习”。
+              不做也能直接去“今日”练。
             </span>
           </div>
         </form>
       </section>
     </>
+  );
+}
+
+function EditStudentSheet({
+  student,
+  avatars,
+  onSaved,
+  onClose,
+}: {
+  student: Student;
+  avatars: string[];
+  onSaved: () => Promise<void>;
+  onClose: () => void;
+}) {
+  const [name, setName] = useState(student.name);
+  const [nickname, setNickname] = useState(student.nickname);
+  const [coachName, setCoachName] = useState(student.coach_name);
+  const [avatar, setAvatar] = useState(student.avatar);
+  const [themeColor, setThemeColor] = useState(student.theme_color);
+  const [limit, setLimit] = useState(
+    student.daily_limit_minutes ? String(student.daily_limit_minutes) : "",
+  );
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!name.trim()) return;
+    setSaving(true);
+    try {
+      await api.students.update(student.id, {
+        name: name.trim(),
+        nickname: nickname.trim(),
+        coach_name: coachName.trim() || "教练",
+        avatar,
+        theme_color: themeColor,
+        daily_limit_minutes: limit.trim() ? Number(limit.trim()) : null,
+      });
+      await onSaved();
+    } catch (reason) {
+      setError(describeError(reason));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section className="card">
+      <div className="row between">
+        <h2>编辑档案：{student.name}</h2>
+        <button type="button" className="button ghost" onClick={onClose}>
+          收起
+        </button>
+      </div>
+      {error && <p className="banner danger">{error}</p>}
+      <form onSubmit={submit} className="stack">
+        <div className="grid-2">
+          <label className="field">
+            <span>名字</span>
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              required
+            />
+          </label>
+          <label className="field">
+            <span>小名（可选）</span>
+            <input
+              value={nickname}
+              onChange={(e) => setNickname(e.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span>教练怎么称呼</span>
+            <input
+              value={coachName}
+              onChange={(e) => setCoachName(e.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span>每天按几分钟排计划</span>
+            <input
+              type="number"
+              min={10}
+              max={600}
+              value={limit}
+              placeholder="留空按学段默认"
+              onChange={(e) => setLimit(e.target.value)}
+            />
+          </label>
+        </div>
+        <div className="row wrap">
+          <span className="muted small">头像：</span>
+          {avatars.map((item) => (
+            <button
+              key={item}
+              type="button"
+              className={avatar === item ? "chip selected" : "chip"}
+              onClick={() => setAvatar(item)}
+            >
+              {item}
+            </button>
+          ))}
+          <span className="muted small">颜色：</span>
+          {COLORS.map((color) => (
+            <button
+              key={color}
+              type="button"
+              className={themeColor === color ? "chip selected" : "chip"}
+              style={{ borderColor: color }}
+              onClick={() => setThemeColor(color)}
+            >
+              <span
+                style={{
+                  display: "inline-block",
+                  width: 12,
+                  height: 12,
+                  borderRadius: "50%",
+                  background: color,
+                }}
+              />
+            </button>
+          ))}
+        </div>
+        <div className="row">
+          <button
+            type="submit"
+            className="button primary"
+            disabled={saving || !name.trim()}
+          >
+            {saving ? "保存中…" : "保存修改"}
+          </button>
+        </div>
+      </form>
+    </section>
   );
 }

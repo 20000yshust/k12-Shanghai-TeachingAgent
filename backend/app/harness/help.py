@@ -14,10 +14,8 @@ from sqlalchemy.orm import Session
 from app.agents.roles import paper_reading_request
 from app.db.models import ArtifactKind
 from app.harness import crops
-from app.harness.fallbacks import paper_reading_fallback
-from app.harness.guards import valid_box
-from app.harness.invoke import invoke
-from app.harness.runtime import Runtime
+from app.harness.guards import paper_reading_fallback, valid_box
+from app.harness.invoke import Runtime, invoke
 from app.harness.store import add_artifact
 from app.llm.images import grid_image_part, load_page
 from app.packs import load_subject_pack

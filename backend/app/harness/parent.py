@@ -76,7 +76,7 @@ def waiting_on(db: Session, student: Student, day: date) -> list[dict]:
                 "kind": "week",
                 "id": week.id,
                 "text": "这一周的计划还是草案，等你定了才算数",
-                "to": "/week",
+                "to": "/today?tab=week",
             }
         )
     # 新学年：期末考完到开学以后一阵，提醒家长升年级。不卡谁，排在最后。
@@ -86,7 +86,7 @@ def waiting_on(db: Session, student: Student, day: date) -> list[dict]:
                 "kind": "promotion",
                 "id": student.id,
                 "text": f"新学年到了，可以升到{grade_name(student.grade + 1)}了",
-                "to": "/students",
+                "to": "/family",
             }
         )
     return todo
@@ -105,7 +105,6 @@ def child_view(db: Session, student: Student, day: date, owned: dict) -> dict:
         "total": 0,
         "status_word": "",
         "used": used,
-        "left": max(limit - used, 0),
         "limit": limit,
     }
     if plan is not None:

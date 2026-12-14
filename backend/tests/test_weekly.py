@@ -30,6 +30,7 @@ from app.db.models import (
 )
 from app.harness import memory, planning, reports, weekly
 from app.harness.store import add_item
+from app.llm.scripted import ScriptedProvider
 from app.llm.types import LLMError
 from tests import test_planning as base
 from tests.test_api_practice import App
@@ -108,9 +109,16 @@ def graded(db, session: PracticeSession, kp_id: str, tier: int, score: float) ->
     return entry
 
 
-def note(db, student_id: int, kind: MemoryKind, text: str, kp_id: str = "") -> MemoryItem:
+def note(
+    db, student_id: int, kind: MemoryKind, text: str, kp_id: str = "", *, subject: str = ""
+) -> MemoryItem:
     added = memory.add(
-        db, student_id=student_id, kind=kind, text=text, kp_ids=[kp_id] if kp_id else []
+        db,
+        student_id=student_id,
+        kind=kind,
+        text=text,
+        kp_ids=[kp_id] if kp_id else [],
+        subject=subject,
     )
     assert added is not None
     return added
@@ -130,9 +138,13 @@ async def test_only_the_coachs_changes_that_fit_the_rules_land(container, house)
     today = dates.add_days(monday, WED)
     with container.db.session() as db:
         row = db.get(WeeklyPlan, row_id)
+        note(db, house, MemoryKind.FACT, "周六上午要去上游泳课")
         result = await weekly.discuss(
             rig.engine.runtime, db, row, "周五学校有安排，那天练不了", today=today
         )
+        # 家长写过的作息、近况，商量安排的教练看得到。
+        shown = text_of(rig.seen[0][-1])
+        assert "## 家长说过的、商量安排时该知道的\n- 周六上午要去上游泳课" in shown
         db.refresh(row)
         # 办不成的那两处没有照办；办成的那一处落到了日程上，目标也照着重算了。
         assert result == {
@@ -173,7 +185,7 @@ async def test_only_the_coachs_changes_that_fit_the_rules_land(container, house)
     assert f"周六（{saturday.isoformat()}）：错题复习 1 道，4 分钟" in shown
     assert f"周一（{monday.isoformat()}，已过去）：已经过去" in shown
     assert "周五学校有安排，那天练不了" in shown
-    assert "每天最多练 30 分钟，一项练习 15 到 20 分钟" in shown
+    assert "每天按 30 分钟排，一项练习 15 到 20 分钟" in shown
     assert f"- {B1} 分数运算：正在学这一章" in shown
     assert f"- {C1} " not in shown  # 没讲过的知识点不给它挑
     assert "商量" in text_of(sent[0])
@@ -608,7 +620,7 @@ async def test_consolidation_merges_observations_and_retires_what_the_records_co
         db.commit()
         first = note(db, house, MemoryKind.OBSERVATION, "做方程题时移项忘了变号", A1)
         second = note(db, house, MemoryKind.OBSERVATION, "移项变号这次又忘了", A1)
-        general = note(db, house, MemoryKind.OBSERVATION, "喜欢先说思路再动笔")
+        general = note(db, house, MemoryKind.OBSERVATION, "喜欢先说思路再动笔", "", subject="math")
         way = note(db, house, MemoryKind.EXPLANATION, "用天平讲移项，他一下就懂了", A1)
         old = note(db, house, MemoryKind.CONCLUSION, "对一元一次方程还不熟", A1)
         foreign = note(db, other.id, MemoryKind.CONCLUSION, "另一个孩子的结论")
@@ -638,10 +650,7 @@ async def test_consolidation_merges_observations_and_retires_what_the_records_co
     )
     monday = last_monday()
     with container.db.session() as db:
-        student = db.get(Student, house)
-        row = await weekly.consolidate(
-            rig.engine.runtime, db, student, monday, facts="这一周练了 1 次。"
-        )
+        row = await weekly.consolidate(rig.engine.runtime, house, monday, facts="这一周练了 1 次。")
         assert sorted(remembered(db, house, MemoryKind.CONCLUSION)) == sorted(
             ["习惯先说思路再动笔", "移项时容易忘变号，遇到方程先提醒他看符号"]
         )
@@ -656,6 +665,14 @@ async def test_consolidation_merges_observations_and_retires_what_the_records_co
         ("retired", A1),
     ]
     assert weekly.summary_of(row) == "这一周看清楚了：符号是他最容易漏的地方。"
+    # 收起来的都写明原因；并进去的指向并进了哪一条。家长看得到，能恢复。
+    with container.db.session() as db:
+        gone = db.get(MemoryItem, ids["first"])
+        kept = remembered(db, house, MemoryKind.CONCLUSION)
+        assert gone.hidden_why.startswith("已经并进长期结论：移项时容易忘变号")
+        assert db.get(MemoryItem, gone.superseded_by).text in kept
+        assert "推翻" in db.get(MemoryItem, ids["old"]).hidden_why
+        assert all(entry["subject"] == "math" for entry in row.notes if entry["kind"] != "summary")
     assert [change.rule for change in rig.log.entries[0].changes] == [
         "no_source",
         "judgement",
@@ -669,19 +686,63 @@ async def test_consolidation_merges_observations_and_retires_what_the_records_co
     assert "这一周练了 1 次。" in shown
     assert str(way.id) not in shown  # 有效讲法不拿去合并
     # 做过一次就不再做，也不再调模型。
-    with container.db.session() as db:
-        again = await weekly.consolidate(
-            rig.engine.runtime, db, db.get(Student, house), monday, facts=""
-        )
+    again = await weekly.consolidate(rig.engine.runtime, house, monday, facts="")
     assert again.id == row.id and len(rig.seen) == 1
+
+
+async def test_each_subject_is_consolidated_on_its_own(container, house):
+    """数学的观察和物理的观察不放进同一个请求；提炼出来的结论各归各的科。"""
+    with container.db.session() as db:
+        math_note = note(db, house, MemoryKind.OBSERVATION, "做方程题时移项忘了变号", A1)
+        physics_note = note(
+            db, house, MemoryKind.OBSERVATION, "受力分析常漏掉摩擦力", "", subject="physics"
+        )
+        ids = (math_note.id, physics_note.id)
+    rig = Rig(
+        container,
+        [
+            js(
+                {
+                    "conclusions": [{"text": "移项时容易忘变号", "sources": [ids[0]]}],
+                    "note": "数学：符号是他最容易漏的地方。",
+                }
+            ),
+            js(
+                {
+                    "conclusions": [
+                        {"text": "受力分析常漏摩擦力，先让他把接触面找一遍", "sources": [ids[1]]}
+                    ],
+                    "note": "物理：画受力图前先列接触面。",
+                }
+            ),
+        ],
+    )
+    row = await weekly.consolidate(
+        rig.engine.runtime, house, last_monday(), facts="这一周练了一次。"
+    )
+    with container.db.session() as db:
+        found = {
+            item.text: item
+            for item in memory.visible(db, student_id=house, kinds=[MemoryKind.CONCLUSION])
+        }
+        assert found["移项时容易忘变号"].subject == "math"
+        assert found["受力分析常漏摩擦力，先让他把接触面找一遍"].subject == "physics"
+    assert len(rig.seen) == 2
+    assert f"[{ids[1]}]" not in text_of(rig.seen[0][-1])
+    assert f"[{ids[0]}]" not in text_of(rig.seen[1][-1])
+    assert [entry["subject"] for entry in row.notes if entry["kind"] != "summary"] == [
+        "math",
+        "physics",
+    ]
+    assert weekly.summary_of(row) == "数学：符号是他最容易漏的地方。\n物理：画受力图前先列接触面。"
 
 
 async def test_when_the_memory_keeper_does_not_answer_the_observations_stay(container, house):
     rig = Rig(container, [], errors=[LLMError("接口不通")])
     with container.db.session() as db:
-        student = db.get(Student, house)
         note(db, house, MemoryKind.OBSERVATION, "做方程题时移项忘了变号", A1)
-        row = await weekly.consolidate(rig.engine.runtime, db, student, last_monday(), facts="")
+    row = await weekly.consolidate(rig.engine.runtime, house, last_monday(), facts="")
+    with container.db.session() as db:
         assert remembered(db, house, MemoryKind.OBSERVATION) == ["做方程题时移项忘了变号"]
         assert remembered(db, house, MemoryKind.CONCLUSION) == []
     assert (row.merged, row.notes) == (0, [])
@@ -691,11 +752,74 @@ async def test_when_the_memory_keeper_does_not_answer_the_observations_stay(cont
 async def test_with_nothing_to_merge_the_model_is_not_called(container, house):
     rig = Rig(container, [])
     with container.db.session() as db:
-        student = db.get(Student, house)
         note(db, house, MemoryKind.EXPLANATION, "用天平讲移项")
-        row = await weekly.consolidate(rig.engine.runtime, db, student, last_monday(), facts="")
+    row = await weekly.consolidate(rig.engine.runtime, house, last_monday(), facts="")
     assert (row.merged, row.notes) == (0, [])
     assert rig.seen == []
+
+
+async def test_one_subject_never_touches_what_is_known_about_the_whole_child(container, house):
+    """不分科的长期结论不塞给每一科：不会被某一科的记录推翻，也不会收了两回。"""
+    with container.db.session() as db:
+        math_note = note(db, house, MemoryKind.OBSERVATION, "做方程题时移项忘了变号", A1)
+        physics_note = note(
+            db, house, MemoryKind.OBSERVATION, "受力分析常漏掉摩擦力", "", subject="physics"
+        )
+        shared = note(db, house, MemoryKind.CONCLUSION, "做事求快，常常不回头检查")
+        ids = (math_note.id, physics_note.id, shared.id)
+    rig = Rig(
+        container,
+        [
+            js({"conclusions": [], "settled": [ids[2]], "note": "数学看完了。"}),
+            js({"conclusions": [], "settled": [ids[2]], "note": "物理看完了。"}),
+        ],
+    )
+    row = await weekly.consolidate(rig.engine.runtime, house, last_monday(), facts="")
+    # 两轮里模型都没见到它；剧本硬要收，守卫也不认。
+    shown = [text_of(rig.seen[0][-1]), text_of(rig.seen[1][-1])]
+    assert f"[{ids[2]}]" not in shown[0] and f"[{ids[2]}]" not in shown[1]
+    assert f"[{ids[0]}]" in shown[0] and f"[{ids[1]}]" in shown[1]
+    assert [entry.changes[-1].rule for entry in rig.log.entries] == ["not_own", "not_own"]
+    assert [entry["kind"] for entry in row.notes] == ["summary"]
+    with container.db.session() as db:
+        kept = db.get(MemoryItem, ids[2])
+        assert (kept.hidden_at, kept.hidden_why) == (None, "")
+
+
+class PoolWatch(ScriptedProvider):
+    """等模型回话的那一刻，记下连接池借出去几条。"""
+
+    def __init__(self, replies: list[str], pool) -> None:
+        super().__init__(replies)
+        self.pool = pool
+        self.held = 0
+        self.calls = 0
+
+    async def chat(self, messages, **options):
+        self.calls += 1
+        self.held = max(self.held, self.pool.checkedout())
+        return await super().chat(messages, **options)
+
+
+async def test_waiting_for_the_memory_keeper_holds_no_database_connection(container, house):
+    """收周账、做巩固要等模型：这期间一条数据库连接也不占（以前整个过程抱着一个会话）。"""
+    monday = last_monday()
+    _, row_id = draft_week(container, house, laid_out(monday), week_offset=1)
+    with container.db.session() as db:
+        db.get(WeeklyPlan, row_id).status = WeeklyPlanStatus.CONFIRMED
+        db.commit()
+    fill_last_week(container, house)
+    with container.db.session() as db:
+        note(db, house, MemoryKind.OBSERVATION, "分数运算做得顺", B1)
+    watching = PoolWatch(
+        [js({"conclusions": [], "settled": [], "note": "这一周很稳。"})], container.db.engine.pool
+    )
+    rig = Rig(container, [], provider=watching)
+    assert set(await weekly.close_week(rig.engine.runtime, house, monday)) == {"report"}
+    assert watching.calls == 1
+    assert watching.held == 0, f"等模型的时候，连接池里借出去 {watching.held} 条"
+    with container.db.session() as db:
+        assert weekly.summary_of(weekly.consolidation_of(db, house, monday)) == "这一周很稳。"
 
 
 # ---------- 收账和开机补跑 ----------

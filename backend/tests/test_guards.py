@@ -374,6 +374,44 @@ def test_the_summary_only_blames_the_topics_that_actually_went_wrong():
     assert rules(changes) == ["model_error"]
 
 
+def test_a_point_not_practised_this_time_stays_on_the_note_and_talk_about_this_session_is_dropped():
+    """练方程时发现有理数加减不稳：这条就挂在有理数上，不抹成“关于这个学生”。"""
+    summary = SessionSummary(
+        memory_notes=[
+            SummaryNote(text="练方程时发现有理数加减不稳，负号常弄错", kp_ids=["M5-02"]),
+            SummaryNote(text="这次没有提交作答，看不出卡在哪"),
+            SummaryNote(text="讲过天平以后能自己往下做", same_as=[7, 8]),
+            SummaryNote(text="一元一次方程掌握度 80%", kp_id="M5-02"),
+        ],
+        resolved_memory_ids=[7, 99],
+    )
+    checked, changes = check_summary(
+        summary, kp_ids={"M6-01"}, error_types=PACK.error_type_ids(), known=[7]
+    )
+    assert [(note.text, note.kp_ids, note.same_as) for note in checked.memory_notes] == [
+        ("练方程时发现有理数加减不稳，负号常弄错", ["M5-02"], []),
+        ("讲过天平以后能自己往下做", [], [7]),
+    ]
+    assert checked.resolved_memory_ids == [7]
+    assert rules(changes) == ["empty_talk", "model_number", "not_known", "not_known"]
+
+
+def test_too_many_points_on_a_note_is_said_as_that_not_as_an_unknown_number():
+    """知识点超过三个被截掉，和指了没给他看过的编号，是两回事，日志里分开说。"""
+    # kp_ids 自己最多三个，走不到“超了被截”；走得到的是老写法的 kp_id 里另填了一个。
+    note = {"text": "这几个知识点连在一起就容易乱", "kp_ids": ["M5-01", "M5-02"]}
+    summary = SessionSummary(memory_notes=[SummaryNote(**note, kp_id="M5-03", same_as=[7])])
+    checked, changes = check_summary(summary, kp_ids=set(), error_types=[], known=[7])
+    assert [(item.kp_ids, item.same_as) for item in checked.memory_notes] == [
+        (["M5-01", "M5-02", "M5-03"], [7])
+    ]
+    assert rules(changes) == ["tidied_kps"]
+
+    both = SessionSummary(memory_notes=[SummaryNote(**note, kp_id="M5-03", same_as=[7, 99])])
+    _, changes = check_summary(both, kp_ids=set(), error_types=[], known=[7])
+    assert rules(changes) == ["not_known", "tidied_kps"]
+
+
 def test_judgements_of_the_child_never_reach_the_memory():
     summary = a_summary().model_copy(
         update={
@@ -426,7 +464,9 @@ def test_numbers_reported_by_the_model_are_not_kept():
     assert checked.next_suggestion == "" and rules(changes) == ["model_number", "model_number"]
 
 
-def test_an_observation_about_a_knowledge_point_outside_the_catalogue_becomes_general():
+def test_an_observation_keeps_the_point_it_names_even_if_it_was_not_practised():
+    """练方程时发现他别的知识点不稳，模型填了那个知识点：守卫不抹掉。是不是知识库里真有的，
+    写进记忆的时候再对（见 memory.add_from_summary）。"""
     summary = a_summary().model_copy(
         update={
             "memory_notes": [
@@ -438,9 +478,9 @@ def test_an_observation_about_a_knowledge_point_outside_the_catalogue_becomes_ge
     checked, changes = check_summary(summary, kp_ids={"M6-01"}, error_types=PACK.error_type_ids())
     assert [(note.text, note.kp_id) for note in checked.memory_notes] == [
         ("移项时忘变号", "M6-01"),
-        ("喜欢恐龙", ""),
+        ("喜欢恐龙", "编的-7"),
     ]
-    assert rules(changes) == ["unknown_kp"]
+    assert rules(changes) == []
 
 
 def test_a_question_that_is_easier_than_it_claims_is_kept_out():

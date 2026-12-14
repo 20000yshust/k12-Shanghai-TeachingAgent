@@ -18,7 +18,3 @@ def grade_label(grade: int) -> str:
     name = grade_name(grade)
     alias = _SHANGHAI_ALIASES.get(grade)
     return f"{name}（{alias}）" if alias else name
-
-
-def is_senior(grade: int) -> bool:
-    return grade >= 10

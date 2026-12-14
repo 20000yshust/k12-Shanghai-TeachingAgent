@@ -72,7 +72,7 @@ export default function ParentPage() {
             <button
               type="button"
               className="button primary"
-              onClick={() => navigate("/students")}
+              onClick={() => navigate("/family")}
             >
               去建档案
             </button>
@@ -125,7 +125,7 @@ export default function ParentPage() {
                           open(
                             child,
                             item.kind === "promotion"
-                              ? `/students?promote=${child.id}`
+                              ? `/family?promote=${child.id}`
                               : item.to,
                           )
                         }
@@ -148,7 +148,7 @@ export default function ParentPage() {
               <div>
                 <dt>今天</dt>
                 <dd>
-                  用了 {minutes(child.today.used)}，一天最多{" "}
+                  练了 {minutes(child.today.used)}，今天排了{" "}
                   {minutes(child.today.limit)}
                 </dd>
                 <div className="bar" aria-hidden>
@@ -236,7 +236,7 @@ export default function ParentPage() {
               <button
                 type="button"
                 className="button ghost"
-                onClick={() => open(child, "/roadmap")}
+                onClick={() => open(child, "/growth")}
               >
                 成长路线
               </button>
@@ -330,22 +330,22 @@ export default function ParentPage() {
             )}
           </p>
           <p className="muted small">
-            “题目贡献到公共库”在“学生档案”里改，当场生效：关上以后，他的题马上只剩他自己能练。
+            “题目贡献到公共库”在“档案与设置”页的“档案”里改，当场生效：关上以后，他的题马上只剩他自己能练。
           </p>
           <div className="row wrap">
             <button
               type="button"
               className="button"
-              onClick={() => navigate("/records?tab=questions")}
+              onClick={() => navigate("/parent?tab=pending&list=questions")}
             >
               去题库抽检
             </button>
             <button
               type="button"
               className="button"
-              onClick={() => navigate("/students")}
+              onClick={() => navigate("/family")}
             >
-              学生档案
+              档案与设置
             </button>
           </div>
         </section>

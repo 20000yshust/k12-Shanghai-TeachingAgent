@@ -124,6 +124,7 @@ async def test_the_db_decision_log_records_first_and_fills_in_after_the_guards(c
             "student_mood": "",
             "next_suggestion": "",
             "memory_notes": [],
+            "resolved_memory_ids": [],
         }
         assert row[0].final == row[0].proposal
         assert list_decisions(db, student_id=elder.student_id)[1] == 0

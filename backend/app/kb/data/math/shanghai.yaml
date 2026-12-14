@@ -1,0 +1,700 @@
+# 上海 数学 知识库：预备班（六年级）到高三
+#
+# 初中按 2024 年起使用的新版沪教版（依据 2022 年版课程标准修订）的目录排，章号从第 1 章连续排到第 33 章：
+# 六年级、七年级从 2024 学年起，八年级从 2025 学年起，九年级从 2026 学年起用新教材。
+# - 章和小节照课本目录整理，来源见下面的 sources。八册里七册对照了两个来源；九年级下册只找到一个来源。
+# - level（要求到什么程度）和 cap（这个知识点最高练到第几档）是初判，不是课程标准原文。
+#   档位：1 识记，2 直接应用，3 综合应用，4 变式迁移，5 压轴，6 拔高拓展（竞赛入门、自招、强基风格）。
+# - 整体按拔高定位：每个知识点在每一年级的上限都开到拔高拓展（第 6 档），上限不卡人；
+#   觉得哪个太深，在知识地图里把它的“最高练到第几档”调低，或者把这一条的 cap 写小。
+# - requires 是先修关系，只写了最明显的链条，编号必须是本文件里已有的知识点。
+# - 初中各年级的 number 是课本上的章号；高中是那一册里的章号。
+# - 编号里的两位章序是这一章在年级里排第几，不是课本章号。改了章节的次序或条数，后面知识点的编号会跟着变：
+#   库里已经有孩子的练习记录时不要直接重排，先给新旧编号做一张对照表。
+# - 第 0 章不在课本里，见那里的说明。
+subject: math
+region: 上海
+textbook: 沪教版（上海教育出版社）
+edition_note: >
+  初中按 2024 年起使用的新版沪教版（依据 2022 年版课程标准修订）：六年级、七年级从 2024 学年起，八年级从
+  2025 学年起，九年级从 2026 学年起，章号从第 1 章连续排到第 33 章。九年级下册 2027 年春才用，目录只核对到
+  一个来源，用到之前请对着课本再看一遍；其余七册的目录都对照了两个来源。
+  六年级第 0 章“小学学过的数（衔接复习）”不在课本里，是留给六年级考试里的小学复习题用的。
+  高中按沪教版 2020 年审核版：必修第一至三册、选择性必修第一至二册。
+  高三没有新课本，这里列的是专题复习。
+sources:
+  - 新版沪教版（五四学制）数学六年级上册、下册，七年级上册、下册，八年级上册、下册，九年级上册的课本目录（电子课本网、51jiaoxue.cn 等转载的目录页）
+  - 新版沪教版数学九年级下册的课本目录（只找到一个转载来源）
+  - 沪教版高中数学 2020 版必修第一、二、三册，选择性必修第一、二册目录（课本网）
+  - 义务教育数学课程标准（2022 年版）、普通高中数学课程标准（2017 年版 2020 年修订）：只用来说明要求程度的用词
+
+grades:
+  # ============ 六年级（预备班） ============
+  - grade: 6
+    name: 六年级（预备班）
+    default_cap: 6
+    chapters:
+      # 课本里没有这一章。整数和分数是小学的内容，六年级的月考、期中期末还会当复习题考，
+      # 留着给这些题挂钩子。孩子已经学过，平时不用专门从头练。
+      - number: 0
+        name: 小学学过的数（衔接复习）
+        volume: 小学内容，六年级复习时用
+        strand: 数与代数
+        level: 掌握
+        points:
+          - { id: M6-0001, name: 整数和整除的意义, level: 理解 }
+          - { id: M6-0002, name: 因数与倍数, level: 理解, requires: [M6-0001] }
+          - { id: M6-0003, name: 能被 2、5 整除的数, level: 理解, requires: [M6-0002] }
+          - { id: M6-0004, name: 素数、合数与分解素因数, cap: 6, requires: [M6-0002] }
+          - { id: M6-0005, name: 公因数与最大公因数, cap: 6, requires: [M6-0004] }
+          - { id: M6-0006, name: 公倍数与最小公倍数, cap: 6, requires: [M6-0004] }
+          - { id: M6-0007, name: 分数与除法、分数的基本性质, requires: [M6-0002] }
+          - { id: M6-0008, name: 分数的大小比较, requires: [M6-0007, M6-0005] }
+          - { id: M6-0009, name: 分数的加减法, requires: [M6-0008] }
+          - { id: M6-0010, name: 分数的乘除法, requires: [M6-0007] }
+          - { id: M6-0011, name: 分数与小数的互化, requires: [M6-0010] }
+          - { id: M6-0012, name: 分数和小数的四则混合运算, cap: 6, level: 运用, requires: [M6-0009, M6-0010] }
+          - { id: M6-0013, name: 分数运算的应用, cap: 6, level: 运用, requires: [M6-0012] }
+
+      # 六年级上册，2024 学年起。
+      - number: 1
+        name: 有理数
+        volume: 六年级上册
+        strand: 数与代数
+        level: 掌握
+        points:
+          - { id: M6-0101, name: 有理数的意义与数轴, sections: "1.1", level: 理解 }
+          - { id: M6-0102, name: 相反数与绝对值, sections: "1.1", level: 理解, requires: [M6-0101] }
+          - { id: M6-0103, name: 有理数的大小比较, sections: "1.1", level: 理解, requires: [M6-0102] }
+          - { id: M6-0104, name: 有理数的加减法, sections: "1.2", requires: [M6-0103] }
+          - { id: M6-0105, name: 有理数的乘除法, sections: "1.3", requires: [M6-0104] }
+          - { id: M6-0106, name: 有理数的乘方, sections: "1.4", requires: [M6-0105] }
+          - { id: M6-0107, name: 科学记数法, sections: "1.4", level: 理解, requires: [M6-0106] }
+          - { id: M6-0108, name: 有理数的混合运算, sections: "1.5", cap: 6, level: 运用, requires: [M6-0107] }
+
+      - number: 2
+        name: 简单的代数式
+        volume: 六年级上册
+        strand: 数与代数
+        level: 掌握
+        points:
+          - { id: M6-0201, name: 用字母表示数, sections: "2.1", level: 理解 }
+          - { id: M6-0202, name: 代数式, sections: "2.2", level: 理解, requires: [M6-0201] }
+          - { id: M6-0203, name: 代数式的值, sections: "2.2", requires: [M6-0202] }
+          - { id: M6-0204, name: 一次式的概念, sections: "2.3", level: 理解, requires: [M6-0202] }
+          - { id: M6-0205, name: 同类项与合并同类项, sections: "2.3", cap: 6, requires: [M6-0204] }
+          - { id: M6-0206, name: 一次式的加减、数与一次式相乘, sections: "2.3", cap: 6, requires: [M6-0205] }
+
+      - number: 3
+        name: 一元一次方程
+        volume: 六年级上册
+        strand: 数与代数
+        level: 掌握
+        points:
+          - { id: M6-0301, name: 方程与列方程, sections: "3.1", level: 理解 }
+          - { id: M6-0302, name: 一元一次方程及其解法, sections: "3.2", cap: 6, requires: [M6-0301, M6-0108, M6-0206] }
+          - { id: M6-0303, name: 一元一次方程的应用, sections: "3.3", cap: 6, level: 运用, requires: [M6-0302] }
+
+      - number: 4
+        name: 线段与角
+        volume: 六年级上册
+        strand: 图形与几何
+        level: 理解
+        points:
+          - { id: M6-0401, name: 点与线、线段的大小比较, sections: "4.1", level: 掌握 }
+          - { id: M6-0402, name: 线段的和差与中点, sections: "4.1", cap: 6, level: 掌握, requires: [M6-0401] }
+          - { id: M6-0403, name: 角及其度量, sections: "4.2", requires: [M6-0401] }
+          - { id: M6-0404, name: 角的和差与角平分线, sections: "4.2", cap: 6, level: 掌握, requires: [M6-0403] }
+          - { id: M6-0405, name: 余角与补角, sections: "4.2", requires: [M6-0404] }
+
+      # 六年级下册，2025 年春起。
+      - number: 5
+        name: 比与比例
+        volume: 六年级下册
+        strand: 数与代数
+        level: 掌握
+        points:
+          - { id: M6-0501, name: 比的意义和基本性质, sections: "5.1", cap: 6, requires: [M6-0010] }
+          - { id: M6-0502, name: 比例, sections: "5.1", cap: 6, requires: [M6-0501] }
+          - { id: M6-0503, name: 百分数, sections: "5.2", requires: [M6-0007] }
+          - { id: M6-0504, name: 百分数的应用, sections: "5.2", cap: 6, level: 运用, requires: [M6-0503, M6-0501] }
+
+      - number: 6
+        name: 圆与扇形
+        volume: 六年级下册
+        strand: 图形与几何
+        level: 掌握
+        points:
+          - { id: M6-0601, name: 圆的周长, sections: "6.1", requires: [M6-0010] }
+          - { id: M6-0602, name: 弧长, sections: "6.1", requires: [M6-0601] }
+          - { id: M6-0603, name: 圆的面积, sections: "6.2", requires: [M6-0601] }
+          - { id: M6-0604, name: 扇形的面积, sections: "6.2", requires: [M6-0602, M6-0603] }
+
+      - number: 7
+        name: 可能性与统计图表
+        volume: 六年级下册
+        strand: 统计与概率
+        level: 理解
+        points:
+          - { id: M6-0701, name: 随机现象与可能性, sections: "7.1" }
+          - { id: M6-0702, name: 数据的收集、整理与表达, sections: "7.2" }
+          - { id: M6-0703, name: 百分数的统计意义, sections: "7.3", requires: [M6-0503, M6-0702] }
+
+      - number: 8
+        name: 圆柱与圆锥
+        volume: 六年级下册
+        strand: 图形与几何
+        level: 理解
+        points:
+          - { id: M6-0801, name: 圆柱及其侧面展开图, sections: "8.1", requires: [M6-0603] }
+          - { id: M6-0802, name: 圆锥及其侧面展开图, sections: "8.2", requires: [M6-0801, M6-0602] }
+
+      - number: 9
+        name: 二元一次方程组
+        volume: 六年级下册
+        strand: 数与代数
+        level: 掌握
+        points:
+          - { id: M6-0901, name: 二元一次方程组的概念, sections: "9.1", level: 理解, requires: [M6-0302] }
+          - { id: M6-0902, name: 二元一次方程组的解法, sections: "9.2", cap: 6, requires: [M6-0901] }
+          - { id: M6-0903, name: 二元一次方程组的应用, sections: "9.3", cap: 6, level: 运用, requires: [M6-0902, M6-0303] }
+          - { id: M6-0904, name: 简单的三元一次方程组, sections: "9.4", cap: 6, requires: [M6-0902] }
+
+  # ============ 七年级（初一） ============
+  # 七年级上册，2024 学年起。章号接着六年级排，从第 10 章开始。
+  - grade: 7
+    name: 七年级（初一）
+    default_cap: 6
+    chapters:
+      - number: 10
+        name: 整式的加减
+        volume: 七年级上册
+        strand: 数与代数
+        level: 掌握
+        points:
+          - { id: M7-0101, name: 整式, sections: "10.1", level: 理解, requires: [M6-0204] }
+          - { id: M7-0102, name: 合并同类项, sections: "10.2", cap: 6, requires: [M7-0101] }
+          - { id: M7-0103, name: 整式的加法和减法, sections: "10.3", cap: 6, requires: [M7-0102] }
+
+      - number: 11
+        name: 整式的乘除
+        volume: 七年级上册
+        strand: 数与代数
+        level: 掌握
+        points:
+          - { id: M7-0201, name: 幂的运算与整数指数幂, sections: "11.1", requires: [M6-0106] }
+          - { id: M7-0202, name: 整式的乘法, sections: "11.1", cap: 6, requires: [M7-0201, M7-0103] }
+          - { id: M7-0203, name: 乘法公式, sections: "11.2", cap: 6, requires: [M7-0202] }
+          - { id: M7-0204, name: 整式的除法, sections: "11.3", cap: 6, requires: [M7-0201] }
+
+      - number: 12
+        name: 因式分解
+        volume: 七年级上册
+        strand: 数与代数
+        level: 掌握
+        points:
+          - { id: M7-0301, name: 因式分解, sections: "12.1–12.2", cap: 6, requires: [M7-0202, M7-0203] }
+
+      - number: 13
+        name: 分式
+        volume: 七年级上册
+        strand: 数与代数
+        level: 掌握
+        points:
+          - { id: M7-0401, name: 分式的意义和基本性质, sections: "13.1", requires: [M7-0301] }
+          - { id: M7-0402, name: 分式的乘除, sections: "13.2", requires: [M7-0401] }
+          - { id: M7-0403, name: 分式的加减, sections: "13.2", cap: 6, requires: [M7-0402] }
+          - { id: M7-0404, name: 可化为一元一次方程的分式方程, sections: "13.3", cap: 6, level: 运用, requires: [M7-0403, M6-0302] }
+
+      - number: 14
+        name: 图形的运动
+        volume: 七年级上册
+        strand: 图形与几何
+        level: 理解
+        points:
+          - { id: M7-0501, name: 平移, sections: "14.1" }
+          - { id: M7-0502, name: 旋转, sections: "14.2", requires: [M6-0404] }
+          - { id: M7-0503, name: 轴对称, sections: "14.3" }
+          - { id: M7-0504, name: 中心对称, sections: "14.4", requires: [M7-0502] }
+
+      # 七年级下册，2025 年春起。
+      - number: 15
+        name: 一元一次不等式
+        volume: 七年级下册
+        strand: 数与代数
+        level: 掌握
+        points:
+          - { id: M7-0601, name: 不等式及其性质, sections: "15.1", level: 理解, requires: [M6-0104] }
+          - { id: M7-0602, name: 一元一次不等式, sections: "15.2", cap: 6, requires: [M7-0601, M6-0302] }
+          - { id: M7-0603, name: 一元一次不等式组, sections: "15.3", requires: [M7-0602] }
+
+      - number: 16
+        name: 相交线与平行线
+        volume: 七年级下册
+        strand: 图形与几何
+        level: 掌握
+        points:
+          - { id: M7-0701, name: 邻补角、对顶角, sections: "16.1", requires: [M6-0405] }
+          - { id: M7-0702, name: 垂线与点到直线的距离, sections: "16.1", requires: [M7-0701] }
+          - { id: M7-0703, name: 同位角、内错角、同旁内角, sections: "16.2", requires: [M7-0701] }
+          - { id: M7-0704, name: 平行线的判定, sections: "16.2", cap: 6, requires: [M7-0703] }
+          - { id: M7-0705, name: 平行线的性质, sections: "16.2", cap: 6, requires: [M7-0704] }
+          - { id: M7-0706, name: 命题与证明, sections: "16.3", cap: 6, level: 理解, requires: [M7-0705] }
+
+      - number: 17
+        name: 三角形
+        volume: 七年级下册
+        strand: 图形与几何
+        level: 掌握
+        points:
+          - { id: M7-0801, name: 三角形的有关概念, sections: "17.1", level: 理解 }
+          - { id: M7-0802, name: 三角形的内角和外角, sections: "17.2", requires: [M7-0801, M7-0705] }
+          - { id: M7-0803, name: 全等三角形的概念与性质, sections: "17.3", level: 理解, requires: [M7-0503] }
+          - { id: M7-0804, name: 三角形全等的判定, sections: "17.4", cap: 6, requires: [M7-0803] }
+
+      - number: 18
+        name: 等腰三角形
+        volume: 七年级下册
+        strand: 图形与几何
+        level: 掌握
+        points:
+          - { id: M7-0901, name: 等腰三角形的性质, sections: "18.1", cap: 6, requires: [M7-0804] }
+          - { id: M7-0902, name: 等腰三角形的判定, sections: "18.2", cap: 6, requires: [M7-0901] }
+          - { id: M7-0903, name: 等边三角形, sections: "18.3", cap: 6, requires: [M7-0902] }
+          - { id: M7-0904, name: 线段的垂直平分线, sections: "18.4", cap: 6, requires: [M7-0902, M7-0503] }
+
+  # ============ 八年级（初二） ============
+  # 八年级上册，2025 学年起。
+  - grade: 8
+    name: 八年级（初二）
+    default_cap: 6
+    chapters:
+      - number: 19
+        name: 实数
+        volume: 八年级上册
+        strand: 数与代数
+        level: 掌握
+        points:
+          - { id: M8-0101, name: 平方根和开平方, sections: "19.1", cap: 6, requires: [M6-0106] }
+          - { id: M8-0102, name: 立方根和开立方, sections: "19.1", requires: [M8-0101] }
+          - { id: M8-0103, name: 实数的概念, sections: "19.2", level: 理解, requires: [M6-0103, M8-0102] }
+          - { id: M8-0104, name: 实数的运算, sections: "19.2", cap: 6, requires: [M8-0103] }
+
+      - number: 20
+        name: 二次根式
+        volume: 八年级上册
+        strand: 数与代数
+        level: 掌握
+        points:
+          - { id: M8-0201, name: 二次根式的概念, sections: "20.1", level: 理解, requires: [M8-0101] }
+          - { id: M8-0202, name: 最简二次根式与同类二次根式, sections: "20.1", requires: [M8-0201] }
+          - { id: M8-0203, name: 二次根式的运算, sections: "20.2", cap: 6, requires: [M8-0202] }
+          # 课本目录上没有单列。高中“幂与指数”要用到，当拓展留着。
+          - { id: M8-0204, name: n 次方根与分数指数幂（拓展）, cap: 6, level: 理解, requires: [M8-0104, M7-0201] }
+
+      - number: 21
+        name: 一元二次方程
+        volume: 八年级上册
+        strand: 数与代数
+        level: 掌握
+        points:
+          - { id: M8-0301, name: 一元二次方程的概念, sections: "21.1", level: 理解, requires: [M6-0302] }
+          - { id: M8-0302, name: 一元二次方程的解法, sections: "21.2", cap: 6, requires: [M8-0203, M7-0301] }
+          - { id: M8-0303, name: 一元二次方程根的判别式, sections: "21.3", cap: 6, requires: [M8-0302] }
+          - { id: M8-0304, name: 一元二次方程的根与系数的关系, sections: "21.4", cap: 6, requires: [M8-0302] }
+          - { id: M8-0305, name: 一元二次方程的应用, sections: "21.5", cap: 6, level: 运用, requires: [M8-0302] }
+
+      - number: 22
+        name: 直角三角形
+        volume: 八年级上册
+        strand: 图形与几何
+        level: 掌握
+        points:
+          - { id: M8-0401, name: 直角三角形的性质, sections: "22.1", cap: 6, requires: [M7-0903] }
+          - { id: M8-0402, name: 直角三角形全等的判定, sections: "22.1", cap: 6, requires: [M7-0804, M8-0401] }
+          - { id: M8-0403, name: 角的平分线, sections: "22.2", cap: 6, requires: [M7-0706] }
+          - { id: M8-0404, name: 勾股定理及其逆定理, sections: "22.3", cap: 6, requires: [M8-0401, M8-0104] }
+
+      # 八年级下册，2026 年春起。
+      - number: 23
+        name: 四边形
+        volume: 八年级下册
+        strand: 图形与几何
+        level: 掌握
+        points:
+          - { id: M8-0501, name: 多边形, sections: "23.1", level: 理解, requires: [M7-0802] }
+          - { id: M8-0502, name: 平行四边形, sections: "23.2", cap: 6, requires: [M7-0804, M7-0705] }
+          - { id: M8-0503, name: 矩形、菱形与正方形, sections: "23.3", cap: 6, requires: [M8-0502] }
+          - { id: M8-0504, name: 三角形的中位线与重心, sections: "23.4", cap: 6, requires: [M8-0502] }
+
+      - number: 24
+        name: 平面直角坐标系
+        volume: 八年级下册
+        strand: 图形与几何
+        level: 掌握
+        points:
+          - { id: M8-0601, name: 平面直角坐标系, sections: "24.1" }
+          - { id: M8-0602, name: 两点间的距离公式, sections: "24.2", cap: 6, requires: [M8-0601, M8-0404] }
+          - { id: M8-0603, name: 坐标平面内的平移与轴对称, sections: "24.3", cap: 6, requires: [M8-0601, M7-0501, M7-0503] }
+
+      - number: 25
+        name: 一次函数
+        volume: 八年级下册
+        strand: 数与代数
+        level: 掌握
+        points:
+          - { id: M8-0701, name: 函数的概念, sections: "25.1", level: 理解, requires: [M8-0601] }
+          - { id: M8-0702, name: 正比例函数, sections: "25.2", requires: [M8-0701] }
+          - { id: M8-0703, name: 一次函数的概念, sections: "25.3", requires: [M8-0702] }
+          - { id: M8-0704, name: 一次函数的图像, sections: "25.3", cap: 6, requires: [M8-0703] }
+          - { id: M8-0705, name: 一次函数的性质, sections: "25.3", cap: 6, requires: [M8-0704] }
+          - { id: M8-0706, name: 一次函数的应用, sections: "25.4", cap: 6, level: 运用, requires: [M8-0705, M6-0902] }
+
+      - number: 26
+        name: 反比例函数
+        volume: 八年级下册
+        strand: 数与代数
+        level: 掌握
+        points:
+          - { id: M8-0801, name: 反比例函数的概念, sections: "26.1", requires: [M8-0701] }
+          - { id: M8-0802, name: 反比例函数的图像与性质, sections: "26.2", cap: 6, requires: [M8-0801] }
+          - { id: M8-0803, name: 反比例函数的应用, sections: "26.3", cap: 6, level: 运用, requires: [M8-0802] }
+
+  # ============ 九年级（初三） ============
+  # 九年级上册，2026 学年起。
+  - grade: 9
+    name: 九年级（初三）
+    default_cap: 6
+    chapters:
+      - number: 27
+        name: 二次函数
+        volume: 九年级上册
+        strand: 数与代数
+        level: 掌握
+        points:
+          - { id: M9-0101, name: 二次函数的概念, sections: "27.1", cap: 6, requires: [M8-0705] }
+          - { id: M9-0102, name: 二次函数的图像与性质, sections: "27.2", cap: 6, requires: [M9-0101] }
+          - { id: M9-0103, name: 确定二次函数的表达式, sections: "27.3", cap: 6, requires: [M9-0102] }
+          - { id: M9-0104, name: 二次函数与一元二次方程, sections: "27.4", cap: 6, requires: [M9-0102, M8-0303] }
+          - { id: M9-0105, name: 二次函数的简单应用, sections: "27.5", cap: 6, level: 运用, requires: [M9-0103] }
+
+      - number: 28
+        name: 相似三角形
+        volume: 九年级上册
+        strand: 图形与几何
+        level: 掌握
+        points:
+          - { id: M9-0201, name: 比例线段, sections: "28.1", cap: 6, requires: [M6-0502] }
+          - { id: M9-0202, name: 相似三角形的概念, sections: "28.2", level: 理解, requires: [M7-0502] }
+          - { id: M9-0203, name: 三角形一边的平行线, sections: "28.2", cap: 6, requires: [M9-0201, M7-0705] }
+          - { id: M9-0204, name: 相似三角形的判定, sections: "28.2", cap: 6, requires: [M9-0203] }
+          - { id: M9-0205, name: 相似三角形的性质, sections: "28.2", cap: 6, requires: [M9-0204] }
+          - { id: M9-0206, name: 相似多边形, sections: "28.3", requires: [M9-0205] }
+          - { id: M9-0207, name: 位似多边形, sections: "28.4", level: 理解, requires: [M9-0206] }
+
+      - number: 29
+        name: 三角初步
+        volume: 九年级上册
+        strand: 图形与几何
+        level: 掌握
+        points:
+          - { id: M9-0301, name: 锐角的正弦、余弦与正切, sections: "29.1", requires: [M8-0404] }
+          - { id: M9-0302, name: 求锐角的三角比的值, sections: "29.1", requires: [M9-0301] }
+          - { id: M9-0303, name: 解直角三角形, sections: "29.2", cap: 6, requires: [M9-0301] }
+          - { id: M9-0304, name: 解直角三角形的应用, sections: "29.2", cap: 6, level: 运用, requires: [M9-0303] }
+
+      - number: 30
+        name: 投影与视图
+        volume: 九年级上册
+        strand: 图形与几何
+        level: 理解
+        points:
+          - { id: M9-0401, name: 投影, sections: "30.1" }
+          - { id: M9-0402, name: 三视图, sections: "30.2–30.3", requires: [M9-0401] }
+
+      # 九年级下册，2027 年春起，还没用到。这一册的目录只核对到一个来源，用到之前请对着课本再看一遍。
+      - number: 31
+        name: 圆
+        volume: 九年级下册
+        strand: 图形与几何
+        level: 掌握
+        points:
+          - { id: M9-0501, name: 圆的确定, sections: "31.1", requires: [M6-0601] }
+          - { id: M9-0502, name: 圆心角、弧、弦、弦心距, sections: "31.1", cap: 6, requires: [M9-0501] }
+          - { id: M9-0503, name: 垂径定理, sections: "31.1", cap: 6, requires: [M9-0502] }
+          - { id: M9-0504, name: 直线与圆的位置关系, sections: "31.2", cap: 6, requires: [M9-0503] }
+          - { id: M9-0505, name: 正多边形与圆, sections: "31.3", cap: 6, requires: [M9-0502] }
+
+      - number: 32
+        name: 抽样与数据分析
+        volume: 九年级下册
+        strand: 统计与概率
+        level: 掌握
+        points:
+          - { id: M9-0601, name: 总体与样本, sections: "32.1", level: 理解, requires: [M6-0702] }
+          - { id: M9-0602, name: 表示一组数据平均水平的量, sections: "32.2", requires: [M9-0601] }
+          - { id: M9-0603, name: 表示一组数据波动程度的量, sections: "32.3", requires: [M9-0602] }
+          - { id: M9-0604, name: 表示一组数据分布的量, sections: "32.4", level: 理解, requires: [M9-0602] }
+
+      - number: 33
+        name: 随机事件的概率
+        volume: 九年级下册
+        strand: 统计与概率
+        level: 掌握
+        points:
+          - { id: M9-0701, name: 随机事件及其发生的可能性, sections: "33.1", level: 理解, requires: [M6-0701] }
+          - { id: M9-0702, name: 事件的概率, sections: "33.2", cap: 6, requires: [M9-0701] }
+          - { id: M9-0703, name: 用频率估计概率, sections: "33.3", level: 理解, requires: [M9-0702] }
+
+  # ============ 高一 ============
+  # 沪教版 2020 版：必修第一册（第 1–5 章）、第二册（第 6–9 章）、第三册（第 10–12 章）。
+  - grade: 10
+    name: 高一
+    default_cap: 6
+    chapters:
+      - number: 1
+        name: 集合与逻辑
+        volume: 必修第一册
+        strand: 预备知识
+        level: 理解
+        points:
+          - { id: M10-0101, name: 集合初步, sections: "1", cap: 6 }
+          - { id: M10-0102, name: 常用逻辑概念, sections: "2", cap: 6, requires: [M10-0101] }
+
+      - number: 2
+        name: 等式与不等式
+        volume: 必修第一册
+        strand: 预备知识
+        level: 掌握
+        points:
+          - { id: M10-0201, name: 等式与不等式的性质, sections: "1", requires: [M8-0302] }
+          - { id: M10-0202, name: 不等式的求解, sections: "2", cap: 6, requires: [M10-0201] }
+          - { id: M10-0203, name: 基本不等式及其应用, sections: "3", cap: 6, requires: [M10-0201] }
+
+      - number: 3
+        name: 幂、指数与对数
+        volume: 必修第一册
+        strand: 预备知识
+        level: 掌握
+        points:
+          - { id: M10-0301, name: 幂与指数, sections: "1", level: 理解, requires: [M8-0204, M7-0201] }
+          - { id: M10-0302, name: 对数, sections: "2", requires: [M10-0301] }
+
+      - number: 4
+        name: 幂函数、指数函数与对数函数
+        volume: 必修第一册
+        strand: 函数
+        level: 掌握
+        points:
+          - { id: M10-0401, name: 幂函数, sections: "1", level: 理解, requires: [M9-0101] }
+          - { id: M10-0402, name: 指数函数, sections: "2", cap: 6, requires: [M10-0301, M10-0501] }
+          - { id: M10-0403, name: 对数函数, sections: "3", cap: 6, requires: [M10-0302, M10-0501] }
+
+      - number: 5
+        name: 函数的概念、性质及应用
+        volume: 必修第一册
+        strand: 函数
+        level: 掌握
+        points:
+          - { id: M10-0501, name: 函数的概念, sections: "1", level: 理解, requires: [M8-0701] }
+          - { id: M10-0502, name: 函数的基本性质, sections: "2", cap: 6, requires: [M10-0501] }
+          - { id: M10-0503, name: 函数的应用, sections: "3", cap: 6, level: 运用, requires: [M10-0502] }
+          - { id: M10-0504, name: 反函数, sections: "4", level: 理解, requires: [M10-0502] }
+
+      - number: 6
+        name: 三角
+        volume: 必修第二册
+        strand: 函数
+        level: 掌握
+        points:
+          - { id: M10-0601, name: 正弦、余弦、正切、余切, sections: "6.1", requires: [M9-0301] }
+          - { id: M10-0602, name: 常用三角公式, sections: "6.2", cap: 6, requires: [M10-0601] }
+          - { id: M10-0603, name: 解三角形, sections: "6.3", cap: 6, level: 运用, requires: [M10-0602, M9-0303] }
+
+      - number: 7
+        name: 三角函数
+        volume: 必修第二册
+        strand: 函数
+        level: 掌握
+        points:
+          - { id: M10-0701, name: 正弦函数的图像与性质, sections: "7.1", cap: 6, requires: [M10-0502, M10-0601] }
+          - { id: M10-0702, name: 余弦函数的图像与性质, sections: "7.2", cap: 6, requires: [M10-0701] }
+          - { id: M10-0703, name: 函数 y=Asin(ωx+φ) 的图像, sections: "7.3", cap: 6, requires: [M10-0701] }
+          - { id: M10-0704, name: 正切函数的图像与性质, sections: "7.4", level: 理解, requires: [M10-0701] }
+
+      - number: 8
+        name: 平面向量
+        volume: 必修第二册
+        strand: 几何与代数
+        level: 掌握
+        points:
+          - { id: M10-0801, name: 向量的概念和线性运算, sections: "8.1" }
+          - { id: M10-0802, name: 向量的数量积, sections: "8.2", cap: 6, requires: [M10-0801] }
+          - { id: M10-0803, name: 向量的坐标表示, sections: "8.3", cap: 6, requires: [M10-0801, M8-0601] }
+          - { id: M10-0804, name: 向量的应用, sections: "8.4", cap: 6, level: 运用, requires: [M10-0802, M10-0803] }
+
+      - number: 9
+        name: 复数
+        volume: 必修第二册
+        strand: 几何与代数
+        level: 掌握
+        points:
+          - { id: M10-0901, name: 复数及其四则运算, sections: "9.1", cap: 6 }
+          - { id: M10-0902, name: 复数的几何意义, sections: "9.2", level: 理解, requires: [M10-0901] }
+          - { id: M10-0903, name: 实系数一元二次方程, sections: "9.3", cap: 6, requires: [M10-0901, M8-0303] }
+          - { id: M10-0904, name: 复数的三角形式, sections: "9.4", level: 识记, requires: [M10-0902] }
+
+      - number: 10
+        name: 空间直线与平面
+        volume: 必修第三册
+        strand: 几何与代数
+        level: 掌握
+        points:
+          - { id: M10-1001, name: 平面及其基本性质, sections: "10.1", level: 理解 }
+          - { id: M10-1002, name: 直线与直线的位置关系, sections: "10.2", cap: 6, requires: [M10-1001] }
+          - { id: M10-1003, name: 直线与平面的位置关系, sections: "10.3", cap: 6, requires: [M10-1002] }
+          - { id: M10-1004, name: 平面与平面的位置关系, sections: "10.4", cap: 6, requires: [M10-1003] }
+          - { id: M10-1005, name: 异面直线间的距离, sections: "10.5", cap: 6, level: 理解, requires: [M10-1002] }
+
+      - number: 11
+        name: 简单几何体
+        volume: 必修第三册
+        strand: 几何与代数
+        level: 掌握
+        points:
+          - { id: M10-1101, name: 柱体, sections: "11.1", requires: [M10-1004] }
+          - { id: M10-1102, name: 锥体, sections: "11.2", requires: [M10-1004] }
+          - { id: M10-1103, name: 多面体与旋转体, sections: "11.3", level: 理解 }
+          - { id: M10-1104, name: 球, sections: "11.4", cap: 6, requires: [M10-1103] }
+
+      - number: 12
+        name: 概率初步
+        volume: 必修第三册
+        strand: 概率与统计
+        level: 掌握
+        points:
+          - { id: M10-1201, name: 随机现象与样本空间, sections: "12.1", level: 理解, requires: [M9-0702] }
+          - { id: M10-1202, name: 古典概率, sections: "12.2", cap: 6, requires: [M10-1201] }
+          - { id: M10-1203, name: 频率与概率, sections: "12.3", level: 理解, requires: [M10-1201] }
+          - { id: M10-1204, name: 随机事件的独立性, sections: "12.4", cap: 6, requires: [M10-1202] }
+
+  # ============ 高二 ============
+  # 沪教版 2020 版：选择性必修第一册（第 1–4 章）、第二册（第 5–9 章）。学校的进度可能不同。
+  - grade: 11
+    name: 高二
+    default_cap: 6
+    chapters:
+      - number: 1
+        name: 平面直角坐标系中的直线
+        volume: 选择性必修第一册
+        strand: 几何与代数
+        level: 掌握
+        points:
+          - { id: M11-0101, name: 直线的倾斜角与斜率, sections: "1", requires: [M8-0703] }
+          - { id: M11-0102, name: 直线的方程, sections: "2", requires: [M11-0101] }
+          - { id: M11-0103, name: 两条直线的位置关系, sections: "3", cap: 6, requires: [M11-0102] }
+          - { id: M11-0104, name: 点到直线的距离, sections: "4", cap: 6, requires: [M11-0102] }
+
+      - number: 2
+        name: 圆锥曲线
+        volume: 选择性必修第一册
+        strand: 几何与代数
+        level: 掌握
+        points:
+          - { id: M11-0201, name: 圆, sections: "1", cap: 6, requires: [M9-0501, M11-0102] }
+          - { id: M11-0202, name: 椭圆, sections: "2", cap: 6, requires: [M11-0104] }
+          - { id: M11-0203, name: 双曲线, sections: "3", level: 理解, requires: [M11-0202] }
+          - { id: M11-0204, name: 抛物线, sections: "4", cap: 6, requires: [M9-0101, M11-0202] }
+          - { id: M11-0205, name: 曲线与方程, sections: "5", cap: 6, level: 理解, requires: [M11-0202] }
+
+      - number: 3
+        name: 空间向量及其应用
+        volume: 选择性必修第一册
+        strand: 几何与代数
+        level: 掌握
+        points:
+          - { id: M11-0301, name: 空间向量及其运算, sections: "1", requires: [M10-0802, M10-1002] }
+          - { id: M11-0302, name: 空间向量基本定理, sections: "2", level: 理解, requires: [M11-0301] }
+          - { id: M11-0303, name: 空间向量的坐标表示, sections: "3", cap: 6, requires: [M11-0301] }
+          - { id: M11-0304, name: 空间向量在立体几何中的应用, sections: "4", cap: 6, level: 运用, requires: [M11-0303, M10-1004] }
+
+      - number: 4
+        name: 数列
+        volume: 选择性必修第一册
+        strand: 几何与代数
+        level: 掌握
+        points:
+          - { id: M11-0401, name: 等差数列, sections: "1" }
+          - { id: M11-0402, name: 等比数列, sections: "2" }
+          - { id: M11-0403, name: 数列的通项与求和, sections: "3", cap: 6, level: 运用, requires: [M11-0401, M11-0402] }
+
+      - number: 5
+        name: 导数及其应用
+        volume: 选择性必修第二册
+        strand: 函数
+        level: 掌握
+        points:
+          - { id: M11-0501, name: 导数的概念及意义, sections: "5.1", level: 理解, requires: [M10-0502] }
+          - { id: M11-0502, name: 导数的运算, sections: "5.2", cap: 6, requires: [M11-0501] }
+          - { id: M11-0503, name: 导数的应用, sections: "5.3", cap: 6, level: 运用, requires: [M11-0502] }
+
+      - number: 6
+        name: 计数原理
+        volume: 选择性必修第二册
+        strand: 概率与统计
+        level: 掌握
+        points:
+          - { id: M11-0601, name: 乘法原理与加法原理, sections: "6.1" }
+          - { id: M11-0602, name: 排列, sections: "6.2", cap: 6, requires: [M11-0601] }
+          - { id: M11-0603, name: 组合, sections: "6.3", cap: 6, requires: [M11-0602] }
+          - { id: M11-0604, name: 计数原理在古典概率中的应用, sections: "6.4", cap: 6, level: 运用, requires: [M11-0603, M10-1202] }
+          - { id: M11-0605, name: 二项式定理, sections: "6.5", cap: 6, requires: [M11-0603] }
+
+      - number: 7
+        name: 概率初步（续）
+        volume: 选择性必修第二册
+        strand: 概率与统计
+        level: 掌握
+        points:
+          - { id: M11-0701, name: 条件概率, sections: "7.1", cap: 6, requires: [M10-1202] }
+          - { id: M11-0702, name: 随机变量的分布与特征, sections: "7.2", cap: 6, requires: [M11-0701] }
+          - { id: M11-0703, name: 常用分布, sections: "7.3", cap: 6, requires: [M11-0702] }
+
+      - number: 8
+        name: 成对数据的统计分析
+        volume: 选择性必修第二册
+        strand: 概率与统计
+        level: 理解
+        points:
+          - { id: M11-0801, name: 成对数据的相关分析, sections: "8.1", requires: [M9-0602] }
+          - { id: M11-0802, name: 一元线性回归分析, sections: "8.2", requires: [M11-0801] }
+          - { id: M11-0803, name: 2×2 列联表, sections: "8.3", requires: [M11-0801] }
+
+      - number: 9
+        name: 数学建模
+        volume: 选择性必修第二册
+        strand: 数学建模
+        level: 识记
+        points:
+          - { id: M11-0901, name: 数学建模活动, sections: "9", cap: 6 }
+
+  # ============ 高三 ============
+  # 高三没有新课本，按专题复习组织。每个专题综合了前面学过的几个知识点。
+  - grade: 12
+    name: 高三
+    default_cap: 6
+    chapters:
+      - number: 1
+        name: 专题复习
+        strand: 专题复习
+        level: 运用
+        points:
+          - { id: M12-0101, name: 集合、不等式与复数综合, sections: "", requires: [M10-0102, M10-0202, M10-0903] }
+          - { id: M12-0102, name: 函数的性质与图像综合, sections: "", requires: [M10-0502, M10-0403] }
+          - { id: M12-0103, name: 导数与函数综合, sections: "", requires: [M11-0503] }
+          - { id: M12-0104, name: 三角与解三角形综合, sections: "", requires: [M10-0603, M10-0703] }
+          - { id: M12-0105, name: 数列综合, sections: "", requires: [M11-0403] }
+          - { id: M12-0106, name: 平面向量综合, sections: "", requires: [M10-0804] }
+          - { id: M12-0107, name: 立体几何综合, sections: "", requires: [M11-0304] }
+          - { id: M12-0108, name: 解析几何综合, sections: "", requires: [M11-0202, M11-0204, M11-0205] }
+          - { id: M12-0109, name: 计数与概率统计综合, sections: "", requires: [M11-0604, M11-0703, M11-0802] }

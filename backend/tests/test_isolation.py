@@ -143,6 +143,7 @@ def _sample_rows(student_id: int, session_id: int) -> dict[str, dict]:
         "recommendations": dict(student_id=student_id, week_start="2026-12-07"),
         "worksheets": dict(student_id=student_id),
         "worksheet_items": dict(student_id=student_id, worksheet_id=0, kp_id="M6-0101"),
+        "mock_exams": dict(student_id=student_id, worksheet_id=0),
     }
 
 
@@ -182,6 +183,8 @@ def test_every_private_table_keeps_the_two_students_rows_apart(container):
                     fields["paper_id"] = papers[child.id].id
                 if table == "worksheet_items":
                     fields["worksheet_id"] = sheets[child.id].id
+                if table == "mock_exams":
+                    fields["worksheet_id"] = sheets[child.id].id
                 if table == "reviews":
                     fields["mistake_id"] = mistakes[child.id].id
                 db.add(model(**fields))
@@ -191,4 +194,4 @@ def test_every_private_table_keeps_the_two_students_rows_apart(container):
             for child in (elder, younger):
                 rows = db.scalars(select(model).where(model.student_id == child.id)).all()
                 assert [row.student_id for row in rows] == [child.id], model.__name__
-        assert len(private) == 25
+        assert len(private) == 26

@@ -16,8 +16,7 @@ from app.agents.schemas import AnswerCheck, DraftQuestion, Verification
 from app.db.models import DecisionRow, KnowledgePoint, KpGradeRequirement, Question, Student
 from app.harness import pipelines
 from app.harness.guards import check_answer_judge, check_new_question
-from app.harness.invoke import ACCEPTED, FAILED, REWRITTEN, InMemoryDecisionLog
-from app.harness.runtime import Runtime
+from app.harness.invoke import ACCEPTED, FAILED, REWRITTEN, InMemoryDecisionLog, Runtime
 from app.harness.sessions import Engine
 from app.harness.text import answers_agree, literally_same, uncovered
 from app.llm.scripted import ScriptedProvider
@@ -362,6 +361,7 @@ async def test_the_engine_the_application_builds_asks_the_judge_by_default(conta
     # 测试的配置里没有密钥，算“没接模型”；这里当成接了剧本模型。
     resolved = container.resolve_llm()
     container.resolve_llm = lambda: replace(resolved, mode="openai")  # type: ignore[method-assign]
+    container.draft_lanes = 1  # 剧本按调用的先后对号，第一稿多出一份就对不上了
     engine = container.get_engine()
     practice_id = await engine.start(student_id=learner, kp_id="M6-05")
 

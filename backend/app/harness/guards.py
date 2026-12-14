@@ -1,6 +1,6 @@
-"""把关：模型说了不算，过了这里的才算。
+"""把关：模型说了不算，过了这里的才算。文件后面是兜底：拿不到模型结果时顶上去的东西。
 
-全部是纯函数，只改写模型的提议、记下改动，自己不调用模型。
+把关全部是纯函数，只改写模型的提议、记下改动，自己不调用模型。
 拿不准的地方不改成另一种猜法，而是交给人工确认（needs_confirmation）。
 """
 
@@ -27,16 +27,20 @@ from app.agents.schemas import (
     FactVerdict,
     GradingResult,
     MemoryMerge,
+    PaperPage,
     QuestionTag,
     Recommendation,
     RecommendedItem,
     ReviewOrder,
     SessionSummary,
+    SummaryError,
     SummaryNote,
+    TranscribedQuestion,
+    TranscribedWork,
     Verification,
 )
 from app.harness import qtypes
-from app.harness.invoke import Change
+from app.harness.invoke import Change, Fallback
 from app.harness.text import (
     answer_key,
     answer_parts,
@@ -48,6 +52,7 @@ from app.harness.text import (
     similarity,
     uncovered,
 )
+from app.llm.base import StructuredOutputError
 from app.packs import SubjectPack
 
 UNCLEAR_MARK = "[看不清]"
@@ -150,6 +155,8 @@ def check_coach_turn(
     对不上的那句不放出来。学生说懂了、想跳过（student_skips），教练照办。
     skip_allowed、variant_allowed 是讲评里才有的：没讲过的题也能过，讲过的题能做变式题。
     helping 是解题辅导（题是学生自己带来的）：学生刚说过的那一步，教练可以确认一句，不算漏答案。
+    recent 是学生刚说的话：解题辅导里、学生给你看做到一半的过程时才给。
+    给了，他写过的答案教练可以确认。
     """
     changes: list[Change] = []
     turn = proposal
@@ -157,7 +164,7 @@ def check_coach_turn(
     leaked = leaks_answer(
         turn.reply, final_answer=final_answer, solution_steps=solution_steps
     ) and not (
-        helping
+        (helping or recent)
         and echoes_student(
             turn.reply,
             final_answer=final_answer,
@@ -309,6 +316,17 @@ _SKIP_WORDS = re.compile(r"下一题|下一道|下一个|换下一|跳过|先跳
 _UNDERSTOOD = re.compile(r"懂了|懂啦|明白了|会了|理解了|听懂了|弄懂了|搞懂了|弄明白了")
 _STILL_LOST = re.compile(r"[没不]|还是")
 _BUT = re.compile(r"[，,\s]*(?:但是|但|不过|可是|然而|只是|除了|还有)")
+
+
+_HINT_WORDS = re.compile(
+    r"提示|点拨|没思路|不会|不懂|想不出|不知道(?:怎么|该)|怎么做|怎么办|卡住|帮我看|帮帮我"
+)
+
+
+def wants_hint(text: str) -> bool:
+    """学生打字在要提示（“不会”“给点提示”“下一步怎么做”）。只认短句：长的多半是写的过程。"""
+    said = text.strip()
+    return len(said) <= 24 and bool(_HINT_WORDS.search(said)) and not wants_skip(said)
 
 
 def wants_skip(text: str) -> bool:
@@ -554,19 +572,41 @@ def check_answer_judge(
     return not changes, changes
 
 
+# 记忆管理员没话找话时的说法：说的是“这次没看出来”，不是这个学生怎么样的规律。不写进记忆。
+META_TALK = re.compile(
+    "看不出|看不出来|无法判断|判断不了|无法确定|确定不了|说不清|暂无|未提交|没有提交|没提交"
+    "|没有留下|没留下|没有记录|没有回应|没有口头|信息不足|没有足够|不足以|证据不足"
+)
+
+
+def empty_talk(text: str) -> bool:
+    """这句话是不是在说“这次看不出来”：对以后的教学没有用，不写进记忆。"""
+    return META_TALK.search(text) is not None
+
+
 def check_summary(
     proposal: SessionSummary,
     *,
     kp_ids: Container[str],
     error_types: Container[str],
     error_kps: Container[str] | None = None,
+    known: Container[int] | None = None,
 ) -> tuple[SessionSummary, list[Change]]:
-    """记忆管理员的小结。编号不在清单里的丢掉，评判学生的句子和模型报的数字不写进记忆。
+    """记忆管理员的小结。
+
+    错题记录里编号不在清单里的丢掉；评判学生的句子、模型报的数字、“这次看不出来”这类空话
+    不写进记忆。
 
     error_kps 是这次确实出过错的知识点（最后没做对，或者第一次没做对后来改对了）。给了它，
     小结里的错题记录只能是这几个知识点的：没做完的题不是错，空着交的也不是，模型自己添的不算。
+    known 是写小结前给他看的“已经知道的”那几条的编号（见 memory.known）：小结里说“和哪一条是
+    同一件事”“哪一条已经好了”，只能指这几条。
+    长期观察里填的知识点编号这里不对，写进记忆的时候由 memory.add_from_summary 对着知识库核：
+    知识库里有的就留着。练这个知识点时发现他另一个知识点不稳，那条观察就该挂在那个知识点上，
+    不能抹成“关于这个学生”的整体观察。
     """
     changes: list[Change] = []
+    shown = set(known or ())
 
     kept_errors = [
         error
@@ -588,8 +628,8 @@ def check_summary(
             changes.append(Change("model_error", "小结里给没出过错的知识点记了错因，没有写入"))
         kept_errors = recorded
 
-    def clean(values: Sequence[Any], field_name: str) -> list[Any]:
-        """去掉空句、带评判的句子和报数字的句子。"""
+    def clean(values: Sequence[Any], field_name: str, *, memory: bool = False) -> list[Any]:
+        """去掉空句、带评判的句子和报数字的句子；写进记忆的几样还去掉“这次看不出来”的空话。"""
         kept = []
         for value in values:
             text = value if isinstance(value, str) else value.text
@@ -609,31 +649,61 @@ def check_summary(
                     Change("model_number", f"{field_name} 里有一句报了数字，没有写入：{text}")
                 )
                 continue
+            if memory and empty_talk(text):
+                changes.append(
+                    Change(
+                        "empty_talk",
+                        f"{field_name} 里有一句是“这次看不出来”这类空话，没有写入：{text}",
+                    )
+                )
+                continue
             kept.append(value.strip() if isinstance(value, str) else value)
         return kept
 
+    notes = clean(
+        [item for item in proposal.memory_notes if isinstance(item, SummaryNote)],
+        "长期观察",
+        memory=True,
+    )
     kept_notes = []
-    stray_kp = False
-    for note in clean(
-        [item for item in proposal.memory_notes if isinstance(item, SummaryNote)], "长期观察"
-    ):
-        if note.kp_id and note.kp_id not in kp_ids:
-            stray_kp = True
-            note = note.model_copy(update={"kp_id": ""})
-        kept_notes.append(note)
-    if stray_kp:
-        changes.append(Change("unknown_kp", "长期观察里填了不在清单里的知识点编号，已当作整体观察"))
-    notes = {
+    dropped = False  # 指的编号里有不在给他看过的那几条里的
+    tidied = False  # 挂的知识点理顺了：老写法另填的那个并进来，重复的去掉，最多三个
+    for note in notes:
+        # 一条观察可以挂在几个知识点上（组合题、先修关联的题），最多三个；老写法只有一个 kp_id。
+        mine = list(dict.fromkeys(kp_id for kp_id in (*note.kp_ids, note.kp_id) if kp_id))[:3]
+        same = list(dict.fromkeys(number for number in note.same_as if number in shown))
+        # 老写法只填了 kp_id 的，和填进 kp_ids 是一个意思：不用改的原样留着，不算改写。
+        had = list(note.kp_ids) or ([note.kp_id] if note.kp_id else [])
+        if (mine, same) == (had, note.same_as):
+            kept_notes.append(note)
+            continue
+        dropped = dropped or same != list(note.same_as)
+        tidied = tidied or mine != had
+        kept_notes.append(note.model_copy(update={"kp_ids": mine, "same_as": same}))
+    # 两件事分开说：日志里的原因要和实际改的对得上。
+    if dropped:
+        changes.append(Change("not_known", "长期观察里指的编号不在“已经知道的”那几条里，已去掉"))
+    if tidied:
+        changes.append(
+            Change("tidied_kps", "长期观察里挂的知识点理顺了：老写法另填的那个并了进来，重复的去掉")
+        )
+    resolved = list(
+        dict.fromkeys(number for number in proposal.resolved_memory_ids if number in shown)
+    )
+    if resolved != proposal.resolved_memory_ids:
+        changes.append(Change("not_known", "要收起的旧记录里有不是给他看过的，已忽略"))
+    notes_out = {
         "errors": kept_errors,
         "what_practised": clean(proposal.what_practised, "练习内容"),
-        "effective_explanations": clean(proposal.effective_explanations, "有效讲法"),
+        "effective_explanations": clean(proposal.effective_explanations, "有效讲法", memory=True),
         "memory_notes": kept_notes,
+        "resolved_memory_ids": resolved,
         "student_mood": " ".join(clean([proposal.student_mood], "状态")),
         "next_suggestion": " ".join(clean([proposal.next_suggestion], "下次建议")),
     }
-    if all(getattr(proposal, name) == value for name, value in notes.items()):
+    if all(getattr(proposal, name) == value for name, value in notes_out.items()):
         return proposal, changes
-    return proposal.model_copy(update=notes), changes
+    return proposal.model_copy(update=notes_out), changes
 
 
 # ---------- 试卷 ----------
@@ -726,7 +796,7 @@ def check_consolidation(
     """记忆管理员一周一次的巩固。
 
     一条结论只能从还没合并的观察里来：sources 只认清单里的编号，一条都对不上就不写。
-    能收回的旧结论只能是这个学生自己的。知识点编号不在清单里的，当作关于学生整体的。
+    能收回的旧结论只能是这个学生自己的。知识点编号不在清单里的不挂。
     评判学生的句子和模型报的数字不写进记忆。
     """
     changes: list[Change] = []
@@ -746,13 +816,15 @@ def check_consolidation(
             changes.append(Change("no_source", f"这条结论在观察里找不到依据，没有写入：{text}"))
             same = False
             continue
-        kp_id = merge.kp_id if merge.kp_id in kp_ids else ""
-        if kp_id != merge.kp_id:
-            changes.append(
-                Change("unknown_kp", "结论里填了不在清单里的知识点编号，已当作关于学生整体")
+        # 一条结论可以挂在几个知识点上（组合题、先修关联的题）：清单里的编号才认，最多三个。
+        mine = list(dict.fromkeys(kp_id for kp_id in (*merge.kp_ids, merge.kp_id) if kp_id))[:3]
+        kept_kps = [kp_id for kp_id in mine if kp_id in kp_ids]
+        if kept_kps != mine:
+            changes.append(Change("unknown_kp", "结论里填了不在清单里的知识点编号，那几个没有挂上"))
+        if (text, used, kept_kps) != (merge.text, merge.sources, merge.kp_ids):
+            merge = merge.model_copy(
+                update={"text": text, "sources": used, "kp_ids": kept_kps, "kp_id": ""}
             )
-        if (text, used, kp_id) != (merge.text, merge.sources, merge.kp_id):
-            merge = merge.model_copy(update={"text": text, "sources": used, "kp_id": kp_id})
             same = False
         kept.append(merge)
     gone = list(dict.fromkeys(number for number in proposal.settled if number in settled))
@@ -976,3 +1048,104 @@ def check_explore_note(proposal: ExploreNote) -> tuple[ExploreNote, list[Change]
         )
         summary = "聊了聊他提出的这个问题。"
     return ExploreNote(summary=summary, interests=interests), changes
+
+
+# ---------- 兜底 ----------
+# 兜底：每个角色拿不到模型结果时，确定要顶上去的东西。全是写死的，不靠模型。
+# 兜底不是"假装成功"。每一样都带着明确的失败标记，让流程知道该转人工、该作废，还是该跳过。
+
+COACH_FALLBACK_REPLY = "我这边卡了一下。你先按自己的思路往下做一步，做完告诉我。"
+READ_FAILED = "模型没能读出这张图"
+GRADE_FAILED = "模型没能完成批改"
+VERIFY_FAILED = "验题员没能解出这道题"
+# 出题员连着失败两次后对学生说的话。没有哪道题能适合所有知识点，所以不硬塞。
+SETTER_GAVE_UP = "我一时想不出合适的题。你可以拍一道自己想练的题，我们来练它。"
+
+
+def coach_fallback() -> Fallback[CoachTurn]:
+    """教练没回话：用一句固定的鼓励顶上，下一步仍然是继续当前题目。"""
+    return Fallback(
+        CoachTurn(
+            reply=COACH_FALLBACK_REPLY,
+            next_action=CoachAction.CONTINUE_PROBLEM,
+            reason="模型没有回话，用固定的话顶上",
+        ),
+        "教练没有回话",
+    )
+
+
+# 下一步的说法是流程里的叫法，换成教练的决定。
+_DEFAULT_ACTIONS = {
+    "step_up": CoachAction.NEXT_PROBLEM,
+    "next_problem": CoachAction.NEXT_PROBLEM,
+    "give_hint": CoachAction.GIVE_HINT,
+}
+
+
+def salvage_reply(failure: Exception, *, default_next: str) -> CoachTurn | None:
+    """教练没写成 JSON，但好好说了一段话：话照用，下一步用代码给的默认决定。
+
+    下一步本来就该由代码定，所以丢不了什么。回的是空话、或者回的是一段写坏的 JSON，就不救：
+    那种话不能直接给孩子看。
+    """
+    if not isinstance(failure, StructuredOutputError):
+        return None
+    words = failure.raw.strip()
+    if not words or len(words) > 400 or words.startswith(("{", "[", "```")):
+        return None
+    return CoachTurn(
+        reply=words,
+        next_action=_DEFAULT_ACTIONS.get(default_next, CoachAction.CONTINUE_PROBLEM),
+        reason="模型没有写成 JSON，只说了话；下一步用了系统的默认决定",
+    )
+
+
+def work_reading_fallback() -> Fallback[TranscribedWork]:
+    """没读出手写作答：一行都不给，标上看不清，由流程请学生自己检查或打字。"""
+    return Fallback(TranscribedWork(lines=[], unclear=[READ_FAILED]), READ_FAILED)
+
+
+def question_reading_fallback() -> Fallback[TranscribedQuestion]:
+    """没读出题目：题干留空，由流程请学生打字或换一张照片。"""
+    return Fallback(TranscribedQuestion(stem="", unclear=[READ_FAILED]), READ_FAILED)
+
+
+def paper_reading_fallback() -> Fallback[PaperPage]:
+    """没读出这一页试卷：一道题都不给，标上看不清。整份卷子一题都没读出来时，流程请家长换照片或重读。"""
+    return Fallback(PaperPage(questions=[], unclear=[READ_FAILED]), READ_FAILED)
+
+
+def tagging_fallback(tier: int) -> Fallback[QuestionTag]:
+    """没标出知识点：留空、把握为 0，流程会把它记成"待补"。档位用代码按学生定的那个。"""
+    return Fallback(
+        QuestionTag(kp_ids=[], difficulty_tier=tier, question_type="解答题", confidence=0.0),
+        "模型没有标出知识点，留空待补",
+    )
+
+
+def grading_fallback() -> Fallback[GradingResult]:
+    """没能批改：一个步骤都不给。批改把关看到空步骤会转人工，不会把"没批"当成"做错"。"""
+    return Fallback(
+        GradingResult(final_correct=False, first_error_step=None, error_type="other", steps=[]),
+        GRADE_FAILED,
+    )
+
+
+def verification_fallback() -> Fallback[Verification]:
+    """验题员没解出来：按不合格处理，这道题作废。宁可不出，也不出没验过的题。"""
+    return Fallback(Verification(verdict="fail", reasons=[VERIFY_FAILED]), VERIFY_FAILED)
+
+
+def summary_fallback(
+    *, what_practised: Sequence[str], errors: Sequence[tuple[str, str]] = ()
+) -> Fallback[SessionSummary]:
+    """记忆管理员没写小结：用代码已经记下的事实拼一份，不加任何推测。
+
+    errors 是 (知识点编号, 错因编号)。这里出现的全部是流程里真实发生过的。
+    """
+    summary = SessionSummary(
+        what_practised=list(what_practised),
+        errors=[SummaryError(kp_id=kp_id, error_type=error_type) for kp_id, error_type in errors],
+        next_suggestion="这次的小结没能写成。",
+    )
+    return Fallback(summary, "记忆管理员没有写小结，用代码记下的事实顶上")

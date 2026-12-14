@@ -1,0 +1,19 @@
+subject: english
+stage: 中考
+basis: "按历年上海中考英语卷的常见排法整理的，不是统计；哪一年会有出入，以题库里的真题为准。"
+sections:
+  - section: "Listening"
+    first: 1
+    last: 4
+    topics: ["话题词汇", "语篇阅读"]
+    how: "四节：看图听句子、听对话选答案、听短文判断、听对话填词。材料印在参考答案里，家长照着读两遍。"
+  - section: "Grammar"
+    first: 1
+    last: 18
+    topics: ["语法", "话题词汇", "语篇阅读"]
+    how: "单项选择 15 题，其余是语法和词汇题：词形转换、改写句子。"
+  - section: "Reading"
+    first: 1
+    last: 5
+    topics: ["语篇阅读", "语篇阅读", "写作"]
+    how: "阅读两篇、完形或者六选四，最后一道是写作（不少于 60 词）。"

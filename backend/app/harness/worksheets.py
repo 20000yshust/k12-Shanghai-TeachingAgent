@@ -25,9 +25,9 @@ from app.db.models import (
     Worksheet,
     WorksheetItem,
 )
-from app.harness import bank, mistakes, pipelines, progress, qtypes, student_model
+from app.harness import bank, combos, mistakes, pipelines, progress, qtypes, student_model
 from app.harness import subjects as subject_book
-from app.harness.runtime import Runtime
+from app.harness.invoke import Runtime
 from app.kb import store as kb
 from app.llm.usage import utcnow
 from app.packs import load_subject_pack
@@ -36,17 +36,27 @@ from app.schemas import iso_z
 DRAFTING, READY, INTERRUPTED = "drafting", "ready", "interrupted"
 PENDING, OK, FAILED = "pending", "ok", "failed"
 NOW, UP = "now", "up"
-PARALLEL = 3  # 同时出几道：模型接口等得起，一道一道出太慢
-ROUNDS = 2  # 打回两回就跳过这一道，卷子上写明没出出来
+# 同时出几道。接口的并发上限很高（出题用的 deepseek-flash 每个账号 2500 路），
+# 一张卷子几十道就一起出；每道只出一份，并发不额外花 token。
+# 等模型的那一段谁也不占数据库连接（见 Maker._one）：多张卷子一起出，连接池也够别的请求用。
+PARALLEL = 32
+ROUNDS = 2  # 打回两回就跳过这一道，卷面上写明没出出来
+HARD_ROUNDS = 3  # 模拟卷的压轴题（第 5 档）：难出对，多给一回
+# 练习卷表里“档位怎么定的”那一栏记上它：这是一场模拟考试的卷子，
+# 不在练习卷的列表里（见 harness/mocks.py）。
+MOCK = "mock"
 PER_KP_MOST = 3  # 每个知识点最多出几道
 KPS_MOST = 15  # 一张卷子最多针对几个知识点
-WEAK_DEFAULT = 6  # 页面上默认先勾上几个
 TITLE = "薄弱点练习卷：{names}"
 TITLE_TYPES = "{subject}{stage}题型练习卷：{names}"
 TITLE_MOST = 3  # 标题里最多写几个知识点，多了写“等 N 个”
 ORIGIN = "家长出题"
 # 路线上这几种状态算薄弱点，数字小的先练。
 RANK = {"weak": 0, "working": 1, "gap": 2}
+COMBO = "combo"  # 组合题的记号，记在题型那一栏；串的几个知识点用 + 连着记在 kp_id 里
+COMBO_SIZES = (2, 3)  # 组合题几个知识点一组
+COMBO_MOST = 6  # 一张卷子最多出几道组合题
+COMBO_ROUNDS = 3  # 组合题最多出几回才放弃：要把几个知识点都串进去，比单题难出对，多给一回
 
 log = logging.getLogger(__name__)
 
@@ -160,7 +170,8 @@ def plan_tier(db: Session, student: Student, kp_id: str, subject: str, mode: str
     if mode in (NOW, UP):
         now = student_model.tier_for(db, student_id=student.id, kp_id=kp_id, tier_cap=top)
         return min(now + 1, top) if mode == UP else now
-    return min(top, max(1, int(mode)))
+    # 模拟卷的档位那一栏记的不是档位（见 harness/mocks.py）：没排到题的知识点按起步档说。
+    return min(top, max(1, int(mode))) if mode.isdigit() else student_model.START_TIER
 
 
 def _tier_modes(subject: str) -> list[str]:
@@ -231,6 +242,49 @@ def _plan(
     return [row[1] for row in sorted(rows, key=lambda row: row[0])]
 
 
+def combo_groups(picked: Sequence[str], size: int, count: int) -> list[tuple[str, ...]]:
+    """组合题怎么分组：把挑的知识点挨着串，一道比一道往后挪一个，挪到头再转回来。
+
+    挑了 A、B、C、D，两个一组、出三道：A+B、B+C、C+D。每个知识点都进过组合题。
+    """
+    if not picked:
+        return []
+    return [
+        tuple(picked[(start + at) % len(picked)] for at in range(size)) for start in range(count)
+    ]
+
+
+def _combo_of(item: WorksheetItem) -> list[str]:
+    """这一道组合题串的是哪几个知识点。不是组合题，返回空。"""
+    return item.kp_id.split("+") if item.qtype == COMBO and item.kp_id else []
+
+
+def _plan_with_ids(
+    picked: Sequence[str],
+    names: Sequence[str],
+    per_kp: int,
+    wanted: Sequence[tuple[qtypes.QType, int]],
+) -> list[tuple[qtypes.QType | None, str]]:
+    """和 _plan 相同排序，但直接返回对应的 kp_id，避免同名知识点按名称反查错位。"""
+    singles = [item for item, _ in wanted if item.single]
+    order = {item.code: at for at, (item, _) in enumerate(wanted)}
+    rows: list[tuple[tuple[int, int, int, int], tuple[qtypes.QType | None, str]]] = []
+    for at, (item, count) in enumerate(wanted):
+        for serial in range(count if item.group else 0):
+            kp_id = picked[serial % len(picked)] if picked else ""
+            rows.append(((at, 0, serial, 0), (item, kp_id)))
+    for round_ in range(per_kp if singles or not wanted else 0):
+        for at, (kp_id, name) in enumerate(zip(picked, names, strict=True)):
+            item = qtypes.pick(singles, name, round_, at) if singles else None
+            rows.append(
+                (
+                    (order.get(item.code if item is not None else "", len(wanted)), 1, round_, at),
+                    (item, kp_id),
+                )
+            )
+    return [row[1] for row in sorted(rows, key=lambda row: row[0])]
+
+
 def create(
     db: Session,
     student: Student,
@@ -240,10 +294,13 @@ def create(
     per_kp: int,
     tier_mode: str,
     qtype_counts: dict[str, int] | None = None,
+    combo_size: int = 0,
+    combo_count: int = 0,
 ) -> Worksheet:
     """开一张练习卷：针对这几个知识点，每个出几道，照勾的题型出。题目后台出，见 Maker。
 
     qtype_counts 是勾上的题型和各出几道（{"reading": 2}）。一种都没勾，就照老样子出解答题。
+    combo_size 是组合题几个知识点一组（0 是不出组合题），combo_count 是出几道。组合题排在卷子最后。
     """
     picked = list(dict.fromkeys(kp_ids))
     stage = qtypes.stage_of(student.grade)
@@ -260,6 +317,15 @@ def create(
         raise SheetError("档位没选对")
     if not 1 <= per_kp <= PER_KP_MOST:
         raise SheetError(f"每个知识点出 1 到 {PER_KP_MOST} 道")
+    if combo_size not in (0, *COMBO_SIZES):
+        raise SheetError("组合题只能是两个一组，或者三个一组")
+    if not combo_size:
+        if combo_count:
+            raise SheetError("出组合题要先选几个知识点一组")
+    elif not 1 <= combo_count <= COMBO_MOST:
+        raise SheetError(f"组合题出 1 到 {COMBO_MOST} 道")
+    elif len(picked) < combo_size:
+        raise SheetError(f"组合题每组要 {combo_size} 个知识点，先多勾几个")
     names = [kb.kp_name(db, kp_id) for kp_id in picked]
     sheet = Worksheet(
         student_id=student.id,
@@ -272,8 +338,9 @@ def create(
     db.add(sheet)
     db.flush()
     # 一轮一轮地排：先给每个知识点各出一道，再出第二道。出到一半停下来，每个知识点也都有题。
-    for at, (item, name) in enumerate(_plan(names, per_kp, wanted), 1):
-        kp_id = picked[names.index(name)] if name else ""
+    at = 0
+    for item, kp_id in _plan_with_ids(picked, names, per_kp, wanted):
+        at += 1
         db.add(
             WorksheetItem(
                 student_id=student.id,
@@ -282,6 +349,19 @@ def create(
                 kp_id=kp_id,
                 qtype=item.code if item is not None else "",
                 tier=plan_tier(db, student, kp_id, subject, tier_mode),
+            )
+        )
+    # 组合题排在最后：单个知识点的题先做扎实，再做串起来的。档位跟这几个里排得最低的那一个走。
+    for group in combo_groups(picked, combo_size, combo_count):
+        at += 1
+        db.add(
+            WorksheetItem(
+                student_id=student.id,
+                worksheet_id=sheet.id,
+                at=at,
+                kp_id="+".join(group),
+                qtype=COMBO,
+                tier=min(plan_tier(db, student, kp_id, subject, tier_mode) for kp_id in group),
             )
         )
     db.commit()
@@ -338,7 +418,7 @@ def view(db: Session, sheet: Worksheet) -> dict:
         ).all()
     }
     picked = _picked(db, sheet, items)
-    tiers = {item.kp_id: item.tier for item in items if item.kp_id}
+    tiers = {item.kp_id: item.tier for item in items if item.kp_id and item.qtype != COMBO}
     kps = [
         {
             "kp_id": kp_id,
@@ -351,22 +431,28 @@ def view(db: Session, sheet: Worksheet) -> dict:
     sections: dict[str, dict] = {}
     rows = []
     for item in items:
-        spec = _spec(item.qtype, sheet.subject, stage)
+        group = _combo_of(item)
+        spec = None if group else _spec(item.qtype, sheet.subject, stage)
         tied = spec is None or spec.single
         work, lines = qtypes.work_of(spec)
+        if group:
+            sections.setdefault(COMBO, {"code": COMBO, "name": "组合题", "numbers": []})
+            sections[COMBO]["numbers"].append(item.at)
         if spec is not None:
             sections.setdefault(spec.code, {"code": spec.code, "name": spec.name, "numbers": []})
             sections[spec.code]["numbers"].append(item.at)
         rows.append(
             {
                 "at": item.at,
-                "kp_id": item.kp_id if tied else "",
-                "kp_name": kb.kp_name(db, item.kp_id) if tied else "",
+                "kp_id": item.kp_id if tied and not group else "",
+                "kp_name": kb.kp_name(db, item.kp_id) if tied and not group else "",
+                # 组合题串的是哪几个知识点；别的题是空的。
+                "combo": combos.names(db, group),
                 "focus": kb.kp_name(db, item.kp_id) if not tied and item.kp_id else "",
                 "tier": item.tier,
                 "tier_word": pack.tier_name(item.tier),
-                "qtype": spec.code if spec is not None else "",
-                "qtype_name": spec.name if spec is not None else "",
+                "qtype": spec.code if spec is not None else (COMBO if group else ""),
+                "qtype_name": spec.name if spec is not None else ("组合题" if group else ""),
                 "work": work,
                 "lines": lines,
                 "status": item.status,
@@ -406,12 +492,20 @@ def remove(db: Session, sheet: Worksheet) -> None:
 
 
 def _from_bank(
-    db: Session, sheet: Worksheet, kp_id: str | None, tier: int, names: set[str] | None
+    db: Session,
+    sheet: Worksheet,
+    kp_id: str | None,
+    tier: int,
+    names: set[str] | None,
+    combo: Sequence[str] = (),
 ) -> Question | None:
     """题库里先找一道：他没见过、以前的练习卷上也没用过。找不到才请出题员出。
 
-    kp_id 给了，只用只挂这一个知识点的题。names 给了，只找这种题型的题（练习卷上勾了题型的）；
+    kp_id 给了，只用只挂这一个知识点的题；combo 给了，找正好串的也是这几个知识点的组合题。
+    names 给了，只找这种题型的题（练习卷上勾了题型的）；
     成套的题型不绑知识点，只看题型。都没给的是没勾题型的老卷子，什么题型都行。
+    只在这一科的题里找：语文和英语都有“作文”，物理和化学都有“实验题”“综合题”，
+    只看题型的话，语文卷的作文位上会放上一篇英语作文（用示范题整套走的时候试出来的）。
     只用教练出的题：卷子上录进来的题他在卷面上已经做过一遍了。
     """
     used = set(
@@ -433,6 +527,7 @@ def _from_bank(
         .where(
             Question.status == "active",
             Question.source == "coach",
+            Question.subject == sheet.subject,
             Question.difficulty_tier == tier,
             bank.visible(sheet.student_id),
             *([Question.question_type.in_(names)] if names is not None else []),
@@ -445,20 +540,25 @@ def _from_bank(
             for question in candidates
             if question.id not in seen
             and question.id not in used
-            and (kp_id is None or list(question.kp_ids) == [kp_id])
+            and (
+                set(question.kp_ids) == set(combo)
+                if combo
+                else (kp_id is None or list(question.kp_ids) == [kp_id])
+            )
         ),
         None,
     )
 
 
 def _used_stems(db: Session, sheet: Worksheet, name: str) -> list[str]:
-    """这个孩子以前的练习卷上，同一种题型出过什么题：出一模一样的没有意义。"""
+    """这个孩子以前的练习卷上，这一科同一种题型出过什么题：出一模一样的没有意义。"""
     rows = db.scalars(
         select(Question.stem)
         .join(WorksheetItem, WorksheetItem.question_id == Question.id)
         .join(Worksheet, Worksheet.id == WorksheetItem.worksheet_id)
         .where(
             Worksheet.student_id == sheet.student_id,
+            Worksheet.subject == sheet.subject,
             Worksheet.id != sheet.id,
             Question.question_type == name,
         )
@@ -468,14 +568,26 @@ def _used_stems(db: Session, sheet: Worksheet, name: str) -> list[str]:
     return [row[:300] for row in rows]
 
 
+def _brief(db: Session, sheet: Worksheet, at: int) -> str:
+    """模拟卷上这一道题的补充要求（见 harness/mocks.py 的 blueprint）：这一组出几道小题。
+
+    别的卷子没有。
+    """
+    if sheet.tier_mode != MOCK:
+        return ""
+    from app.harness import mocks  # 这里才导入：mocks 要用这一段出题，互相引用。
+
+    return mocks.brief_of(db, sheet.id, at)
+
+
 def _form(
-    db: Session, sheet: Worksheet, item: WorksheetItem, spec: qtypes.QType | None
+    db: Session, sheet: Worksheet, item: WorksheetItem, spec: qtypes.QType | None, brief: str = ""
 ) -> qtypes.Form | None:
     """这一道题按什么题型出、围绕什么选材。没勾题型的老卷子没有。"""
     if spec is None:
         return None
     if spec.single:
-        return qtypes.Form(spec)
+        return qtypes.Form(spec, brief=brief)
     items = items_of(db, sheet.id)
     same = [row for row in items if row.qtype == spec.code]
     return qtypes.Form(
@@ -484,12 +596,22 @@ def _form(
         pool=[kb.kp_name(db, kp_id) for kp_id in _picked(db, sheet, items)],
         serial=next(at for at, row in enumerate(same, 1) if row.id == item.id),
         of=len(same),
+        brief=brief,
     )
 
 
 @dataclass(frozen=True)
+class _Looked:
+    """先去题库找了一遍的结果：找到了是那道题（没进这一道的会话，落库的时候按编号再拿一行），
+    没找到是一张开好的出题定单。"""
+
+    question: Question | None
+    order: pipelines.DraftOrder | None
+
+
+@dataclass(frozen=True)
 class _StandIn:
-    """出题和验题要的“这次练习”。练习卷不是练习：拿它顶上，出题只知道是哪个孩子的、哪一科的。"""
+    """开定单要的“这次练习”。练习卷不是练习：拿它顶上，定单上只落哪个孩子的、哪一科的。"""
 
     id: int
     subject: str
@@ -580,46 +702,90 @@ class Maker:
             db.commit()
 
     async def _one(self, runtime: Runtime, sheet_id: int, item_id: int) -> None:
-        """出一道：题库里先找，没有就请出题员出、验题员验。"""
+        """出一道：题库里先找，没有就请出题员出、验题员验。
+
+        分三段，各用各的短会话：先查（题库里有没有现成的，没有就把出题要的材料一次查好），
+        再等模型（这几十秒不碰数据库），最后落库。几十道一起出、几张卷子同时出，连接池也不会被
+        等模型的那些借光（见 pipelines.DraftOrder）。
+        """
         with runtime.db() as db:
-            item = db.get(WorksheetItem, item_id)
-            sheet = db.get(Worksheet, sheet_id)
-            if item is None or sheet is None:
-                return
-            student = db.get(Student, sheet.student_id)
-            assert student is not None
-            spec = _spec(item.qtype, sheet.subject, qtypes.stage_of(student.grade))
-            # 单题围着知识点出；成套的题型（阅读、作文）不绑知识点，只把挑的薄弱点当选材范围。
-            tied = spec is None or spec.single
-            names = None
-            if spec is not None:
-                # 练习里出的解答题有写成“证明题”的，也算解答题。
-                names = {spec.name, *(("证明题",) if spec.code == "solve" else ())}
-            question = _from_bank(db, sheet, item.kp_id if tied else None, item.tier, names)
-            note = ""
-            if question is None:
-                form = _form(db, sheet, item, spec)
-                question, note = await pipelines.draft_and_verify(
-                    runtime,
-                    db,
-                    practice=_StandIn(sheet.id, sheet.subject, sheet.student_id),  # type: ignore[arg-type]
-                    kp_ids=[item.kp_id] if tied else [],
-                    tier=item.tier,
-                    grade=student.grade,
-                    rounds=ROUNDS,
-                    seen=_used_stems(db, sheet, spec.name) if spec is not None else None,
-                    origin=ORIGIN,
-                    standalone=True,
-                    stretch=True,
-                    form=form,
-                )
-            if question is None:
-                item.status, item.note = FAILED, note or "没出出来"
-            else:
-                question.times_used += 1
-                question.last_used_at = utcnow()
-                item.status, item.question_id = OK, question.id
+            looked = self._look_up(db, sheet_id, item_id)
+        if looked is None:
+            return
+        question, note = looked.question, ""
+        if question is None and looked.order is not None:
+            question, note = await pipelines.draft_and_verify(runtime, looked.order)
+        with runtime.db() as db:
+            self._settle(db, item_id, question, note)
+
+    def _look_up(self, db: Session, sheet_id: int, item_id: int) -> _Looked | None:
+        """先查一遍。题库里有他没见过的现成题就拿那道；没有，开一张出题的定单。"""
+        item = db.get(WorksheetItem, item_id)
+        sheet = db.get(Worksheet, sheet_id)
+        if item is None or sheet is None:
+            return None
+        student = db.get(Student, sheet.student_id)
+        assert student is not None
+        group = _combo_of(item)
+        spec = None if group else _spec(item.qtype, sheet.subject, qtypes.stage_of(student.grade))
+        # 单题围着知识点出；成套的题型（阅读、作文）不绑知识点，只把挑的薄弱点当选材范围。
+        tied = spec is None or spec.single
+        names = None
+        if spec is not None:
+            # 练习里出的解答题有写成“证明题”的，也算解答题。
+            names = {spec.name, *(("证明题",) if spec.code == "solve" else ())}
+        question = (
+            _from_bank(db, sheet, None, item.tier, None, combo=group)
+            if group
+            else _from_bank(db, sheet, item.kp_id if tied else None, item.tier, names)
+        )
+        if question is not None:
+            return _Looked(question, None)
+        form = None if group else _form(db, sheet, item, spec, brief=_brief(db, sheet, item.at))
+        # 组合题照练习里的规矩出：出题员把这几个串在一道题里；验题员独立做完，
+        # 报出哪几个非用不可，少了一个就不收（见 pipelines.draft_and_verify）。
+        return _Looked(
+            None,
+            pipelines.draft_order(
+                db,
+                practice=_StandIn(sheet.id, sheet.subject, sheet.student_id),  # type: ignore[arg-type]
+                kp_ids=group or ([item.kp_id] if tied else []),
+                tier=item.tier,
+                grade=student.grade,
+                rounds=(
+                    COMBO_ROUNDS
+                    if group
+                    else HARD_ROUNDS
+                    if sheet.tier_mode == MOCK and item.tier >= 5
+                    else ROUNDS
+                ),
+                seen=_used_stems(db, sheet, spec.name) if spec is not None else None,
+                origin=ORIGIN,
+                standalone=True,
+                stretch=True,
+                form=form,
+                combination=bool(group),
+            ),
+        )
+
+    def _settle(self, db: Session, item_id: int, question: Question | None, note: str) -> None:
+        """落库：出出来的先存进题库，再记到这一道上；没出出来的记下原因。"""
+        item = db.get(WorksheetItem, item_id)
+        if item is None:
+            return
+        if question is None:
+            item.status, item.note = FAILED, note or "没出出来"
             db.commit()
+            return
+        if question.id is None:
+            question = pipelines.keep(db, question)
+        # 题库里原有的那道是先查的时候在另一个会话里拿的：按编号重新拿一行来改。
+        found = db.get(Question, question.id)
+        assert found is not None
+        found.times_used += 1
+        found.last_used_at = utcnow()
+        item.status, item.question_id = OK, found.id
+        db.commit()
 
 
 def resume(db: Session, sheet: Worksheet) -> bool:
@@ -639,7 +805,8 @@ def sheet_ids_of(db: Session, student_id: int) -> list[Worksheet]:
     return list(
         db.scalars(
             select(Worksheet)
-            .where(Worksheet.student_id == student_id)
+            # 模拟考试的卷子不在练习卷的列表里，它有自己的一页（见 harness/mocks.py）。
+            .where(Worksheet.student_id == student_id, Worksheet.tier_mode != MOCK)
             .order_by(Worksheet.id.desc())
         ).all()
     )

@@ -14,14 +14,25 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db.models import KnowledgePoint, Student
+from app.files import files_in
 from app.kb import loader
 from app.kb import store as kb
 from app.packs import SubjectPack, list_subject_packs, load_subject_pack
 
 log = logging.getLogger(__name__)
 
-# 排序用：语数英在前，理化在后。
-DEFAULT_ORDER = ("math", "chinese", "english", "physics", "chemistry")
+# 排序用：语数英在前，理化在后，再是生地史政。
+DEFAULT_ORDER = (
+    "math",
+    "chinese",
+    "english",
+    "physics",
+    "chemistry",
+    "biology",
+    "geography",
+    "history",
+    "politics",
+)
 
 
 def known() -> list[str]:
@@ -64,7 +75,7 @@ def grades(db: Session) -> dict[str, set[int]]:
 @functools.cache
 def _first_in(path: Path) -> int | None:
     """一个学科目录里数据文件的第一个年级。按目录记下来，不用每次都读文件。"""
-    files = sorted(path.glob("*.yaml")) if path.is_dir() else []
+    files = files_in(path, "*.yaml")
     if not files:
         return None
     try:

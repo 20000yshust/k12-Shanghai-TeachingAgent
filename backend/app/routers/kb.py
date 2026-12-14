@@ -5,8 +5,8 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.container import get_db
 from app.db.models import KnowledgePoint, KpGradeRequirement, KpPrerequisite
-from app.deps import get_db
 from app.grades import grade_label
 from app.kb import loader
 from app.kb.store import by_textbook, chapter_name

@@ -139,7 +139,11 @@ export default function PromotionSheet({
           </li>
           <li>
             这一周的计划重新出了草案，定了才算数。{" "}
-            <button type="button" className="link" onClick={() => go("/week")}>
+            <button
+              type="button"
+              className="link"
+              onClick={() => go("/today?tab=week")}
+            >
               去周计划
             </button>
           </li>
@@ -187,9 +191,9 @@ export default function PromotionSheet({
           <p>
             <strong>学段</strong>从“{from.name}”换成“{to.name}”
             {from.daily_limit !== to.daily_limit &&
-              `，一天最多从 ${minutes(from.daily_limit)}变成${minutes(to.daily_limit)}`}
+              `，一天排的量从 ${minutes(from.daily_limit)}变成${minutes(to.daily_limit)}`}
             {from.session_max !== to.session_max &&
-              `，一次练习最长从 ${minutes(from.session_max)}变成${minutes(to.session_max)}`}
+              `，一次练习从 ${minutes(from.session_max)}变成${minutes(to.session_max)}`}
             。孩子自己练的时候会看到这些变化。
           </p>
 

@@ -18,12 +18,14 @@ from app.db.models import (
     Report,
     SessionStatus,
     Student,
+    StudentKpState,
     StudyProgress,
     WeeklyPlan,
     WeeklyPlanStatus,
 )
-from app.harness import mistakes, planning, progress, selection
+from app.harness import mistakes, planning, progress
 from app.harness.store import create_session
+from app.kb import loader
 from tests.test_api_practice import App
 from tests.test_engine import CORRECT, DRAFT, HELLO, NEXT, SUMMARY, VERIFY, Rig
 from tests.test_reviews import (
@@ -317,12 +319,11 @@ def test_time_is_counted_by_local_day_and_only_ended_sessions(container, house):
         student = db.get(Student, house)
         assert planning.daily_limit(student) == 30 * 60
         assert planning.used_on(db, student, dates.today()) == 25 * 60
-        assert planning.daily_left(db, student) == 5 * 60
         student.daily_limit_minutes = 25
-        assert planning.daily_left(db, student) == 0
+        assert planning.daily_limit(student) == 25 * 60  # 档案上设了就按它
 
 
-def test_a_confirmed_week_decides_what_the_day_plan_says(container, house):
+def test_a_confirmed_week_decides_what_the_day_plan_says(saturday, container, house):
     today = dates.today()
     tomorrow = dates.add_days(today, 1)
     with container.db.session() as db:
@@ -395,6 +396,7 @@ def test_a_due_diagnosis_is_put_on_the_day_without_waiting_for_the_weekly_plan(c
 
 
 def test_a_diagnosis_the_confirmed_week_schedules_for_another_day_is_not_repeated_today(
+    saturday,
     container,
     house,
 ):
@@ -817,7 +819,7 @@ def test_a_day_full_of_reviews_has_no_room_and_a_practice_can_be_dropped(contain
         rule,
     )
     assert result.notes == ["去掉了周四的练分数运算", "去掉了周四的补漏诊断"]
-    assert result.refused == ["周五排不下：每天最多 30 分钟"] * 2
+    assert result.refused == ["周五排不下：一天只排 30 分钟"] * 2
     assert days_of(result.sessions) == [(FRI, "review", "")]
 
 
@@ -882,7 +884,7 @@ def test_every_recent_report_names_what_to_practise_first_and_the_newest_speaks_
             ]
         )
         db.commit()
-        focus = selection.focus_of_report(db, db.get(Student, house), subject="math")
+        focus = planning.focus_of_report(db, db.get(Student, house), subject="math")
         # 周报更新：它说的在前；起点报告点过、周报没再点的 A1 还在；稳了的不点名。
         assert focus == [
             (A2, "上一份周报说这里还不稳"),
@@ -890,7 +892,7 @@ def test_every_recent_report_names_what_to_practise_first_and_the_newest_speaks_
         ]
         # A1 后来连着做对两回：两份报告都不再点它。
         practice(db, house, A1, [1.0, 1.0])
-        assert selection.focus_of_report(db, db.get(Student, house), subject="math") == focus[:1]
+        assert planning.focus_of_report(db, db.get(Student, house), subject="math") == focus[:1]
 
 
 # ---------- 成长路线图 ----------
@@ -957,3 +959,106 @@ def test_the_roadmap_marks_how_far_each_topic_has_got(container, house):
         "没说过讲到哪",
     )
     assert unsure["counts"] == {"working": 1, "weak": 1, "solid": 1, "unknown": 1}
+
+
+# ---------- 从这个知识点往下走 ----------
+
+
+def tried(db, student_id: int, kp_id: str, *, times: int, right: int) -> None:
+    db.add(
+        StudentKpState(student_id=student_id, kp_id=kp_id, attempts=times, correct=right, streak=0)
+    )
+
+
+def test_from_a_point_the_child_fills_in_then_practises_then_moves_on(container, house):
+    """解题辅导问完一道题（或者练完一个知识点）：先补不稳的先修，把它练熟，再往后学。"""
+    with container.db.session() as db:
+        student = db.get(Student, house)
+        # 一元一次方程的应用要先会“整数和整除”，他练过，上次没能自己做出来。
+        db.add(KpPrerequisite(kp_id=A2, prerequisite_id=EARLIER))
+        tried(db, house, EARLIER, times=3, right=1)
+        # 比和比例要用到它。那一章学校还没讲到。
+        db.add(KpPrerequisite(kp_id=C1, prerequisite_id=A2))
+        db.commit()
+        steps = planning.after(db, student, [A2])
+    assert [(step["kind"], step["kp_id"], step["to"]) for step in steps] == [
+        ("first", EARLIER, "practice"),
+        ("practise", A2, "practice"),
+        ("later", C1, "map"),
+    ]
+    assert steps[0]["name"] == "整数和整除"
+    assert steps[0]["why"] == "做这类题要先会它；练过 3 次，上次没能自己做出来"
+    assert steps[1]["why"] == "这道题考的就是它。还没练过，做几道就熟了"
+    assert steps[2]["why"] == "往后学它，要用到现在这个知识点，学校还没讲到"
+
+
+def test_without_a_prerequisite_link_the_next_point_in_the_textbook_is_offered(container, house):
+    """一个知识点后面没有要用到它的（或者是这一章的最后一个）：接着学的，就是同一章里课本上紧接着的那一个。"""
+    with container.db.session() as db:
+        student = db.get(Student, house)
+        steps = planning.after(db, student, [A1])
+        last = planning.after(db, student, [A2])
+    assert [(step["kind"], step["kp_id"]) for step in steps] == [("practise", A1), ("later", A2)]
+    assert steps[1]["why"] == "课本上紧接着它"  # 第 1 章学过了，不用提醒
+    # 这一章最后一个知识点：后面没有了，只说练熟它。
+    assert [(step["kind"], step["kp_id"]) for step in last] == [("practise", A2)]
+
+
+def test_after_a_practice_a_steady_point_is_not_offered_again_and_later_grades_are_not_pushed(
+    container, house
+):
+    with container.db.session() as db:
+        student = db.get(Student, house)
+        tried(db, house, A1, times=4, right=4)
+        db.scalars(select(StudentKpState).where(StudentKpState.kp_id == A1)).one().tier = 4
+        # 八年级才学、要用到它的知识点：这个孩子才七年级，不往前推。
+        db.add(
+            KnowledgePoint(id="M8-0101", grade=8, name="二元一次方程组", chapter="八年级 第 1 章")
+        )
+        db.add(KpPrerequisite(kp_id="M8-0101", prerequisite_id=A1))
+        db.commit()
+        after_practice = planning.after(db, student, [A1], again=False)
+        after_help = planning.after(db, student, [A1])
+        nothing = planning.after(db, student, ["M9-9999"])
+    # 练完一次：练稳了的不再提，只剩课本上紧接着的那一个。
+    assert [(step["kind"], step["kp_id"]) for step in after_practice] == [("later", A2)]
+    # 解题辅导里一定提：他带着它的问题来的。练得怎么样照实说。
+    assert [(step["kind"], step["kp_id"]) for step in after_help] == [
+        ("practise", A1),
+        ("later", A2),
+    ]
+    assert (
+        after_help[0]["why"]
+        == "这道题考的就是它。练过 4 次，做对 4 次，现在从第 4 档练起，做几道就熟了"
+    )
+    assert all("M8-0101" != step["kp_id"] for step in after_practice + after_help)
+    assert nothing == []
+
+
+def test_from_a_physics_question_the_steps_use_its_own_knowledge_base(container):
+    """物理的知识库也录了先后关系：问完一道欧姆定律的题，先补不稳的串并联电路，接着学电阻的测量。"""
+    with container.db.session() as db:
+        loader.sync(db, loader.read_subject("physics"))
+        student = Student(name="陈舟", grade=9, selected_subjects=["physics"])
+        db.add(student)
+        db.flush()
+        tried(db, student.id, "P9-0205", times=3, right=1)
+        db.commit()
+        steps = planning.after(db, student, ["P9-0302"])
+        # 语文的字词积累后面谁也不用它：接着学的，就是同一单元里课本上紧接着的那一个。
+        loader.sync(db, loader.read_subject("chinese"))
+        words = planning.after(db, student, ["Y9-0101"])
+    assert [(step["kind"], step["kp_id"], step["to"]) for step in steps] == [
+        ("first", "P9-0205", "practice"),
+        ("practise", "P9-0302", "practice"),
+        ("later", "P9-0303", "map"),
+    ]
+    assert steps[0]["name"] == "串联电路和并联电路中电流、电压的特点"
+    assert steps[0]["why"] == "做这类题要先会它；练过 3 次，上次没能自己做出来"
+    assert steps[2]["name"] == "电阻的测量"
+    assert steps[2]["why"].startswith("往后学它，要用到现在这个知识点")
+    assert [(step["kind"], step["kp_id"]) for step in words] == [
+        ("practise", "Y9-0101"),
+        ("later", "Y9-0102"),
+    ]
+    assert words[1]["why"] == "课本上紧接着它"

@@ -621,3 +621,201 @@ def test_a_sheet_can_be_types_alone_and_silly_choices_are_refused(tmp_path):
         response = open_types(app, child["id"], "english", qtypes)
         assert (response.status_code, response.json()) == (422, {"detail": said}), qtypes
     app.close()
+
+
+# ---------- 组合题：几个知识点串成一道题，排在卷子最后 ----------
+
+
+def used(*names: str) -> str:
+    """验题员独立做完，报出这几个知识点都非用不可。答案和 DRAFT 的对得上。"""
+    return js(
+        {
+            "verdict": "pass",
+            "reasons": [],
+            "solution_steps": ["先用第一个知识点，再用第二个"],
+            "final_answer": "x=2",
+            "kp_used": list(names),
+        }
+    )
+
+
+def names_of(app: App, *kp_ids: str) -> list[str]:
+    with app.container.db.session() as db:
+        from app.kb import store as kb
+
+        return [kb.kp_name(db, kp_id) for kp_id in kp_ids]
+
+
+def test_combination_groups_slide_along_the_picked_points():
+    # 挨着串，一道比一道往后挪一个，挪到头转回来：每个知识点都进过组合题。
+    assert worksheets.combo_groups(["A", "B", "C", "D"], 2, 3) == [
+        ("A", "B"),
+        ("B", "C"),
+        ("C", "D"),
+    ]
+    assert worksheets.combo_groups(["A", "B"], 2, 3) == [
+        ("A", "B"),
+        ("B", "A"),
+        ("A", "B"),
+    ]
+    assert worksheets.combo_groups(["A", "B", "C"], 3, 2) == [
+        ("A", "B", "C"),
+        ("B", "C", "A"),
+    ]
+    assert worksheets.combo_groups([], 2, 2) == []
+
+
+def test_combination_questions_close_the_sheet_and_string_the_picked_points_together(tmp_path):
+    app = App(tmp_path)
+    child = app.child("陈舟", grade=6)
+    one, two, three = names_of(app, KP, OTHER, THIRD)
+    app.script(
+        # 单题：每个知识点一道。
+        DRAFT,
+        VERIFY,
+        DRAFT,
+        VERIFY,
+        DRAFT,
+        VERIFY,
+        # 组合题：验题员报出这两个都非用不可。
+        DRAFT,
+        used(one, two),
+        DRAFT,
+        used(two, three),
+        DRAFT,
+        used(three, one),
+    )
+    opened = app.client.post(
+        "/api/worksheets",
+        json={
+            "student_id": child["id"],
+            "kp_ids": [KP, OTHER, THIRD],
+            "per_kp": 1,
+            "tier_mode": "up",
+            "combo_size": 2,
+            "combo_count": 3,
+        },
+    )
+    assert opened.status_code == 202, opened.text
+    sheet = wait_sheet(app, opened.json()["id"])
+    assert (sheet["status"], sheet["total"], sheet["ok"], sheet["failed"]) == ("ready", 6, 6, 0)
+    singles, combos = sheet["items"][:3], sheet["items"][3:]
+    assert [item["kp_id"] for item in singles] == [KP, OTHER, THIRD]
+    assert all(item["combo"] == [] for item in singles)
+    assert [(item["qtype"], item["qtype_name"], item["kp_id"]) for item in combos] == [
+        ("combo", "组合题", "")
+    ] * 3
+    assert [item["combo"] for item in combos] == [[one, two], [two, three], [three, one]]
+    # 档位跟这几个里排得最低的那一个走：都没练过，“高一档”都是第 4 档。
+    assert [item["tier"] for item in sheet["items"]] == [4] * 6
+    assert sheet["types"][-1] == {"code": "combo", "name": "组合题", "numbers": [4, 5, 6]}
+    with app.container.db.session() as db:
+        made = sorted(
+            db.scalars(select(Question).where(Question.origin == "家长出题")).all(),
+            key=lambda row: row.id,
+        )
+        assert [row.kp_ids for row in made][-3:] == [[KP, OTHER], [OTHER, THIRD], [THIRD, KP]]
+    app.close()
+
+
+def test_a_combination_that_leaves_a_point_out_is_not_accepted(tmp_path):
+    app = App(tmp_path)
+    child = app.child("陈舟", grade=6)
+    one = names_of(app, KP)[0]
+    # 三稿验题员都只认出一个知识点：这道组合题不收，卷子上空着。组合题比单题多一回机会。
+    app.script(
+        DRAFT,
+        VERIFY,
+        DRAFT,
+        VERIFY,
+        DRAFT,
+        used(one),
+        DRAFT,
+        used(one),
+        DRAFT,
+        used(one),
+    )
+    sheet = wait_sheet(
+        app,
+        app.client.post(
+            "/api/worksheets",
+            json={
+                "student_id": child["id"],
+                "kp_ids": [KP, OTHER],
+                "per_kp": 1,
+                "combo_size": 2,
+                "combo_count": 1,
+            },
+        ).json()["id"],
+    )
+    assert (sheet["ok"], sheet["failed"]) == (2, 1)
+    combo = sheet["items"][2]
+    assert (combo["status"], combo["question"]) == ("failed", None)
+    assert combo["note"]
+    app.close()
+
+
+def test_a_combination_is_taken_from_the_bank_when_these_points_were_stringed_before(tmp_path):
+    app = App(tmp_path)
+    child = app.child("陈舟", grade=6)
+    with app.container.db.session() as db:
+        db.add(
+            Question(
+                source="coach",
+                owner_id=child["id"],
+                kp_ids=[KP, OTHER],
+                difficulty_tier=4,
+                stem="以前串过这两个的题",
+                final_answer="x=2",
+            )
+        )
+        db.commit()
+    app.script(DRAFT, VERIFY, DRAFT, VERIFY)  # 只有单题要请模型
+    sheet = wait_sheet(
+        app,
+        app.client.post(
+            "/api/worksheets",
+            json={
+                "student_id": child["id"],
+                "kp_ids": [KP, OTHER],
+                "per_kp": 1,
+                "combo_size": 2,
+                "combo_count": 1,
+            },
+        ).json()["id"],
+    )
+    assert sheet["items"][2]["question"]["stem"] == "以前串过这两个的题"
+    assert len(app.provider.seen) == 4
+    app.close()
+
+
+@pytest.mark.parametrize(
+    ("picked", "size", "count", "why"),
+    [
+        ([KP, OTHER], 2, 0, "组合题出 1 到 6 道"),
+        ([KP, OTHER], 3, 1, "组合题每组要 3 个知识点，先多勾几个"),
+        ([KP, OTHER], 1, 1, "组合题只能是两个一组，或者三个一组"),
+        ([KP, OTHER], 0, 2, "出组合题要先选几个知识点一组"),
+    ],
+)
+def test_a_combination_that_cannot_be_made_is_refused_with_a_plain_message(
+    tmp_path, picked, size, count, why
+):
+    app = App(tmp_path)
+    child = app.child("陈舟", grade=6)
+    refused = app.client.post(
+        "/api/worksheets",
+        json={
+            "student_id": child["id"],
+            "kp_ids": picked,
+            "per_kp": 1,
+            "combo_size": size,
+            "combo_count": count,
+        },
+    )
+    assert refused.status_code == 422 and refused.json()["detail"] == why
+    assert (
+        app.provider.seen == []
+        and app.client.get("/api/worksheets", params={"student_id": child["id"]}).json() == []
+    )
+    app.close()

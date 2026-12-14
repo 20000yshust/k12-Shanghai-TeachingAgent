@@ -157,6 +157,15 @@ class DraftQuestion(BaseModel):
     final_answer: str = Field(description="只写最终答案")
     key_idea: str = Field(default="", description="一句话写关键想法：从哪里下手，为什么要这样做")
     notes: str = Field(default="", description="出题时的说明，比如考查了哪些先修知识")
+    figure: Literal["none", "question", "solution", "both"] = Field(
+        default="none",
+        description=(
+            "要不要配图。none 不要；question 题目里有一张图（几何图、函数图象、电路、受力、光路、"
+            "简单的实验装置这类应用画得出来的）；solution 题目不用图，解答时画图有帮助（作辅助线、"
+            "受力分析、光路、等效电路）；both 两样都要。"
+            "不是 none 的时候，图里的条件照样在题目文字里写全"
+        ),
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -198,6 +207,18 @@ class Verification(BaseModel):
             "只顺带用一下、不算不知道也做得出来的，不要写。不是组合题就留空"
         ),
     )
+    # 解题辅导用：讲这道题的时候要不要配一张图（见 roles.solving_request）。
+    figure: Literal["none", "question", "solution", "both"] = Field(
+        default="none",
+        description=(
+            "none 不要：纯计算、纯文字就能讲清，或者应用画不出来（表格、统计图、地图、实物照片）。"
+            "question 题目原来带着一张图，应用照题目重画一张干净的；"
+            "solution 题目不用图，讲的时候画出来才看得懂"
+            "（几何辅助线、函数图象、受力分析、光路、等效电路）；"
+            "both 两样都要。应用画得出来的是：几何图、函数图象、电路图、受力图、光路图、"
+            "简单的实验装置"
+        ),
+    )
 
 
 class SummaryError(BaseModel):
@@ -209,7 +230,18 @@ class SummaryNote(BaseModel):
     """记忆管理员提炼的一条长期观察。"""
 
     text: str = Field(description="一两句话，写具体发生了什么")
-    kp_id: str = Field(default="", description="只和某个知识点有关就填它的编号；关于学生整体的留空")
+    kp_ids: list[str] = Field(
+        default_factory=list,
+        max_length=3,
+        description="只和某几个知识点有关的，填它们的编号（最多三个）；关于学生整体的留空",
+    )
+    kp_id: str = Field(
+        default="", description="只和一个知识点有关时填它的编号，和 kp_ids 是一个意思"
+    )
+    same_as: list[int] = Field(
+        default_factory=list,
+        description="这条和“你已经知道的”里哪几条（[#编号]）说的是同一件事：填了编号就不另记一条，只当那条又见了一回",
+    )
 
 
 class SessionSummary(BaseModel):
@@ -223,7 +255,12 @@ class SessionSummary(BaseModel):
     student_mood: str = Field(default="", description="这次的状态，一两句")
     next_suggestion: str = Field(default="", description="下次先练什么")
     memory_notes: list[SummaryNote] = Field(
-        default_factory=list, description="值得长期记住的关于这个学生的观察，一两句一条"
+        default_factory=list,
+        description="值得长期记住的关于这个学生的观察，一两句一条；这场看不出什么教学上的规律就给空数组",
+    )
+    resolved_memory_ids: list[int] = Field(
+        default_factory=list,
+        description="“你已经知道的”里哪几条（[#编号]）这场看出来已经好了、不再是那样了：填编号，那条当场收起来",
     )
 
 
@@ -349,7 +386,14 @@ class MemoryMerge(BaseModel):
     """记忆管理员提炼的一条长期结论，和它是从哪几条观察来的。"""
 
     text: str = Field(default="", description="一两句话，写具体发现了什么")
-    kp_id: str = Field(default="", description="只和某个知识点有关就填它的编号；关于学生整体的留空")
+    kp_ids: list[str] = Field(
+        default_factory=list,
+        max_length=3,
+        description="只和某几个知识点有关的，填它们的编号（最多三个）；关于学生整体的留空",
+    )
+    kp_id: str = Field(
+        default="", description="只和一个知识点有关时填它的编号，和 kp_ids 是一个意思"
+    )
     sources: list[int] = Field(
         default_factory=list, description="这条结论合并了输入里哪几条观察，写它们的编号"
     )

@@ -29,6 +29,7 @@ from app.db.models import (
 from app.harness import planning, profile, store, student_model
 from app.harness.papers import SCORES
 from app.harness.pipelines import _attempts
+from app.packs import stage_for_grade
 from tests import test_planning as base
 from tests.test_api_practice import App
 from tests.test_planning import A1, A2, B1, C1, EARLIER, ended
@@ -265,6 +266,7 @@ def test_the_score_is_what_the_student_can_hold_averaged_over_what_was_practised
         "sessions": 1,
         "minutes": 10,
         "items": 2,
+        "paper_items": 0,
         "papers": 0,
         "solved": 1,
         "clean": 1,
@@ -547,6 +549,40 @@ def test_an_empty_subject_has_no_score_and_nothing_made_up(container, house):
     assert view["coverage"]["practised"] == 0 and view["fresh"] is True
 
 
+def test_a_child_who_only_had_papers_entered_is_told_where_the_score_comes_from(container, house):
+    """只录过卷子、还没在这里做过题：分是从卷子算的；看不出做法的那四条边说清楚为什么空着，
+    不再笼统写“还没交过题”。尺子也按学段叫：初中的满分是竞赛拓展，不是清北。"""
+    with container.db.session() as db:
+        student = db.get(Student, house)
+        import_paper(
+            db, student, items=[(A1, 3, "correct"), (A2, 3, "wrong")], at=ago(2), baseline=True
+        )
+        view = profile.view(db, student, subject="math")
+    assert view["score"] is not None
+    assert (view["facts"]["items"], view["facts"]["paper_items"], view["facts"]["papers"]) == (
+        0,
+        2,
+        1,
+    )
+    notes = {row["id"]: (row["value"], row["note"]) for row in view["facets"]}
+    assert notes["accuracy"] == (None, "卷子上的作答不算这一项，在这里做几道题就有了")
+    for edge in ("independence", "challenge"):
+        assert notes[edge][0] is None and "在这里做几道题就有了" in notes[edge][1]
+    assert notes["steadiness"] == (None, "练过两回以上才看得出稳不稳")
+    # 初中的尺子：满分是竞赛拓展，85 分是校内优秀；高中照旧说清北。
+    assert view["ruler"] == {
+        "excellent": "校内优秀",
+        "top": "竞赛拓展水平",
+        "line": "竞赛拓展线",
+    }
+    junior = stage_for_grade(7)
+    assert profile.band_of(86, junior)["name"] == "校内优秀"
+    assert profile.band_of(96, junior)["name"] == "竞赛拓展水平"
+    assert profile.band_of(96, stage_for_grade(11))["name"] == "清北水平"
+    top = [row for row in view["milestones"] if row["id"] == "band95"][0]
+    assert top["name"] == "摸到竞赛拓展线"
+
+
 # ---------- 接口 ----------
 
 
@@ -562,7 +598,7 @@ def test_over_http_the_profile_starts_empty_and_fills_in(app: App):
         "student_id": student_id,
         "subjects": [{"subject": "math", "name": "数学", "score": None, "band": "", "kps": 0}],
     }
-    assert app.client.get(url, params={"subject": "history"}).status_code == 404
+    assert app.client.get(url, params={"subject": "nowhere"}).status_code == 404
     assert app.client.get("/api/students/999/profile").status_code == 404
 
     with app.container.db.session() as db:

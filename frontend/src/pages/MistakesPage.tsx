@@ -107,7 +107,7 @@ export default function MistakesPage() {
             ? "先给孩子建一份档案，才会有错题本。"
             : "正在读取档案……"}
           <div className="row wrap">
-            <Link className="button primary" to="/students">
+            <Link className="button primary" to="/family">
               去建档案
             </Link>
           </div>
@@ -192,7 +192,9 @@ export default function MistakesPage() {
         )}
       </div>
 
-      {rows.length === 0 && <p className="muted">{EMPTY_WORDS[status]}</p>}
+      {!error && rows.length === 0 && (
+        <p className="muted">{EMPTY_WORDS[status]}</p>
+      )}
       <div className="stack">
         {rows.map((entry) => (
           <MistakeCard

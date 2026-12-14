@@ -68,7 +68,6 @@ def test_each_child_gets_their_own_column(container, house):
         "total": 2,
         "status_word": "还没做完",
         "used": 12 * 60,
-        "left": 18 * 60,
         "limit": 30 * 60,
     }
     assert elder["week"] == {
@@ -91,14 +90,13 @@ def test_each_child_gets_their_own_column(container, house):
     assert elder["session"] is None and elder["last_practised"] is not None
     assert elder["share_questions"] is True
 
-    # 什么都没做过的那个：今天没排计划，也没用过；一天的额度是按学段的默认值。
+    # 什么都没做过的那个：今天没排计划，也没用过；一天排多少分钟是学段的默认值。
     assert younger["today"] == {
         "planned": False,
         "done": 0,
         "total": 0,
         "status_word": "",
         "used": 0,
-        "left": younger_limit,
         "limit": younger_limit,
     }
     assert younger["week"] is None and younger["week_plan"] is None
@@ -144,7 +142,7 @@ def test_what_is_waiting_for_the_parent_is_listed_with_where_to_go(container, ho
         assert [(item["kind"], item["to"]) for item in todo] == [
             ("paper", f"/papers/{paper.id}"),
             ("confirmation", f"/practice/{running.id}"),
-            ("week", "/week"),
+            ("week", "/today?tab=week"),
         ]
         # 卷子带着是哪一科的。
         assert (todo[0]["text"], todo[0]["subject_name"]) == (

@@ -13,13 +13,14 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from app.db.models import DecisionRow
-from app.harness import invoke, sessions
+from app.harness import active, invoke, pipelines, sessions
 from app.harness.guards import TRY_AGAIN
 from app.harness.store import current_item, get_session, start_run
 from app.llm.scripted import ScriptedProvider
 from app.llm.usage import utcnow
 from app.main import build_app
 from tests.conftest import make_settings
+from tests.test_drawing_flow import DRAWN
 from tests.test_engine import CORRECT, DRAFT, VERIFY, grading_json, js
 
 KP = "M6-0302"  # 一元一次方程及其解法
@@ -80,6 +81,7 @@ class App:
         self.container.judge_answers = (
             False  # 剧本里没有核对员的话；要试它的测试在 test_answer_check
         )
+        self.container.draft_lanes = 1  # 剧本按调用的先后对号，第一稿多出一份就对不上了
         self.client = TestClient(self.app)
         self.client.__enter__()
         self.client.post(
@@ -404,7 +406,16 @@ def test_a_whole_practice_over_http(app):
     assert app.client.get(f"/api/students/{other['id']}/memory").json() == {
         "items": [],
         "kp_states": [],
+        "habits": [],
+        "hidden": [],
     }
+    # 练过的孩子：“他平时怎么做题”按科给，每条记忆带着是哪一科的。
+    mine = app.client.get(f"/api/students/{student_id}/memory").json()
+    assert [row["subject"] for row in mine["habits"]] == ["math"]
+    assert mine["habits"][0]["lines"] and all(
+        not line.startswith("-") for line in mine["habits"][0]["lines"]
+    )
+    assert all({"subject", "subject_name"} <= set(item) for item in mine["items"])
 
 
 def test_actions_that_cannot_be_done_answer_with_a_plain_sentence(app):
@@ -441,20 +452,100 @@ def test_actions_that_cannot_be_done_answer_with_a_plain_sentence(app):
     )
 
 
-def test_the_clock_ends_the_practice_when_the_time_is_up(app, monkeypatch):
+def test_a_session_the_child_walked_away_from_is_wrapped_up_after_two_hours(app, monkeypatch):
+    """他常常直接关了网页，不点“结束”。离开满两小时，后台替他收尾：写小结、把值得记的记下来。"""
     child = app.child()
     app.script(DRAFT, VERIFY, HELLO, SUMMARY)
     practice_id = app.start(child["id"])["session"]["id"]
-    assert app.view(practice_id)["session"]["limit_seconds"] > 0
+    engine = app.container.get_engine()
+    clock = [utcnow()]
+    monkeypatch.setattr(sessions, "utcnow", lambda: clock[0])
 
-    monkeypatch.setattr(sessions, "utcnow", lambda: utcnow() + timedelta(minutes=21))
-    view = app.act(practice_id, action="tick")
-    assert view["session"]["status"] == "ended" and view["session"]["end_reason"] == "time_up"
-    assert view["session"]["limit_seconds"] == 20 * 60  # 预备班一次最多 20 分钟
+    def sweep() -> list[int]:
+        return app.client.portal.call(engine.sweep_idle)
+
+    # 才离开半小时：还在等他回来。
+    clock[0] += timedelta(minutes=30)
+    assert sweep() == [] and app.view(practice_id)["session"]["status"] == "active"
+    clock[0] += timedelta(hours=2)
+    assert sweep() == [practice_id]
+    ended = app.view(practice_id)["session"]
+    assert (ended["status"], ended["end_reason"]) == ("ended", "idle")
+    assert ended["summary"]["what_practised"]
+    assert sweep() == []
+
+
+def test_only_the_time_the_child_was_actually_there_counts_as_practising(app, monkeypatch):
+    """不设时长上限，也不按挂钟算：练习页开着过一夜再接着做，只算真在练的那几段。
+
+    练习页开着的时候隔几秒报一声“还在”，页面切到后台报一声“走了”。两声之间隔得太久（走开、睡着），
+    中间的不算。以前照“从开练到结束过了多久”算，开着页面睡一觉，一晚上都算成在练。
+    """
+    child = app.child()
+    app.script(DRAFT, VERIFY, HELLO, SUMMARY)
+    practice_id = app.start(child["id"])["session"]["id"]
+    clock = [utcnow()]
+    for module in (active, pipelines):
+        monkeypatch.setattr(module, "utcnow", lambda: clock[0])
+
+    def there(active_flag: bool) -> int:
+        reply = app.client.post(
+            f"/api/sessions/{practice_id}/presence", json={"active": active_flag}
+        )
+        assert reply.status_code == 200, reply.text
+        return reply.json()["session"]["elapsed_seconds"]
+
+    assert there(True) == 0
+    clock[0] += timedelta(minutes=4)
+    assert there(True) == 4 * 60
+    # 页面切到后台十分钟：报过“走了”，回来接着练，这十分钟不算。
+    assert there(False) == 4 * 60
+    clock[0] += timedelta(minutes=10)
+    assert there(True) == 4 * 60
+    # 界面没来得及报“走了”电脑就睡着了：过一夜再回来，中间的不算，从回来的时候重新起。
+    clock[0] += timedelta(hours=9, minutes=4)
+    assert there(True) == 4 * 60
+    clock[0] += timedelta(minutes=6)
+    assert there(True) == 10 * 60
+    # 做一个动作也算一声“还在”：做完一分钟再结束，这一分钟算上。
+    clock[0] += timedelta(minutes=1)
+    assert "limit_seconds" not in app.view(practice_id)["session"]
+    app.client.post(f"/api/sessions/{practice_id}/end")
+    ended = app.view(practice_id)
+    assert ended["session"]["status"] == "ended"
+    assert ended["session"]["elapsed_seconds"] == 11 * 60
+    assert (
+        app.client.post(f"/api/sessions/{practice_id}/actions", json={"action": "tick"}).status_code
+        == 422
+    )
+
+    app.client.post(f"/api/sessions/{practice_id}/end")
+    view = app.view(practice_id)
+    assert view["session"]["status"] == "ended" and view["session"]["end_reason"] == "student"
     assert view["turns"][-1]["text"] == "今天的练习到这里，辛苦了。"
 
 
 # ---------- 拍照 ----------
+
+CLEAR_READING = js({"lines": ["3×4=12"], "unclear": []})
+
+
+class Watching(ScriptedProvider):
+    """回话前等一小会儿，记下最多有几个调用同时在等模型。"""
+
+    def __init__(self, replies: list[str]) -> None:
+        super().__init__(replies)
+        self.waiting = 0
+        self.together = 0
+
+    async def chat(self, messages, **options):
+        self.waiting += 1
+        self.together = max(self.together, self.waiting)
+        try:
+            await asyncio.sleep(0.02)
+            return await super().chat(messages, **options)
+        finally:
+            self.waiting -= 1
 
 
 def test_a_photo_submission_waits_for_the_child_to_confirm_the_reading(app):
@@ -514,6 +605,26 @@ def test_a_photo_submission_waits_for_the_child_to_confirm_the_reading(app):
     view = app.act(practice_id, action="confirm", confirmation_id=again["id"], status="rejected")
     assert view["session"]["status"] == "active" and view["item"]["status"] == "ready"
     assert view["item"]["attempts"] == 1 and view["item"]["can_reopen_reading"] is False
+
+
+def test_the_reader_and_the_grader_look_at_the_photo_at_the_same_time(tmp_path):
+    """拍照交的：录入员和批改员同时看图。以前先读完再批，白等录入员那几秒。"""
+    app = App(tmp_path)
+    try:
+        watching = Watching([])
+        app.provider = app.container.llm = watching
+        app.container.engine = None  # 引擎握着旧的模型接口，换了要重建
+        child = app.child()
+        app.script(DRAFT, VERIFY, HELLO, CLEAR_READING, CORRECT, KEEP_GOING)
+        practice_id = app.start(child["id"])["session"]["id"]
+        photo = app.photo(child["id"])
+
+        view = app.act(practice_id, action="submit", artifact_id=photo["id"])
+        assert view["item"]["status"] == "graded"
+        assert view["item"]["grading"]["final_correct"] is True
+        assert watching.together == 2  # 读图和批改同时在等模型回话
+    finally:
+        app.close()
 
 
 def test_a_photographed_question_is_read_confirmed_and_practised(app):
@@ -704,20 +815,22 @@ def test_a_flow_cut_off_by_closing_the_app_is_put_back_on_the_next_start(tmp_pat
         again.close()
 
 
-def test_a_child_who_has_practised_enough_today_is_told_to_rest(app, monkeypatch):
+def test_a_child_can_come_back_for_more_however_much_they_practised_today(app):
+    """档案上每天排 10 分钟：练满了再来，照开。排计划的量不是硬上限。"""
     child = app.child(daily_limit_minutes=10)
     app.script(DRAFT, VERIFY, HELLO, SUMMARY)
     practice_id = app.start(child["id"])["session"]["id"]
     app.client.post(f"/api/sessions/{practice_id}/end")
 
-    # 过了一阵又来。上次练了十分钟，今天的量用完了。
+    # 过了一阵又来。上次练了十分钟，早超过了档案上的量。
     with app.container.db.session() as db:
         get_session(db, practice_id).elapsed_seconds = 10 * 60
         db.commit()
-    monkeypatch.setattr(sessions, "utcnow", lambda: utcnow() + timedelta(minutes=11))
-    refused = app.client.post("/api/sessions", json={"student_id": child["id"], "kp_id": KP})
-    assert refused.status_code == 409 and refused.json()["detail"] == sessions.DAILY_DONE
-    assert len(app.provider.seen) == 4  # 没有白叫模型
+    app.script(DRAFT, VERIFY, HELLO)
+    again = app.client.post("/api/sessions", json={"student_id": child["id"], "kp_id": KP})
+    assert again.status_code == 202, again.text
+    view = again.json()
+    assert view["session"]["status"] == "active" and view["session"]["id"] != practice_id
 
 
 # ---------- 家长这边 ----------
@@ -771,14 +884,57 @@ def test_a_parent_can_add_correct_and_remove_a_memory(app):
         added.json()["id"]: ("喜欢足球", []),
         linked["id"]: ("移项容易忘变号", [KP_NAME]),
     }
-    edited = app.client.patch(f"/api/memory/{linked['id']}", json={"text": "移项时容易忘变号"})
-    assert edited.status_code == 200 and edited.json() == {
-        "id": linked["id"],
-        "text": "移项时容易忘变号",
-    }
+    # 页面上“改”了保存：说法、学科、知识点三样一起发过来（挂着知识点的时候学科留空）。
+    edited = app.client.patch(
+        f"/api/memory/{linked['id']}",
+        json={"text": "移项时容易忘变号", "subject": "", "kp_ids": [KP]},
+    )
+    assert edited.status_code == 200
+    assert (edited.json()["id"], edited.json()["text"]) == (linked["id"], "移项时容易忘变号")
+    assert edited.json()["subject"] == "math"  # 挂着数学的知识点，就是数学的
+    assert edited.json()["kp_ids"] == [KP]
+    # 不挂知识点的，可以改成算哪一科的；也可以改成只换类别。
+    sorted_ = app.client.patch(
+        f"/api/memory/{added.json()['id']}",
+        json={"text": "喜欢足球", "subject": "math", "kind": "preference", "kp_ids": []},
+    )
+    assert (sorted_.status_code, sorted_.json()["subject"]) == (200, "math")
+    unknown = app.client.patch(
+        f"/api/memory/{linked['id']}", json={"text": "x", "subject": "没有这一科"}
+    )
+    assert unknown.status_code == 422
     assert app.client.delete(f"/api/memory/{added.json()['id']}").status_code == 204
     left = app.client.get(f"/api/students/{student_id}/memory").json()["items"]
     assert [row["text"] for row in left] == ["移项时容易忘变号"]
+    # 收起来的说得出原因，能恢复。
+    page = f"/api/students/{student_id}/memory"
+    gone = app.client.get(page).json()["hidden"]
+    assert [(row["id"], row["hidden_why"]) for row in gone] == [
+        (added.json()["id"], "家长觉得这条不对，收起来了")
+    ]
+    back = app.client.post(f"/api/memory/{added.json()['id']}/restore")
+    assert back.status_code == 200 and back.json()["text"] == "喜欢足球"
+    assert app.client.get(page).json()["hidden"] == []
+    assert app.client.post(f"/api/memory/{added.json()['id']}/restore").status_code == 404
+    # 可以说是哪一科的，带个有效期；没有的科不收。
+    short = app.client.post(
+        "/api/memory",
+        json={
+            "student_id": student_id,
+            "text": "英语作文喜欢用从句",
+            "subject": "english",
+            "expires": "仅本周",
+        },
+    )
+    assert short.status_code == 201 and short.json()["subject"] == "english"
+    newest = app.client.get(page).json()["items"][0]
+    assert newest["text"] == "英语作文喜欢用从句" and newest["expires_at"]
+    assert (
+        app.client.post(
+            "/api/memory", json={"student_id": student_id, "text": "x", "subject": "没有这一科"}
+        ).status_code
+        == 422
+    )
     # 另一个孩子看不到。
     other = app.child("陈溪")
     assert app.client.get(f"/api/students/{other['id']}/memory").json()["items"] == []
@@ -805,3 +961,51 @@ def test_a_child_can_ask_for_a_harder_or_easier_question(app):
     # 这个知识点最高到第二档：再要难的也停在第二档。
     app.act(practice_id, expected=422, action="next_question", direction="sideways")
     assert app.act(practice_id, action="next_question", direction="harder")["item"]["tier"] == 2
+
+
+def test_a_brought_question_gets_its_figure_while_the_coach_talks(app):
+    """解题辅导：题解出来以后图在后台画，教练不等它；画好了页面上取得到。"""
+    child = app.child("陈溪")
+    student_id = child["id"]
+    app.script(
+        js({"stem": "如图，AB=AC", "has_figure": True, "figure_note": "等腰三角形", "unclear": []}),
+        TAG,
+        js(
+            {
+                "verdict": "pass",
+                "reasons": [],
+                "solution_steps": ["略"],
+                "final_answer": "略",
+                "figure": "both",
+            }
+        ),
+        HELLO,
+        DRAWN,
+        js(
+            {
+                "verdict": "pass",
+                "reasons": [],
+                "solution_steps": [],
+                "final_answer": "",
+                "figure_problem": "",
+            }
+        ),
+    )
+    view = app.start(student_id, artifact_id=app.photo(student_id, "question_photo")["id"])
+    practice_id = view["session"]["id"]
+    view = app.act(practice_id, action="confirm", confirmation_id=view["confirmation"]["id"])
+    assert view["session"]["status"] == "active" and view["turns"][-1]["speaker"] == "coach"
+    figure = view["item"]["figure"]
+    assert figure is None or figure["state"] in ("drawing", "ready")  # 画的时候说一声，画好了换样
+    view = app.settle(
+        practice_id, lambda found: (found["item"]["figure"] or {}).get("state") == "ready"
+    )
+    figure, item_id = view["item"]["figure"], view["item"]["id"]
+    assert figure["where"] == "item" and figure["item_id"] == item_id
+    assert "/figures/" not in view["item"]["stem"]  # 题目图摆在对话框里，不塞进题目文字
+    got = app.client.get(f"/api/items/{item_id}/figures/question.svg")
+    assert got.status_code == 200 and got.text.startswith("<svg")
+    assert app.client.get(f"/api/items/{item_id}/figures/solution.svg").status_code == 200
+    assert app.client.get(f"/api/items/{item_id}/figures/solution-1.svg").status_code == 200
+    assert app.client.get(f"/api/items/{item_id}/figures/nope.svg").status_code == 404
+    assert app.client.get("/api/items/9999/figures/question.svg").status_code == 404

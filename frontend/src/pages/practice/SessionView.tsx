@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import { Link } from "react-router-dom";
 import { api, describeError } from "../../api";
 import { useBoot } from "../../boot";
@@ -12,8 +18,10 @@ import {
   STEP_LABELS,
   tierLabel,
 } from "../../labels";
-import type { PaperItemState, RunView, Turn } from "../../types";
+import type { Item, PaperItemState, RunView, Turn } from "../../types";
 import ExploreCard from "./ExploreCard";
+import { ChatFigure, FigureLightbox, FigureWaiting } from "./ChatFigure";
+import { figureClicked, withFigures, type FigureState } from "./figureFlow";
 import QuestionCard from "./QuestionCard";
 import SummaryCard from "./SummaryCard";
 import { awaitingCoach, useSession, working } from "./useSession";
@@ -30,6 +38,10 @@ export default function SessionView({ id }: { id: number }) {
   const [runs, setRuns] = useState(false);
   const [names, setNames] = useState<Record<string, string>>({});
   const [now, setNow] = useState(0);
+  // 点开看的大图：null 是没点开；别的值是先看哪一张（question 是题目图，数字是解答图画到第几步）。
+  const [big, setBig] = useState<FigureState | null>(null);
+  const openFigure = useCallback((state: FigureState) => setBig(state), []);
+  const closeFigure = useCallback(() => setBig(null), []);
 
   // 小结里档位的变化只带知识点编号，名字从这一科的知识地图里查。
   useEffect(() => {
@@ -73,8 +85,8 @@ export default function SessionView({ id }: { id: number }) {
         ) : (
           <p className="muted">正在打开这次练习……</p>
         )}
-        <Link className="button" to="/practice">
-          回到开始
+        <Link className="button" to="/today">
+          回到今天
         </Link>
       </>
     );
@@ -92,6 +104,8 @@ export default function SessionView({ id }: { id: number }) {
   const exploring = session.mode === "explore";
   // 把几个知识点串在一道题里出的，是组合题。
   const combining = session.mode === "coach" && session.kp_ids.length > 1;
+  // 左上角那个按钮回哪儿去：这次是从哪儿来的，就回哪儿。练习回“今日”（挑知识点的地方在那里）。
+  // 还没结束的写“先离开”，告诉人回来还能接着练；已经结束了的写“返回”。
   const tick = now === 0 ? fetchedAt : now; // 第一次跳动之前，以取到状态的那一刻为准
   const elapsed = ended
     ? session.elapsed_seconds
@@ -163,30 +177,32 @@ export default function SessionView({ id }: { id: number }) {
             onPaper && session.paper
               ? `/papers/${session.paper.paper_id}`
               : helping
-                ? "/help"
+                ? "/coach"
                 : reviewing
                   ? "/mistakes"
                   : diagnosing
                     ? "/today"
                     : exploring
-                      ? "/explore"
-                      : "/practice"
+                      ? "/coach?tab=explore"
+                      : "/today"
           }
           title={
-            onPaper
-              ? "讲评不会结束，回来还能接着讲"
-              : helping
-                ? "辅导不会结束，回来还能接着问"
-                : reviewing
-                  ? "复习不会结束，回来还能接着做"
-                  : diagnosing
-                    ? "诊断不会结束，回来还能接着做"
-                    : exploring
-                      ? "探索不会结束，回来还能接着聊"
-                      : "练习不会结束，回来还能接着练"
+            ended
+              ? "这次已经结束了"
+              : onPaper
+                ? "讲评不会结束，回来还能接着讲"
+                : helping
+                  ? "辅导不会结束，回来还能接着问"
+                  : reviewing
+                    ? "复习不会结束，回来还能接着做"
+                    : diagnosing
+                      ? "诊断不会结束，回来还能接着做"
+                      : exploring
+                        ? "探索不会结束，回来还能接着聊"
+                        : "练习不会结束，回来还能接着练"
           }
         >
-          先离开
+          {ended ? "返回" : "先离开"}
         </Link>
         <div className="session-title">
           <span className="who-avatar">{student.avatar}</span>
@@ -226,8 +242,8 @@ export default function SessionView({ id }: { id: number }) {
           )}
         </div>
         <div className="row">
-          <span className="clock" title="已经练了多久 / 这次最多练多久">
-            {clock(elapsed)} / {clock(session.limit_seconds)}
+          <span className="clock" title="已经练了多久">
+            {clock(elapsed)}
           </span>
           <button
             type="button"
@@ -283,7 +299,9 @@ export default function SessionView({ id }: { id: number }) {
                     ? "讲评"
                     : exploring
                       ? "探索"
-                      : "练习"}
+                      : helping
+                        ? "辅导"
+                        : "练习"}
               暂停着。想继续了就点一下。
             </p>
             <button
@@ -291,7 +309,7 @@ export default function SessionView({ id }: { id: number }) {
               className="button primary"
               onClick={() => void resume()}
             >
-              {exploring ? "接着聊" : "继续练"}
+              {exploring ? "接着聊" : helping ? "接着问" : "继续练"}
             </button>
           </div>
         </section>
@@ -319,10 +337,14 @@ export default function SessionView({ id }: { id: number }) {
                 list={session.paper.list}
               />
             )}
+            {/* 图贴着讲到它的那句话摆进对话里：题目图跟在教练第一句话后面，提示的图跟在提示后面。 */}
             <Transcript
               turns={view.turns}
               coachName={student.coach_name}
               thinking={thinking}
+              figure={item?.figure ?? null}
+              itemId={item?.id ?? null}
+              onOpen={openFigure}
             />
             <Composer
               disabled={cannotTalk !== ""}
@@ -334,6 +356,20 @@ export default function SessionView({ id }: { id: number }) {
               }
               onSend={async (message) =>
                 (await act({ action: "say", text: message })) !== null
+              }
+              // 图在对话里往上翻才看得到：输入框旁边常留一个入口，随时点开看大的。
+              onFigure={
+                item?.figure?.state === "ready"
+                  ? () => {
+                      const held = item.figure;
+                      if (!held) return;
+                      // 看过解答的是完整的图；没看过的，是他要到的最后一级提示画到的那一步。
+                      const last = item.viewed_solution
+                        ? held.notes.length
+                        : held.shown;
+                      openFigure(last > 0 ? last : "question");
+                    }
+                  : null
               }
             />
           </section>
@@ -357,6 +393,15 @@ export default function SessionView({ id }: { id: number }) {
       )}
 
       {runs && <RunPanel runs={view.runs} onClose={() => setRuns(false)} />}
+      {/* 点开的大图：盖住整页，能一步一步看加了什么线。换了题或者图没了，它自己关掉。 */}
+      {big !== null && item?.figure?.state === "ready" && (
+        <FigureLightbox
+          figure={item.figure}
+          at={big}
+          onPick={openFigure}
+          onClose={closeFigure}
+        />
+      )}
     </div>
   );
 }
@@ -365,12 +410,22 @@ function Transcript({
   turns,
   coachName,
   thinking,
+  figure,
+  itemId,
+  onOpen,
 }: {
   turns: Turn[];
   coachName: string;
   thinking: boolean;
+  // 手上这道题的图：贴着讲到它的那句话摆进对话里（见 ChatFigure 的 withFigures）。
+  figure: NonNullable<Item["figure"]> | null;
+  itemId: number | null;
+  onOpen: (state: FigureState) => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
+  // 对话区这会儿是不是贴着底的。
+  const atBottom = useRef(true);
+  const rows = withFigures(turns, figure, itemId);
 
   // 来了新话就滚到最下面，学生不用自己找。
   useEffect(() => {
@@ -378,14 +433,50 @@ function Transcript({
     if (element) element.scrollTop = element.scrollHeight;
   }, [turns.length, thinking]);
 
+  // 图是加载进来才撑开高度的：原来贴着底的还贴着底，新来的这张图整个露出来；
+  // 他自己往上翻着看的，不动。
+  function figureShown() {
+    const element = box.current;
+    if (element && atBottom.current) element.scrollTop = element.scrollHeight;
+  }
+
   return (
-    <div className="transcript" ref={box}>
+    <div
+      className="transcript"
+      ref={box}
+      onScroll={(event) => {
+        const element = event.currentTarget;
+        atBottom.current =
+          element.scrollHeight - element.scrollTop - element.clientHeight < 24;
+      }}
+      // 参考解答里一步一张的图：点一下盖住整页看大的。
+      onClick={(event) => figure && figureClicked(event, figure, onOpen)}
+    >
       {turns.length === 0 && (
         <p className="note-line">{coachName}正在想第一句话……</p>
       )}
-      {turns.map((turn) => (
-        <TurnView key={turn.seq} turn={turn} coachName={coachName} />
-      ))}
+      {rows.map((row) => {
+        if (row.kind === "turn")
+          return (
+            <TurnView
+              key={row.turn.seq}
+              turn={row.turn}
+              coachName={coachName}
+            />
+          );
+        if (!figure) return null;
+        if (row.kind === "waiting") return <FigureWaiting key={row.key} />;
+        return (
+          <ChatFigure
+            key={row.key}
+            figure={figure}
+            state={row.state}
+            from={row.from}
+            onOpen={() => onOpen(row.state)}
+            onShown={figureShown}
+          />
+        );
+      })}
       {thinking && (
         <p className="note-line thinking">
           <span className="dots" aria-hidden />
@@ -435,11 +526,14 @@ function Composer({
   why,
   placeholder,
   onSend,
+  onFigure,
 }: {
   disabled: boolean;
   why: string;
   placeholder: string;
   onSend: (message: string) => Promise<boolean>;
+  // 这道题有图的时候，输入框旁边留一个看图的入口；没有图是 null。
+  onFigure: (() => void) | null;
 }) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
@@ -458,6 +552,16 @@ function Composer({
 
   return (
     <form className="composer" onSubmit={(event) => void send(event)}>
+      {onFigure && (
+        <button
+          type="button"
+          className="button"
+          title="看这道题的图（大图里能一步一步看加了什么线）"
+          onClick={onFigure}
+        >
+          📐 看图
+        </button>
+      )}
       <textarea
         rows={2}
         value={text}

@@ -50,6 +50,7 @@ from app.harness import subjects as subject_book
 from app.harness.papers import SCORES
 from app.harness.sessions import BLANK_HANDIN
 from app.kb import store as kb
+from app.packs import StageConfig, stage_for_grade
 from app.schemas import iso_z
 
 # 稳做哪一档的题，折成多少分。100 分是清北水平，尺子和考试对齐：
@@ -462,12 +463,35 @@ def score_of(
     return round(sum(values) / len(values), 1)
 
 
-def band_of(score: float | None) -> dict | None:
+def ruler(stage: StageConfig | None) -> dict:
+    """画像分的尺子按学段怎么叫：85 分叫什么、满分是哪个水平、95 分那条线叫什么（见 stages.yaml）。
+
+    六年级、初中生不该听高考的标准：初中满分说成“竞赛拓展水平”，85 分说成“校内优秀”。
+    没给学段的按高中说。
+    """
+    return {
+        "excellent": stage.scale_excellent if stage else "优秀",
+        "top": stage.scale_top if stage else "清北水平",
+        "line": stage.scale_line if stage else "清北线",
+    }
+
+
+def _bands(stage: StageConfig | None) -> tuple[tuple[float, str, str], ...]:
+    """几档的名字：最上面两档跟着学段走。"""
+    words = ruler(stage)
+    return tuple(
+        (floor, words["excellent"] if floor == 85 else words["top"] if floor == 95 else name, note)
+        for floor, name, note in BANDS
+    )
+
+
+def band_of(score: float | None, stage: StageConfig | None = None) -> dict | None:
     """这个分在哪一档，离上一档还差多少。"""
     if score is None:
         return None
-    floor, name, note = ([band for band in BANDS if band[0] <= score] or [BANDS[0]])[-1]
-    ahead = [band for band in BANDS if band[0] > max(score, floor)]
+    bands = _bands(stage)
+    floor, name, note = ([band for band in bands if band[0] <= score] or [bands[0]])[-1]
+    ahead = [band for band in bands if band[0] > max(score, floor)]
     return {
         "name": name,
         "floor": floor,
@@ -483,7 +507,7 @@ def band_of(score: float | None) -> dict | None:
 # ---------- 能力六边形 ----------
 
 
-def ceiling(practice: Sequence[Piece]) -> tuple[float, str]:
+def ceiling(practice: Sequence[Piece], papers: int = 0) -> tuple[float, str]:
     """独立做到过第几档，折成掌握度；再给一句话说明是怎么算的。
 
     一次独立做对不算数，两回才算；比它高一档的独立做对过一回，往上算半档。
@@ -491,7 +515,12 @@ def ceiling(practice: Sequence[Piece]) -> tuple[float, str]:
     """
     clean = sorted(piece.tier for piece in practice if piece.clean)
     if not clean:
-        return 0.0, "还没有独立做对过"
+        return (
+            0.0,
+            "卷子是老师批的，看不出是不是自己想出来的；在这里做几道题就有了"
+            if papers
+            else "还没有独立做对过",
+        )
     solid = [tier for tier in TIER_SCORES if sum(1 for own in clean if own >= tier) >= 2]
     if not solid:
         return (
@@ -513,12 +542,17 @@ def _facets(
     topics: int,
     helps: int,
     today: date,
+    papers: int = 0,
 ) -> list[dict]:
-    """能力六边形的六条边。准确、独立、挑战、稳定看做题；坚持、好奇看平常怎么学。"""
+    """能力六边形的六条边。准确、独立、挑战、稳定看做题；坚持、好奇看平常怎么学。
+
+    papers 是只录过卷子、还没在这里做过题时卷子的份数：那几条边还是空的，可原因不是“没交过题”，
+    是卷子上的作答看不出他怎么做题。说明里照实说。
+    """
     total = len(practice)
     solved = sum(piece.solved for piece in practice)
     clean = sum(piece.clean for piece in practice)
-    reach, word = ceiling(practice)
+    reach, word = ceiling(practice, papers)
     repeat = [row for row in states.values() if row.attempts >= 2]
     solid = sum(1 for row in repeat if row.streak >= 2)
     days = sorted(planning.local_day(session.ended_at) for session in sessions)
@@ -534,7 +568,13 @@ def _facets(
             "id": "accuracy",
             "name": "准确",
             "value": round(100.0 * solved / total) if total else None,
-            "note": f"交上去的 {total} 道题，做出来 {solved} 道" if total else "还没交过题",
+            "note": (
+                f"交上去的 {total} 道题，做出来 {solved} 道"
+                if total
+                else "卷子上的作答不算这一项，在这里做几道题就有了"
+                if papers
+                else "还没交过题"
+            ),
         },
         {
             "id": "independence",
@@ -543,6 +583,8 @@ def _facets(
             "note": (
                 f"做出来的 {solved} 道里，{clean} 道没要提示、没看解答"
                 if solved
+                else "卷子是老师批的，看不出是不是自己想出来的；在这里做几道题就有了"
+                if papers
                 else "还没有自己做出来的题"
             ),
         },
@@ -559,6 +601,8 @@ def _facets(
             "note": (
                 f"练过两回以上的 {len(repeat)} 个知识点里，{solid} 个连着做对"
                 if repeat
+                else "练过两回以上才看得出稳不稳"
+                if papers
                 else "还没有知识点练到第二回"
             ),
         },
@@ -679,8 +723,10 @@ def _milestones(
     sessions: Sequence[PracticeSession],
     reviews: Sequence[Review],
     topics: Sequence[ExploreTopic],
+    *,
+    line: str = "清北线",
 ) -> list[dict]:
-    """哪些拿到了、哪天拿到的；没拿到的现在到哪一步了。"""
+    """哪些拿到了、哪天拿到的；没拿到的现在到哪一步了。line 是 95 分那条线叫什么。"""
     earned: dict[str, date] = {}
     left: dict[str, list[int]] = {}
     seen: set[str] = set()
@@ -724,19 +770,28 @@ def _milestones(
             "earned": earned[key].isoformat() if key in earned else None,
             "progress": left.get(key),
         }
-        for key, icon, name, note in MILESTONES
+        for key, icon, name, note in (
+            (key, icon, f"摸到{line}", note) if key == "band95" else (key, icon, name, note)
+            for key, icon, name, note in MILESTONES
+        )
     ]
 
 
 # ---------- 教练的观察 ----------
 
 
-def _notes(db: Session, student: Student, kps: Mapping[str, KnowledgePoint]) -> list[dict]:
-    """记忆里和这一科的知识点对得上的观察、结论、兴趣，新的在前。"""
+def _notes(
+    db: Session, student: Student, kps: Mapping[str, KnowledgePoint], subject: str = ""
+) -> list[dict]:
+    """记忆里和这一科对得上的观察、结论、兴趣，新的在前。
+
+    两种算对得上：挂着这一科知识点的；没挂知识点、可说的是这一科整体上的（这一科的学习习惯、
+    长期结论）。以前只认前一种，整科的记忆在学科画像里一条都显示不出来。别的科的在那一科的画像里。
+    """
     notes = []
     for item in memory.visible(db, student_id=student.id, kinds=NOTE_KINDS):
         mine = [kp_id for kp_id in item.kp_ids if kp_id in kps]
-        if not mine:
+        if not mine and (item.kp_ids or memory.subject_of(db, item) != subject):
             continue
         notes.append(
             {
@@ -813,6 +868,8 @@ def view(
                 )
             ).all()
         }
+    stage = stage_for_grade(student.grade)
+    words = ruler(stage)
     session_ids = [session.id for session in sessions]
     said = (
         db.scalar(
@@ -892,7 +949,9 @@ def view(
             for tier in TIER_SCORES
         ],
         "score": score,
-        "band": band_of(score),
+        "band": band_of(score, stage),
+        # 这个尺子按学段怎么叫：85 分叫什么、满分是哪个水平、95 分那条线叫什么。
+        "ruler": words,
         "fresh": len(ratings) < FRESH_KPS or len(pieces) < FRESH_ITEMS,
         "coverage": {
             "practised": len(ratings),
@@ -905,6 +964,8 @@ def view(
             "sessions": len(sessions),
             "minutes": sum(round((session.elapsed_seconds or 0) / 60) for session in sessions),
             "items": len(practice),
+            # 分是从哪来的：卷子上的题多少道、在这里做的题多少道。只有卷子的，画像上要说清楚。
+            "paper_items": len(pieces) - len(practice),
             "papers": len({piece.paper_id for piece in pieces if piece.paper_id is not None}),
             "solved": sum(piece.solved for piece in practice),
             "clean": sum(piece.clean for piece in practice),
@@ -922,6 +983,7 @@ def view(
             topics=len(topics),
             helps=sum(1 for session in sessions if session.mode == str(ItemSource.PHOTO)),
             today=today,
+            papers=len({piece.paper_id for piece in pieces if piece.paper_id is not None}),
         ),
         "strands": _strands(record.kps, ratings, count),
         "moves": _moves(db, student, record.kps, ratings, count, states),
@@ -934,12 +996,13 @@ def view(
             for move in moves
         ],
         "growth": _growth(points, today) if points else None,
-        "milestones": _milestones(practice, points, sessions, reviews, topics),
-        # 只看和这一科的知识点对得上的：别的科的观察在那一科的画像里。
+        "milestones": _milestones(practice, points, sessions, reviews, topics, line=words["line"]),
+        # 只看这一科的：挂着这一科知识点的，和这一科整体上的。别的科的在那一科的画像里。
         "notes": _notes(
             db,
             student,
             {kp_id: kp for kp_id, kp in record.kps.items() if kp.subject == subject},
+            subject,
         ),
     }
 
@@ -952,7 +1015,7 @@ def overview(db: Session, student: Student, *, record: Record | None = None) -> 
         pieces = [piece for piece in record.pieces if piece.subject == subject]
         _, ratings, count = walk(pieces, first_papers=record.first_papers)
         score = score_of(ratings, count)
-        band = band_of(score)
+        band = band_of(score, stage_for_grade(student.grade))
         rows.append(
             {
                 "subject": subject,

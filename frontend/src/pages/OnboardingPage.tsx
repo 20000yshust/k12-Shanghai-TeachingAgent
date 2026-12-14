@@ -22,7 +22,7 @@ export default function OnboardingPage() {
   const { current, subject, chooseSubject } = useStudent();
   const [params] = useSearchParams();
   const wanted = params.get("subject") ?? "";
-  // 从练习页的“去标一下”点进来的，地址栏里带着学科：侧栏也换到这一科，两边说的是同一科。
+  // 从“今日”页的“去标一下”点进来的，地址栏里带着学科：侧栏也换到这一科，两边说的是同一科。
   useEffect(() => {
     if (wanted) chooseSubject(wanted);
     // 只看地址栏里的学科变没变。
@@ -59,9 +59,12 @@ function Wizard({
       .catch((reason) => setError(describeError(reason)));
   }, [student, subject]);
 
-  // 录卷子那一步要等后台读完，隔一会儿看一眼。
+  const currentStep: OnboardingKey =
+    step ?? view?.steps.find((entry) => entry.current)?.key ?? "profile";
+
+  // 仅在录卷子这一步等待后台读完，隔一会儿看一眼；其余步骤不空转轮询。
   useEffect(() => {
-    if (student === null) return;
+    if (student === null || currentStep !== "paper") return;
     const timer = window.setInterval(() => {
       api.onboarding
         .view(student.id, subject)
@@ -71,7 +74,7 @@ function Wizard({
         });
     }, 2500);
     return () => window.clearInterval(timer);
-  }, [student, subject]);
+  }, [student, subject, currentStep]);
 
   if (student === null) {
     return (
@@ -112,7 +115,7 @@ function Wizard({
       <h1 className="page-title">开始用</h1>
       <p className="muted">
         四步做完，{view.subject_name}
-        这一科教练就知道从哪里教起。哪一步都能先跳过，以后在“学生档案”里接着做。
+        这一科教练就知道从哪里教起。哪一步都能先跳过，以后在“档案与设置”页的“档案”里接着做。
       </p>
       {view.subjects.length > 1 && (
         <div className="row wrap">
@@ -197,7 +200,7 @@ function Wizard({
   );
 }
 
-/** 建一份档案只要三样：名字、年级、教练怎么称呼。其余的以后在“学生档案”里改。 */
+/** 建一份档案只要三样：名字、年级、教练怎么称呼。其余的以后在“档案与设置”页的“档案”里改。 */
 function NewProfile({
   onCreated,
   onError,
@@ -351,7 +354,7 @@ function ProfileStep({
         </div>
       )}
       <p className="muted small">
-        每日时长、练哪几科、头像这些以后在“学生档案”里改。
+        每日时长、练哪几科、头像这些以后在“档案与设置”页的“档案”里改。
       </p>
       <div className="row">
         <button type="button" className="button primary" onClick={onNext}>
@@ -619,7 +622,7 @@ function PaperStep({
               现在手边没有，先跳过
             </button>
             <span className="muted small">
-              录完卷子回到这里，或者从“学生档案”点“继续初始化”。
+              录完卷子回到这里，或者从“档案与设置”页的“档案”里点“继续初始化”。
             </span>
           </>
         )}
@@ -657,7 +660,7 @@ function ReportStep({
       await onFinished();
       // 还有别的科没初始化：接着弄下一科。都弄完了才去练。
       if (more) chooseSubject(more.id);
-      else navigate("/practice");
+      else navigate("/today");
     } catch (reason) {
       onError(describeError(reason));
       setBusy(false);
@@ -683,7 +686,7 @@ function ReportStep({
           >
             去录卷子
           </Link>
-          <Link className="button" to="/practice">
+          <Link className="button" to="/today">
             先这样，开始练
           </Link>
           {more && (

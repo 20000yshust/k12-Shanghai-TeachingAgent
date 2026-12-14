@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections import Counter
+from collections.abc import Sequence
 from copy import deepcopy
 from datetime import date
 
@@ -39,17 +40,9 @@ from app.db.models import (
     WeeklyPlanStatus,
 )
 from app.grades import grade_label
-from app.harness import (
-    diagnosis,
-    guards,
-    memory,
-    planning,
-    reports,
-    student_model,
-)
+from app.harness import guards, memory, planning, reports, student_model
 from app.harness import subjects as subject_book
-from app.harness.invoke import Change, Fallback, invoke
-from app.harness.runtime import Runtime
+from app.harness.invoke import Change, Fallback, Runtime, invoke
 from app.harness.store import items_of
 from app.kb import store as kb
 from app.llm.types import Message
@@ -155,7 +148,7 @@ def _plan_text(db: Session, draft: dict, rule: planning.PlanRule) -> str:
     lines = [
         f"这一周：{_short(rule.days[0])}（周一）到 {_short(rule.days[-1])}（周日）。"
         f"今天是{planning.WEEKDAYS[rule.today.weekday()]}（{_short(rule.today)}）。",
-        f"每天最多练 {rule.limit} 分钟，一项练习 {rule.shortest} 到 {rule.longest} 分钟。",
+        f"每天按 {rule.limit} 分钟排，一项练习 {rule.shortest} 到 {rule.longest} 分钟。",
         f"这一周的目标：{draft.get('goal', '')}",
     ]
     by_day: dict[str, list[dict]] = {}
@@ -228,6 +221,8 @@ async def discuss(
         history=_history(asked[:-1]),
         # 周计划是各科一起排的：教练在这里不只是哪一科的教练。
         subject_name="",
+        # 家长写过的作息、注意力、近况：商量排什么时候练、练多久该知道。
+        known=memory.schedule_notes(db, student_id=student.id),
     )
     outcome = await invoke(
         runtime.provider,
@@ -443,7 +438,7 @@ def build_week_report(db: Session, student: Student, week_start: date) -> Report
         row["kp_id"]: row["status"]
         for session in sessions
         if session.mode == "diagnose"
-        for row in diagnosis.judged(items_of(db, session))
+        for row in reports.judged(items_of(db, session))
     }
     per_kp: dict[str, dict] = {}
     for item in items:
@@ -492,7 +487,7 @@ def build_week_report(db: Session, student: Student, week_start: date) -> Report
         if entry["diagnosed"]:
             status = verdict.get(kp_id, "missing")
             done = (
-                f"补漏诊断里做了一道题，{diagnosis.DONE_WORDS[status]}，"
+                f"补漏诊断里做了一道题，{reports.DONE_WORDS[status]}，"
                 if kp_id in verdict
                 else f"这一周做了 {entry['items']} 道题，"
             )
@@ -616,87 +611,155 @@ def _numbered(items: list[MemoryItem], names: dict[str, str]) -> str:
     return "\n".join(lines) or "（没有）"
 
 
+def _alive(db: Session, ids: Sequence[int]) -> list[MemoryItem]:
+    """这几条里现在还在的（没被收起来），按给的顺序。"""
+    found = {item.id: item for item in db.scalars(select(MemoryItem).where(MemoryItem.id.in_(ids)))}
+    return [found[number] for number in ids if number in found and found[number].hidden_at is None]
+
+
+def _settle(
+    db: Session,
+    *,
+    student_id: int,
+    subject: str,
+    final: ConsolidationProposal,
+    ids: Sequence[int],
+    merged: set[int],
+    notes: list[dict],
+) -> None:
+    """这一科这一轮的结果落库：新结论写进去，并进去的观察和被推翻的旧结论收起来。"""
+    by_id = {item.id: item for item in _alive(db, ids)}
+    for merge in final.conclusions:
+        used = [by_id[number] for number in merge.sources if number in by_id]
+        first = used[0] if used else None
+        fresh_one = memory.add(
+            db,
+            student_id=student_id,
+            kind=MemoryKind.CONCLUSION,
+            text=merge.text,
+            kp_ids=merge.kp_ids,
+            source_session_id=first.source_session_id if first is not None else None,
+            # 这一组是哪一科的，结论就是哪一科的。
+            subject=subject,
+        )
+        merged.update(merge.sources)
+        if fresh_one is not None:
+            for item in used:
+                if item.hidden_at is None:
+                    memory.retire(db, item, why=f"已经并进长期结论：{fresh_one.text}", by=fresh_one)
+        notes.append(
+            {
+                "kind": "conclusion",
+                "text": merge.text,
+                "kp_id": merge.kp_ids[0] if merge.kp_ids else "",
+                "subject": subject,
+                "sources": merge.sources,
+            }
+        )
+    for number in final.settled:
+        old = by_id.get(number)
+        if old is None:
+            continue  # 这一会儿里已经被别的途径收起来了，不再收一回、不再记一笔
+        memory.retire(db, old, why="这一周的记录推翻了它，收起来了")
+        notes.append(
+            {
+                "kind": "retired",
+                "text": old.text,
+                "kp_id": old.kp_ids[0] if old.kp_ids else "",
+                "subject": memory.subject_of(db, old),
+            }
+        )
+
+
 async def consolidate(
-    runtime: Runtime, db: Session, student: Student, week_start: date, *, facts: str
+    runtime: Runtime, student_id: int, week_start: date, *, facts: str
 ) -> Consolidation:
     """一周一次的记忆巩固：把还没合并的观察交给记忆管理员，提炼成长期结论。
 
-    被合并的观察收起来，以后不再单独带给教练；被记录推翻的旧结论也收起来。
+    一科一科来：数学的观察和数学原有的结论放在一起，物理的和物理的放在一起，各科用各科的
+    学科包，提炼出来的结论归到那一科。关于他这个人的、不分科的观察和结论算一组。
+    一科的巩固只动这一科的结论：不分科的结论不塞给每一科，也就不会被某一科的记录推翻，
+    不会被收了两回。
+    被合并的观察收起来，以后不再单独带给教练；被记录推翻的旧结论也收起来。都写明原因，
+    家长在“教练对我的了解”里看得到、能恢复。
+    等模型的那一段不占数据库：先开一个短会话看有什么，写结果的时候再开一个。
     模型没回话，观察原样留着。不管成不成，这一周记一笔，下次不再做。
     """
-    done = consolidation_of(db, student.id, week_start)
-    if done is not None:
-        return done
-    # 只带还没合并的观察，旧的在前。有效讲法是原话，原样留着，不合。
-    fresh = memory.visible(db, student_id=student.id, kinds=[MemoryKind.OBSERVATION])
-    fresh = list(reversed(fresh[-CONSOLIDATE_LIMIT:]))
-    held = memory.visible(db, student_id=student.id, kinds=[MemoryKind.CONCLUSION])
-    final = ConsolidationProposal()
-    if fresh:
-        kp_ids = list(dict.fromkeys(kp_id for item in fresh + held for kp_id in item.kp_ids))
-        names = {kp_id: kb.kp_name(db, kp_id) for kp_id in kp_ids}
-        request = consolidation_request(
-            _lead_pack(db, student),
-            facts=facts,
-            fresh=_numbered(fresh, names),
-            held=_numbered(held, names),
-            knowledge_points=[(kp_id, names[kp_id]) for kp_id in kp_ids],
-        )
+    with runtime.db() as db:
+        done = consolidation_of(db, student_id, week_start)
+        if done is not None:
+            return done
+        # 只带还没合并的观察，旧的在前。有效讲法是原话，原样留着，不合。
+        fresh = memory.visible(db, student_id=student_id, kinds=[MemoryKind.OBSERVATION])
+        fresh = list(reversed(fresh[-CONSOLIDATE_LIMIT:]))
+        groups: dict[str, list[int]] = {}
+        for item in fresh:
+            groups.setdefault(memory.subject_of(db, item), []).append(item.id)
+        # 每一科原有的长期结论各归各的组；结论自己那一科（挂着知识点的，学科跟着知识点走）。
+        held: dict[str, list[int]] = {}
+        for item in memory.visible(db, student_id=student_id, kinds=[MemoryKind.CONCLUSION]):
+            held.setdefault(memory.subject_of(db, item), []).append(item.id)
+    merged: set[int] = set()
+    notes: list[dict] = []
+    said: list[str] = []
+    for subject, mine_ids in groups.items():
+        own_ids = held.get(subject, [])
+        with runtime.db() as db:
+            mine, own = _alive(db, mine_ids), _alive(db, own_ids)
+            kp_ids = list(dict.fromkeys(kp_id for item in [*mine, *own] for kp_id in item.kp_ids))
+            names = {kp_id: kb.kp_name(db, kp_id) for kp_id in kp_ids}
+            pack = (
+                subject_book.pack(subject)
+                if subject
+                else _lead_pack(db, db.get(Student, student_id))
+            )
+            request = consolidation_request(
+                pack,
+                facts=facts,
+                fresh=_numbered(mine, names),
+                held=_numbered(own, names),
+                knowledge_points=[(kp_id, names[kp_id]) for kp_id in kp_ids],
+            )
+        # 这一段等模型，不开着数据库会话。
         outcome = await invoke(
             runtime.provider,
             request,
-            student_id=student.id,
+            student_id=student_id,
             log=runtime.log,
             fallback=Fallback(ConsolidationProposal(), "记忆管理员没有回话，观察原样留着"),
             sleep=runtime.sleep,
         )
         checked, changes = guards.check_consolidation(
             outcome.value,
-            sources={item.id for item in fresh},
-            settled={item.id for item in held},
+            sources={item.id for item in mine},
+            settled={item.id for item in own},
             kp_ids=set(kp_ids),
         )
         final = outcome.finalise(checked, changes)
-    by_id = {item.id: item for item in fresh + held}
-    merged: set[int] = set()
-    notes: list[dict] = []
-    for merge in final.conclusions:
-        first = by_id.get(merge.sources[0]) if merge.sources else None
-        memory.add(
-            db,
-            student_id=student.id,
-            kind=MemoryKind.CONCLUSION,
-            text=merge.text,
-            kp_ids=[merge.kp_id] if merge.kp_id else [],
-            source_session_id=first.source_session_id if first is not None else None,
+        with runtime.db() as db:
+            _settle(
+                db,
+                student_id=student_id,
+                subject=subject,
+                final=final,
+                ids=[*mine_ids, *own_ids],
+                merged=merged,
+                notes=notes,
+            )
+        if final.note:
+            said.append(final.note)
+    if said:
+        notes.insert(0, {"kind": "summary", "text": "\n".join(said)})
+    with runtime.db() as db:
+        row = Consolidation(
+            student_id=student_id,
+            week_start=week_start.isoformat(),
+            merged=len(merged),
+            notes=notes,
         )
-        merged.update(merge.sources)
-        notes.append(
-            {
-                "kind": "conclusion",
-                "text": merge.text,
-                "kp_id": merge.kp_id,
-                "sources": merge.sources,
-            }
-        )
-    for number in final.settled:
-        old = by_id[number]
-        notes.append(
-            {"kind": "retired", "text": old.text, "kp_id": old.kp_ids[0] if old.kp_ids else ""}
-        )
-    for number in sorted(merged | set(final.settled)):
-        memory.hide(db, by_id[number])
-    if final.note:
-        notes.insert(0, {"kind": "summary", "text": final.note})
-    row = Consolidation(
-        student_id=student.id,
-        week_start=week_start.isoformat(),
-        merged=len(merged),
-        notes=notes,
-    )
-    db.add(row)
-    db.commit()
-    db.refresh(row)
+        db.add(row)
+        db.commit()
+        db.refresh(row)
     return row
 
 
@@ -745,10 +808,14 @@ async def close_week(runtime: Runtime, student_id: int, week_start: date) -> dic
                 db.add(report)
                 db.commit()
                 db.refresh(report)
-            done = await consolidate(runtime, db, student, week_start, facts=report.narrative)
+            report_id, narrative = report.id, report.narrative
+        # 巩固要等模型：这一段不开着数据库会话（见 consolidate）。
+        done = await consolidate(runtime, student_id, week_start, facts=narrative)
+        with runtime.db() as db:
+            report = db.get(Report, report_id)
             note = summary_of(done)
-            if note and f"教练这一周新记住的：{note}" not in report.narrative:
-                report.narrative = f"{report.narrative}\n教练这一周新记住的：{note}"
+            if report is not None and note and f"教练这一周新记住的：{note}" not in narrative:
+                report.narrative = f"{narrative}\n教练这一周新记住的：{note}"
                 db.commit()
             plan = planning.weekly_of(db, student_id, week_start)
             if plan is not None and plan.status != WeeklyPlanStatus.CLOSED:

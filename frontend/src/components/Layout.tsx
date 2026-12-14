@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { Fragment, useEffect, useState, type CSSProperties } from "react";
 import {
   Link,
   NavLink,
@@ -7,64 +7,69 @@ import {
   useNavigate,
 } from "react-router-dom";
 import { api } from "../api";
+import { useFeatures } from "../boot";
+import PageGuard from "./PageGuard";
 import { useStudent } from "../student";
 import type { Health } from "../types";
 
-const LEARNING = [
-  { to: "/today", label: "今日" },
-  { to: "/practice", label: "练习" },
-  { to: "/week", label: "周计划" },
-  { to: "/help", label: "解题辅导" },
-  { to: "/explore", label: "课外探索" },
-  { to: "/map", label: "知识地图" },
-  { to: "/memory", label: "教练对我的了解" },
-  { to: "/mistakes", label: "错题本" },
-];
+/** 左侧栏的一项。within：从这一页点进去的别的地址（一张练习卷、一份报告），也照样点亮这一项。 */
+// feature：这一项属于哪个能关的功能，关着的时候不显示。
+type NavItem = { to: string; label: string; within?: RegExp; feature?: string };
 
-const FAMILY = [
-  { to: "/parent", label: "家长总览" },
-  { to: "/library", label: "拓展库" },
-  { to: "/papers", label: "试卷" },
-  { to: "/sheets", label: "家长出题" },
-  { to: "/reports", label: "报告" },
-  { to: "/roadmap", label: "成长路线" },
-  { to: "/records", label: "练习记录" },
-];
-
-const MANAGEMENT = [
-  { to: "/start", label: "开始使用" },
-  { to: "/students", label: "学生档案" },
-  { to: "/status", label: "运行状态" },
-  { to: "/settings", label: "设置" },
-];
-
-const HELP = [
-  { to: "/guide", label: "使用指导" },
-  { to: "/ask", label: "问怎么用" },
+// 左侧栏三组十项。原来分开的页面并成了一页里的几栏（见 App.tsx），一个地址一项。
+const GROUPS: [string, NavItem[]][] = [
+  [
+    "学习",
+    [
+      { to: "/today", label: "今日" },
+      { to: "/coach", label: "问教练" },
+      { to: "/mistakes", label: "错题本" },
+      { to: "/map", label: "知识地图" },
+      { to: "/growth", label: "成长", within: /^\/reports(\/|$)/ },
+    ],
+  ],
+  [
+    "家长",
+    [
+      { to: "/parent", label: "总览" },
+      {
+        to: "/papers",
+        label: "试卷与练习卷",
+        within: /^\/(sheets|mocks)(\/|$)/,
+      },
+      { to: "/family", label: "档案与设置" },
+      { to: "/library", label: "拓展库", feature: "explore" },
+    ],
+  ],
+  ["帮助", [{ to: "/guide", label: "使用指导" }]],
 ];
 
 export default function Layout() {
   const [health, setHealth] = useState<Health | null>(null);
   const [unreachable, setUnreachable] = useState(false);
+  const [navOpen, setNavOpen] = useState(false);
   const { students, current, choose, subject, chooseSubject, subjectName } =
     useStudent();
+  const on = useFeatures();
   const location = useLocation();
   const navigate = useNavigate();
+  // 页里开着哪一栏。换了栏也算换页面；只是地址上别的参数变了（比如关掉学科画像）不算。
+  const tab = new URLSearchParams(location.search).get("tab");
 
-  // 在看一个孩子的练习时换成另一个孩子：回到练习开始区，别让两个人看同一次练习。
+  // 在练着的时候换成另一个孩子：回到“今日”，别让两个人看同一次练习。
   function switchTo(id: number) {
     choose(id);
-    if (/^\/practice\/\d+/.test(location.pathname)) navigate("/practice");
+    if (/^\/practice\/\d+/.test(location.pathname)) navigate("/today");
   }
 
-  // 在练某一科的时候换成另一科：也回到练习开始区。别的页面自己照现在的学科重新取数。
+  // 在练某一科的时候换成另一科：也回到“今日”。别的页面自己照现在的学科重新取数。
   function switchSubject(id: string) {
     if (id === subject) return;
     chooseSubject(id);
-    if (/^\/practice\/\d+/.test(location.pathname)) navigate("/practice");
+    if (/^\/practice\/\d+/.test(location.pathname)) navigate("/today");
   }
 
-  // 每换一个页面重读一次：在“设置”里刚接上模型，左下角的“模拟模型”要跟着变。
+  // 每换一个页面重读一次：在“模型接入”里刚接上模型，左下角的“模拟模型”要跟着变。
   useEffect(() => {
     api
       .health()
@@ -75,14 +80,41 @@ export default function Layout() {
       .catch(() => setUnreachable(true));
   }, [location.pathname]);
 
-  // 换页面就回到顶上。不然从很长的页面（比如使用指导）下半截点走，新页面停在一半。
+  // 换页面就回到顶上并收起窄屏菜单。
   useEffect(() => {
     window.scrollTo(0, 0);
-  }, [location.pathname]);
+    setNavOpen(false);
+  }, [location.pathname, tab]);
 
   return (
     <div className="shell">
-      <aside className="sidebar">
+      <header className="mobile-bar">
+        <button
+          type="button"
+          className="button ghost"
+          aria-expanded={navOpen}
+          onClick={() => setNavOpen((v) => !v)}
+        >
+          {navOpen ? "收起菜单" : "☰ 菜单"}
+        </button>
+        <div className="mobile-bar-title">
+          <span className="brand-mark">学</span>
+          <span>课外辅导</span>
+          {current && (
+            <span className="badge muted">
+              {current.avatar} {current.nickname || current.name}
+            </span>
+          )}
+        </div>
+      </header>
+      {navOpen && (
+        <div
+          className="sidebar-backdrop"
+          onClick={() => setNavOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+      <aside className={navOpen ? "sidebar open" : "sidebar"}>
         <div className="brand">
           <span className="brand-mark">学</span>
           <span>课外辅导</span>
@@ -109,7 +141,7 @@ export default function Layout() {
             </button>
           ))}
           {students.length === 0 && (
-            <Link className="who-item" to="/students">
+            <Link className="who-item" to="/family">
               还没有档案，先建一个
             </Link>
           )}
@@ -133,30 +165,30 @@ export default function Layout() {
           </div>
         )}
         <nav>
-          <p className="nav-heading">学习</p>
-          {LEARNING.map((item) => (
-            <NavLink key={item.to} to={item.to} className="nav-item">
-              {item.label}
-            </NavLink>
-          ))}
-          <p className="nav-heading">家长</p>
-          {FAMILY.map((item) => (
-            <NavLink key={item.to} to={item.to} className="nav-item">
-              {item.label}
-            </NavLink>
-          ))}
-          <p className="nav-heading">管理</p>
-          {MANAGEMENT.map((item) => (
-            <NavLink key={item.to} to={item.to} className="nav-item">
-              {item.label}
-            </NavLink>
-          ))}
-          <p className="nav-heading">帮助</p>
-          {HELP.map((item) => (
-            <NavLink key={item.to} to={item.to} className="nav-item">
-              {item.label}
-            </NavLink>
-          ))}
+          {GROUPS.map(([heading, items]) => {
+            // 关着的功能，它的入口不显示；一组里一项都不剩的，连标题也不显示。
+            const shown = items.filter(
+              (item) => !item.feature || on(item.feature),
+            );
+            return (
+              <Fragment key={heading}>
+                {shown.length > 0 && <p className="nav-heading">{heading}</p>}
+                {shown.map((item) => (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    className={({ isActive }) =>
+                      isActive || item.within?.test(location.pathname)
+                        ? "nav-item active"
+                        : "nav-item"
+                    }
+                  >
+                    {item.label}
+                  </NavLink>
+                ))}
+              </Fragment>
+            );
+          })}
         </nav>
         <div className="sidebar-footer">
           {unreachable && <span className="badge danger">后端未启动</span>}
@@ -168,7 +200,9 @@ export default function Layout() {
         </div>
       </aside>
       <main className="main">
-        <Outlet />
+        <PageGuard key={location.pathname}>
+          <Outlet />
+        </PageGuard>
       </main>
     </div>
   );

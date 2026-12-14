@@ -31,10 +31,14 @@ error_types:
 grading:
   method: handwritten_steps     # 拍手写解答，逐步批改
 interaction: [handwritten_photo, drawing]
-memory_item_types: [wrong_problem, method_insight]
+# 写小结时值得多看一眼的地方，填进记忆管理员的提示词。
+memory_guide:
+  - 建模：会不会先把题目翻成物理过程（受力分析、分段），漏在哪一类（摩擦力方向、隐含条件）
+  - 图像与单位：读图像、换算单位、有效数字
+  - 实验题：控制变量、误差分析说不说得清
 # 这一科的题和作答怎么写。填进各科共用的提示词里。
 notes:
-  writing: '物理量和公式用 LaTeX，数值带上单位（米、千克、秒、牛顿、伏特……），同一道题里单位的写法前后一致'
+  writing: '物理量和公式用 LaTeX，每一个公式都要整个包在公式记号里（行内用 $…$ 或 \(…\)），数值带上单位（米、千克、秒、牛顿、伏特……），同一道题里单位的写法前后一致'
   beyond: "（比如用图像来分析运动过程、用能量的观点代替逐步分析受力）"
   question_types: "选择题、填空题、实验题、计算题、解答题、作图题"
   easy: "一步就能套公式做完的题"

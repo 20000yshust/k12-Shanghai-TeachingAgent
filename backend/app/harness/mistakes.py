@@ -25,9 +25,11 @@ from app.db.models import (
     SessionItem,
     Student,
 )
+from app.harness import memory
 from app.harness import subjects as subject_book
 from app.kb import store as kb
 from app.llm.usage import utcnow
+from app.packs import load_subject_pack
 from app.schemas import iso_z
 
 # 每次复习隔几天（从记下这道错题的那天算）。
@@ -37,6 +39,8 @@ REVIEW_BATCH = 5
 # 复习到多少分算过关：一次做对，最多要过一级提示。
 # 靠二级以上的提示做对、看了解答、第一次交错了再改对的，都不算。
 REVIEW_PASS = 0.75
+# 一道错题五轮都过了，挂着它的旧观察收起来时写的原因。
+OVERCOME_WHY = "这道错题复习连过五轮，看样子已经好了，收起来了"
 STATUS_WORDS = {
     MistakeStatus.OPEN: "在复习",
     MistakeStatus.MASTERED: "已掌握",
@@ -193,12 +197,42 @@ def settle(db: Session, review: Review, *, correct: bool) -> Mistake:
         for row in rest:
             row.status = ReviewStatus.SKIPPED
         schedule(db, mistake, cycle=review.cycle + 1, today=today)
+        _remember_relapse(db, mistake, review)
     elif not rest:
         mistake.status = MistakeStatus.MASTERED
         mistake.closed_at = review.done_at
+        # 这个地方练稳了：挂着它的旧观察（多半是“在这里卡住”那一类）收起来，教练不用再反复提醒。
+        memory.overcome(
+            db,
+            student_id=mistake.student_id,
+            kp_ids=mistake.kp_ids,
+            why=OVERCOME_WHY,
+            save=False,
+        )
     else:
         _push_back(rest, today)
     return mistake
+
+
+def _remember_relapse(db: Session, mistake: Mistake, review: Review) -> None:
+    """隔了几天再做又没做出来：记一条观察，下次教他这个知识点时教练知道这道坎还在。
+
+    只记隔三天以上的那几次（第二轮以后）：头一天没过多半是还没记熟，不算规律。
+    """
+    if review.sequence < 2:
+        return
+    pack = load_subject_pack(mistake.subject)
+    why = pack.error_type_name(mistake.error_type) if mistake.error_type else ""
+    name = "、".join(kb.kp_name(db, kp_id) for kp_id in mistake.kp_ids) or "这道题"
+    memory.add(
+        db,
+        student_id=mistake.student_id,
+        kind="observation",
+        text=f"{name}的错题隔了 {gap(review.sequence)} 天重做又没做出来"
+        + (f"，还是错在{why}" if why else ""),
+        kp_ids=mistake.kp_ids,
+        subject=mistake.subject,
+    )
 
 
 def of_paper_item(db: Session, paper_item_id: int) -> Mistake | None:
@@ -210,6 +244,37 @@ def of_paper_item(db: Session, paper_item_id: int) -> Mistake | None:
             Mistake.status != MistakeStatus.RETIRED,
         )
     ).first()
+
+
+def of_item(db: Session, item_id: int) -> Mistake | None:
+    """解题辅导里的一道题在错题本里的那一道。没记过错题（他自己做出来了）就是 None。"""
+    return db.scalars(
+        select(Mistake).where(
+            Mistake.source == "session_item",
+            Mistake.source_id == item_id,
+            Mistake.status != MistakeStatus.RETIRED,
+        )
+    ).first()
+
+
+def open_review(db: Session, item: SessionItem) -> Review | None:
+    """解题辅导里问完的这道题，接下来能做的那次复习：错题本里有它、还有没做的复习，
+    而且这次辅导里还没拿它出过题。
+
+    趁热做的那次复习要到收尾才结算，做完以后看上去还是“没做”。所以要排除这次会话里已经出过题的。
+    """
+    mistake = of_item(db, item.id)
+    if mistake is None:
+        return None
+    review = pending_review(db, mistake)
+    if review is None:
+        return None
+    used = db.scalars(
+        select(SessionItem.id).where(
+            SessionItem.session_id == item.session_id, SessionItem.review_id == review.id
+        )
+    ).first()
+    return None if used is not None else review
 
 
 def pending_review(db: Session, mistake: Mistake) -> Review | None:
@@ -355,17 +420,11 @@ def _sources(db: Session, mistake: Mistake) -> dict:
         item = db.get(SessionItem, mistake.source_id)
         if item is None:
             return {}
-        photo = next(
-            (
-                row.id
-                for row in db.scalars(
-                    select(Artifact.id).where(
-                        Artifact.item_id == item.id, Artifact.kind == ArtifactKind.QUESTION_PHOTO
-                    )
-                ).all()
-            ),
-            None,
-        )
+        photo = db.scalars(
+            select(Artifact.id).where(
+                Artifact.item_id == item.id, Artifact.kind == ArtifactKind.QUESTION_PHOTO
+            )
+        ).first()
         return {"session_id": item.session_id, "question_photo_id": photo}
     if mistake.source == "paper_item":
         item = db.get(PaperItem, mistake.source_id)

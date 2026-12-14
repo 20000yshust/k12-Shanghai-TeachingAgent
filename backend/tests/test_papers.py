@@ -17,7 +17,9 @@ from app.db.models import (
     ArtifactKind,
     KnowledgePoint,
     KpGradeRequirement,
+    MemoryKind,
     Mistake,
+    Paper,
     PaperItem,
     PipelineRun,
     PracticeSession,
@@ -29,17 +31,18 @@ from app.db.models import (
     StudentKpState,
 )
 from app.db.models import Diagnosis as DiagnosisRow
-from app.harness import crops, guards, mistakes, papers, pipelines
-from app.harness.invoke import InMemoryDecisionLog
-from app.harness.runtime import Runtime
+from app.harness import crops, exams, guards, memory, mistakes, papers, pipelines
+from app.harness.invoke import InMemoryDecisionLog, Runtime
 from app.harness.sessions import (
     INTAKE_FAILED,
+    INTERRUPTED,
     READ_FAILED,
+    REPORT_PENDING,
     Engine,
     EngineError,
     recover_interrupted,
 )
-from app.harness.store import add_artifact, start_run
+from app.harness.store import add_artifact, fail_run, start_run
 from app.llm.scripted import ScriptedProvider
 from app.llm.types import LLMError
 from tests.test_api_practice import App
@@ -106,6 +109,18 @@ DIAGNOSIS = js(
     {
         "findings": [{"kp_id": KP, "status": "shaky", "evidence": "第 1 题对、第 2 题错"}],
         "focus": [KP],
+    }
+)
+
+# 卷子入库以后，记忆管理员看一眼整份卷子，写一两条跨题的观察。
+INSIGHT = js(
+    {
+        "what_practised": [],
+        "errors": [],
+        "effective_explanations": [],
+        "student_mood": "",
+        "next_suggestion": "",
+        "memory_notes": [{"text": "解方程写到移项那一步就停了，卷面上没写下去", "kp_id": KP}],
     }
 )
 
@@ -243,6 +258,16 @@ async def test_a_paper_is_read_prepared_and_then_waits_for_the_parent(container,
     assert "刻度" in rig.seen[0][0]["content"]
     assert "这是试卷的第 1 页" in rig.seen[0][-1]["content"][0]["text"]
     assert all(entry.status == "accepted" for entry in rig.log.entries)
+    # 试卷页最上面的汇总提醒家长：这份卷子等着核对。
+    assert rig.engine.paper_overview(elder)["attention"] == [
+        {
+            "paper_id": paper_id,
+            "title": "六年级数学期中卷",
+            "subject": "math",
+            "what": "confirming",
+            "word": "等你核对",
+        }
+    ]
 
 
 async def test_a_question_the_teacher_marked_has_to_be_checked_one_by_one(container, family):
@@ -377,6 +402,53 @@ async def test_a_blank_paper_only_collects_its_questions(container, family):
         assert db.get(Student, elder).onboarding_state == "created"
 
 
+async def test_a_blank_paper_with_a_few_unreadable_marks_is_still_a_blank_paper(container, family):
+    """空白卷上印着的横线被当成笔迹、读成“[看不清]”：这还是一份没做过的卷子，
+    不能记成一场“全都没做”的考试（那是几十道错题、掌握度全跌、还占掉起点报告）。"""
+    elder, _ = family
+    unclear = grading_json(steps=(("横线上[看不清]", False, "看不清"),))
+    blank = page(
+        question("16", BOX1, stem="求 $S_1$"),
+        question("17", BOX2, stem=STEM2, answer="[看不清]"),
+        question("18", BOX1, stem="解方程 $x=1$", answer="[看不清]"),
+    )
+    rig = Rig(
+        container,
+        [
+            blank,
+            locate(96, 204),
+            tag(),
+            verify(),
+            locate(198, 322),
+            tag(),
+            verify(),
+            unclear,
+            locate(96, 204),
+            tag(),
+            verify(),
+            unclear,
+        ],
+    )
+    paper_id, view = await enter(rig, container, elder)
+    assert [item["mark"] for item in view["draft"]["items"]] == ["blank", "none", "none"]
+    await rig.engine.confirm_paper(
+        paper_id, view["confirmation"]["id"], status="accepted", items=draft_items(view)
+    )
+
+    view = rig.engine.paper_view(paper_id)
+    assert view["paper"]["status"] == "ready" and view["report"] is None
+    note = view["paper"]["note"]
+    assert "没有作答" in note and "第 17、18 题的笔迹没读出来，按没做算了" in note
+    assert [item["mark"] for item in view["items"]] == ["blank"] * 3
+    assert [item["student_answer"] for item in view["items"]] == ["", "", ""]
+    with container.db.session() as db:
+        assert db.scalars(select(Mistake)).all() == []
+        assert db.scalars(select(StudentKpState)).all() == []
+        # 汇总里也不把它算成一次考试。
+        assert exams.entered(db, elder) == []
+    assert rig.engine.paper_overview(elder)["subjects"] == []
+
+
 async def test_an_unclear_answer_is_left_for_a_person_to_judge(container, family):
     elder, _ = family
     unclear = grading_json(steps=(("3×4=1[看不清]", False, "看不清"),))
@@ -401,7 +473,7 @@ async def test_an_unclear_answer_is_left_for_a_person_to_judge(container, family
 
 async def test_confirming_stores_the_paper_mistakes_and_a_baseline_report(container, family):
     elder, _ = family
-    rig = Rig(container, [*TWO_QUESTIONS, DIAGNOSIS])
+    rig = Rig(container, [*TWO_QUESTIONS, DIAGNOSIS, INSIGHT])
     paper_id, view = await enter(rig, container, elder)
     items = draft_items(view)
     items[0]["number"] = "1"  # 原样交回
@@ -429,6 +501,12 @@ async def test_confirming_stores_the_paper_mistakes_and_a_baseline_report(contai
     for item in stored:
         assert item["crop_url"].startswith("/api/files/")
         assert _crop_path(rig, item["id"]).is_file()
+    # 整份卷子上看得出来的观察记进了这一科的记忆，挂着卷面上的知识点。
+    with container.db.session() as db:
+        notes = memory.visible(db, student_id=elder, kinds=[MemoryKind.OBSERVATION])
+        assert [(note.text, note.kp_ids) for note in notes] == [
+            ("解方程写到移项那一步就停了，卷面上没写下去", [KP])
+        ]
     # 题目进了公共题库，另一个孩子也看得到；学生的作答和名字没有跟着进去。
     with container.db.session() as db:
         bank = db.scalars(select(Question)).all()
@@ -467,7 +545,8 @@ async def test_confirming_stores_the_paper_mistakes_and_a_baseline_report(contai
         assert [proof["id"] for proof in conclusion["evidence"]] == [stored[1]["id"]]
         assert db.scalars(select(DiagnosisRow)).one().focus == [KP]
         assert db.get(Student, elder).onboarding_state == "calibrated"
-    assert rig.roles()[-1] == "诊断员"
+    # 诊断写完报告，记忆管理员看一眼整份卷子。
+    assert rig.roles()[-2:] == ["诊断员", "记忆管理员"]
     with pytest.raises(EngineError, match="已经入库"):
         await rig.engine.intake(paper_id)
 
@@ -480,7 +559,7 @@ def _crop_path(rig: Rig, item_id: int) -> Path:
 
 async def test_the_second_paper_of_a_child_becomes_an_exam_review(container, family):
     elder, _ = family
-    rig = Rig(container, [*TWO_QUESTIONS, DIAGNOSIS, *TWO_QUESTIONS, DIAGNOSIS])
+    rig = Rig(container, [*TWO_QUESTIONS, DIAGNOSIS, INSIGHT, *TWO_QUESTIONS, DIAGNOSIS, INSIGHT])
     for _ in range(2):
         paper_id, view = await enter(rig, container, elder)
         await rig.engine.confirm_paper(
@@ -503,7 +582,7 @@ async def test_a_child_who_does_not_share_keeps_the_questions_to_themself(contai
     with container.db.session() as db:
         db.get(Student, elder).share_questions = False
         db.commit()
-    rig = Rig(container, [*TWO_QUESTIONS, DIAGNOSIS])
+    rig = Rig(container, [*TWO_QUESTIONS, DIAGNOSIS, INSIGHT])
     paper_id, view = await enter(rig, container, elder)
     assert view["student"]["share_questions"] is False
     await rig.engine.confirm_paper(
@@ -536,7 +615,7 @@ async def test_the_same_paper_entered_for_both_children_shares_the_bank_question
     """两个孩子录了同一份卷子：先录的那个开着开关，同一道题只放一次，两个人都能用。"""
     elder, younger = family
     for child in (elder, younger):
-        rig = Rig(container, [*TWO_QUESTIONS, DIAGNOSIS])
+        rig = Rig(container, [*TWO_QUESTIONS, DIAGNOSIS, INSIGHT])
         paper_id, view = await enter(rig, container, child)
         await rig.engine.confirm_paper(
             paper_id, view["confirmation"]["id"], status="accepted", items=draft_items(view)
@@ -559,7 +638,7 @@ async def test_the_same_paper_is_banked_twice_when_it_is_not_shared(container, f
         db.get(Student, elder).share_questions = False
         db.commit()
     for child in (elder, younger):
-        rig = Rig(container, [*TWO_QUESTIONS, DIAGNOSIS])
+        rig = Rig(container, [*TWO_QUESTIONS, DIAGNOSIS, INSIGHT])
         paper_id, view = await enter(rig, container, child)
         await rig.engine.confirm_paper(
             paper_id, view["confirmation"]["id"], status="accepted", items=draft_items(view)
@@ -602,7 +681,7 @@ async def test_rejecting_the_reading_discards_the_paper(container, family):
 
 async def test_bad_items_are_refused_with_a_plain_message(container, family):
     elder, _ = family
-    rig = Rig(container, [*TWO_QUESTIONS, DIAGNOSIS])
+    rig = Rig(container, [*TWO_QUESTIONS, DIAGNOSIS, INSIGHT])
     paper_id, view = await enter(rig, container, elder)
     items = draft_items(view)
     items[1]["mark"] = "sort of"
@@ -623,7 +702,7 @@ async def test_bad_items_are_refused_with_a_plain_message(container, family):
 
 async def test_an_edited_draft_is_recorded_as_edited(container, family):
     elder, _ = family
-    rig = Rig(container, [*TWO_QUESTIONS, DIAGNOSIS])
+    rig = Rig(container, [*TWO_QUESTIONS, DIAGNOSIS, INSIGHT])
     paper_id, view = await enter(rig, container, elder)
     items = draft_items(view)
     items[0]["kp_ids"] = [KP2]
@@ -662,7 +741,7 @@ async def test_a_crash_during_prepare_can_be_resumed_without_reading_the_pages_a
     container, family, monkeypatch
 ):
     elder, _ = family
-    rig = Rig(container, [*TWO_QUESTIONS, DIAGNOSIS])
+    rig = Rig(container, [*TWO_QUESTIONS, DIAGNOSIS, INSIGHT])
     original = papers._prepare
 
     async def boom(*args, **kwargs):
@@ -693,9 +772,78 @@ async def test_closing_the_app_midway_leaves_a_paper_that_can_be_continued(conta
     assert recover_interrupted(container.db.session_factory) == []
     view = rig.engine.paper_view(paper_id)
     assert view["busy"] is False and view["can_resume"] is True and view["error"] == INTAKE_FAILED
+    # 列表里和汇总里都得叫人回来接着录，不能一直写着“录入中”。
+    row = rig.engine.paper_list(elder)[0]
+    assert (row["status"], row["stalled"], row["report_pending"]) == ("importing", True, False)
+    assert rig.engine.paper_overview(elder)["attention"] == [
+        {
+            "paper_id": paper_id,
+            "title": row["title"],
+            "subject": "math",
+            "what": "stalled",
+            "word": "录到一半断了，接着录",
+        }
+    ]
     # 点"继续"：从这条流水线接着跑。
     await rig.engine.intake(paper_id)
     assert rig.engine.paper_view(paper_id)["paper"]["status"] == "confirming"
+
+
+async def test_a_paper_stored_before_its_report_was_written_can_have_it_written(
+    container, family, monkeypatch
+):
+    """卷子入库了，写报告那一步出了错（或者关了应用）：卷子在、题都在，报告要补得上，别的东西不能入两遍。"""
+    elder, _ = family
+    rig = Rig(container, [*TWO_QUESTIONS, DIAGNOSIS, INSIGHT])
+    paper_id, view = await enter(rig, container, elder)
+    original = papers._diagnose
+
+    async def boom(*args, **kwargs):
+        raise RuntimeError("模型接口不通")
+
+    monkeypatch.setattr(papers, "_diagnose", boom)
+    await rig.engine.confirm_paper(
+        paper_id, view["confirmation"]["id"], status="accepted", items=draft_items(view)
+    )
+
+    view = rig.engine.paper_view(paper_id)
+    assert view["paper"]["status"] == "ready" and len(view["items"]) == 2
+    assert view["report"] is None and view["busy"] is False
+    assert (view["can_resume"], view["can_reread"]) == (True, False)
+    assert (view["stage"], view["error"]) == ("diagnose", REPORT_PENDING)
+    row = rig.engine.paper_list(elder)[0]
+    assert (row["report_pending"], row["stalled"]) == (True, False)
+    assert rig.engine.paper_overview(elder)["attention"][-1]["what"] == "report_pending"
+    rig.engine.check_paper(paper_id, "intake")  # 接口上的“接着写报告”不会被挡回去
+
+    # 关应用打断的（启动时记成“应用关闭时中断”）也一样。
+    with container.db.session() as db:
+        fail_run(db, papers.latest_run(db, db.get(Paper, paper_id)), INTERRUPTED)
+    assert rig.engine.paper_view(paper_id)["can_resume"] is True
+
+    monkeypatch.setattr(papers, "_diagnose", original)
+    await rig.engine.intake(paper_id)
+    view = rig.engine.paper_view(paper_id)
+    assert view["report"]["kind"] == "baseline" and view["error"] == ""
+    assert (view["can_resume"], view["can_reread"], view["busy"]) == (False, False, False)
+    row = rig.engine.paper_list(elder)[0]
+    assert (row["report_pending"], row["stalled"], row["report_id"]) == (
+        False,
+        False,
+        view["report"]["id"],
+    )
+    assert rig.engine.paper_overview(elder)["attention"] == []
+    # 题目、错题、题库里的题、诊断都没有入两遍；卷面没有重读。
+    with container.db.session() as db:
+        assert len(papers.items_of_paper(db, db.get(Paper, paper_id))) == 2
+        assert len(db.scalars(select(Mistake)).all()) == 1
+        assert len(db.scalars(select(Question)).all()) == 2
+        assert len(db.scalars(select(DiagnosisRow)).all()) == 1
+    assert rig.roles().count("诊断员") == 1
+    with pytest.raises(EngineError, match="已经入库"):
+        await rig.engine.intake(paper_id)
+    with pytest.raises(EngineError, match="已经入库"):
+        rig.engine.check_paper(paper_id, "intake")
 
 
 # ---------- 没有模型也能定的部分 ----------
@@ -951,7 +1099,7 @@ def app(tmp_path):
             "focus": [REAL_KP],
         }
     )
-    application.script(
+    one_paper = [
         PAGE,
         locate(96, 204),
         real_tag,
@@ -961,7 +1109,8 @@ def app(tmp_path):
         verify(),
         WRONG,
         real_diagnosis,
-    )
+    ]
+    application.script(*one_paper, *one_paper)
     yield application
     application.close()
 
@@ -1024,6 +1173,87 @@ def test_a_paper_goes_in_through_the_api_and_ends_with_a_report(app):
     assert app.client.delete(f"/api/papers/{view['paper']['id']}").status_code == 409
 
 
+def test_a_report_that_did_not_get_written_can_be_finished_through_the_api(app, monkeypatch):
+    elder = app.child("陈舟")["id"]
+    page_id = upload_page(app, elder)
+    paper_id = app.client.post(
+        "/api/papers", json={"student_id": elder, "artifact_ids": [page_id], "title": "月考卷"}
+    ).json()["paper"]["id"]
+    view = app.client.get(f"/api/papers/{paper_id}").json()
+    items = [{**item} for item in view["draft"]["items"]]
+    original = papers._diagnose
+
+    async def boom(*args, **kwargs):
+        raise RuntimeError("模型接口不通")
+
+    monkeypatch.setattr(papers, "_diagnose", boom)
+    response = app.client.post(
+        f"/api/confirmations/{view['confirmation']['id']}",
+        json={"status": "accepted", "items": items, "total_score": 100, "score": 90},
+    )
+    assert response.status_code == 202, response.text
+    view = response.json()
+    # 卷子入库了、题都在，只是报告没写出来：界面上看得出，也补得上。
+    assert view["paper"]["status"] == "ready" and len(view["items"]) == 2
+    assert view["report"] is None and view["can_resume"] is True
+    assert view["error"] == REPORT_PENDING
+    listed = app.client.get("/api/papers", params={"student_id": elder}).json()[0]
+    assert (listed["report_pending"], listed["stalled"]) == (True, False)
+    overview = app.client.get("/api/papers/overview", params={"student_id": elder}).json()
+    assert [(row["paper_id"], row["what"], row["word"]) for row in overview["attention"]] == [
+        (paper_id, "report_pending", "入库了，报告没写完")
+    ]
+
+    monkeypatch.setattr(papers, "_diagnose", original)
+    response = app.client.post(f"/api/papers/{paper_id}/intake", json={})
+    assert response.status_code == 202, response.text
+    view = response.json()
+    assert view["report"]["kind"] == "baseline" and view["can_resume"] is False
+    assert (
+        app.client.get("/api/papers/overview", params={"student_id": elder}).json()["attention"]
+        == []
+    )
+    # 补完以后就是一份入库了的卷子。
+    assert app.client.post(f"/api/papers/{paper_id}/intake", json={}).status_code == 409
+
+
+def test_a_check_that_leaves_out_the_exam_day_keeps_the_one_given_when_the_paper_was_entered(
+    app,
+):
+    elder = app.child("陈舟")["id"]
+    entered = []
+    for _ in range(2):
+        page_id = upload_page(app, elder)
+        response = app.client.post(
+            "/api/papers",
+            json={
+                "student_id": elder,
+                "artifact_ids": [page_id],
+                "title": "月考卷",
+                "exam_date": "2026-11-20",
+            },
+        )
+        assert response.status_code == 202, response.text
+        view = response.json()
+        entered.append((view["confirmation"]["id"], draft_items(view)))
+
+    # 没提考试日期：界面上的核对卡每次都带着，接口和脚本不一定。建档那天填的留着。
+    confirmation_id, items = entered[0]
+    response = app.client.post(
+        f"/api/confirmations/{confirmation_id}", json={"status": "accepted", "items": items}
+    )
+    assert response.status_code == 202, response.text
+    assert response.json()["paper"]["exam_date"] == "2026-11-20"
+    # 交回来一个空的日期：家长在核对卡上把它去掉了，以他为准。
+    confirmation_id, items = entered[1]
+    response = app.client.post(
+        f"/api/confirmations/{confirmation_id}",
+        json={"status": "accepted", "items": items, "exam_date": ""},
+    )
+    assert response.status_code == 202, response.text
+    assert response.json()["paper"]["exam_date"] == ""
+
+
 def test_paper_page_guides_come_back_in_permille(app):
     elder = app.child()["id"]
     page_id = upload_page(app, elder)
@@ -1050,3 +1280,192 @@ def test_a_paper_that_is_not_yours_is_not_found(app):
     assert refused.status_code == 409
     assert app.client.delete(f"/api/papers/{paper_id}").status_code == 204
     assert app.client.get(f"/api/papers/{paper_id}").status_code == 404
+
+
+# ---------- 老师判对的题先不解 ----------
+
+
+async def test_a_question_the_teacher_marked_right_is_not_solved_until_it_is_needed(
+    container, family
+):
+    """老师判对的题先不解：讲评只讲没拿到分的，参考解答用不上，而逐题先解占录卷开销的四成。"""
+    elder, _ = family
+    rig = Rig(
+        container,
+        [
+            page(
+                question("1", BOX1, answer="x=5", mark="✓ 10分"),
+                question("2", BOX2, stem=STEM2, mark="✗"),
+            ),
+            locate(96, 204),
+            tag(),
+            locate(198, 322),
+            tag(),
+            verify(),  # 只解第 2 题
+            DIAGNOSIS,
+        ],
+    )
+    paper_id, view = await enter(rig, container, elder)
+    first, second = view["draft"]["items"]
+    assert first["solution_deferred"] is True and first["solution_steps"] == []
+    assert not first.get("solution_missing") and (first["mark"], first["mark_source"]) == (
+        "correct",
+        "teacher",
+    )
+    assert second["solution_deferred"] is False and second["solution_steps"][0] == "移项，得 $3x=6$"
+    assert len(rig.provider.seen) == 6
+
+    # 核对时照老师判的对错收下：第一题还是不用解。
+    await rig.engine.confirm_paper(
+        paper_id,
+        view["confirmation"]["id"],
+        status="accepted",
+        items=[{**first, "mark_checked": True}, {**second, "mark_checked": True}],
+    )
+    stored = rig.engine.paper_view(paper_id)["items"]
+    assert rig.engine.paper_view(paper_id)["paper"]["status"] == "ready"
+    assert (stored[0]["mark"], stored[0]["solution_steps"], stored[0]["question_id"]) == (
+        "correct",
+        [],
+        None,
+    )
+    assert stored[1]["solution_steps"] and stored[1]["question_id"]
+
+
+async def test_a_marked_right_question_changed_by_the_parent_is_solved_before_it_is_stored(
+    container, family
+):
+    """核对时家长把老师判对的题改成了错：讲评和错题本要用参考解答，入库前把这一道补解了。"""
+    elder, _ = family
+    rig = Rig(
+        container,
+        [
+            page(question("1", BOX1, answer="x=5", mark="✓ 10分")),
+            locate(96, 204),
+            tag(),
+            verify(),  # 入库前补解
+            DIAGNOSIS,
+        ],
+    )
+    paper_id, view = await enter(rig, container, elder)
+    first = view["draft"]["items"][0]
+    assert first["solution_deferred"] is True and len(rig.provider.seen) == 3
+    await rig.engine.confirm_paper(
+        paper_id,
+        view["confirmation"]["id"],
+        status="accepted",
+        # 家长顺手把题干改了：按改过的解。
+        items=[{**first, "mark": "wrong", "mark_checked": True, "stem": "解方程 $3x+1=7$"}],
+    )
+    stored = rig.engine.paper_view(paper_id)["items"][0]
+    assert (stored["mark"], stored["stem"]) == ("wrong", "解方程 $3x+1=7$")
+    assert stored["solution_steps"] == ["移项，得 $3x=6$", "系数化为 1，得 $x=2$"]
+    assert stored["question_id"] and len(rig.provider.seen) == 5
+    with container.db.session() as db:
+        mistake = db.scalar(
+            select(Mistake).where(Mistake.source == "paper_item", Mistake.source_id == stored["id"])
+        )
+        assert mistake is not None and mistake.solution_steps == stored["solution_steps"]
+
+
+async def test_the_solution_of_a_marked_right_question_can_be_asked_for_later(container, family):
+    """入库以后想看老师判对那道题的解答：点一下再解。解不出来原话告诉家长，解出来也进题库。"""
+    elder, _ = family
+    gave_up = js(
+        {
+            "verdict": "fail",
+            "reasons": ["题目条件不全"],
+            "solution_steps": [],
+            "final_answer": "",
+            "key_idea": "",
+        }
+    )
+    rig = Rig(
+        container,
+        [
+            page(question("1", BOX1, answer="x=5", mark="✓ 10分")),
+            locate(96, 204),
+            tag(),
+            DIAGNOSIS,
+            gave_up,
+            verify(),
+        ],
+    )
+    paper_id, view = await enter(rig, container, elder)
+    first = view["draft"]["items"][0]
+    await rig.engine.confirm_paper(
+        paper_id,
+        view["confirmation"]["id"],
+        status="accepted",
+        items=[{**first, "mark_checked": True}],
+    )
+    stored = rig.engine.paper_view(paper_id)["items"][0]
+    assert (stored["solution_steps"], stored["question_id"]) == ([], None)
+    seen = len(rig.provider.seen)
+
+    with pytest.raises(EngineError, match="验题员没能解出这道题：题目条件不全"):
+        await rig.engine.solve_paper_item(paper_id, stored["id"])
+    assert rig.engine.paper_view(paper_id)["items"][0]["solution_steps"] == []
+    assert len(rig.provider.seen) == seen + 1
+
+    solved = (await rig.engine.solve_paper_item(paper_id, stored["id"]))["items"][0]
+    assert solved["solution_steps"] == ["移项，得 $3x=6$", "系数化为 1，得 $x=2$"]
+    assert solved["final_answer"] == "x=2" and solved["question_id"]
+    # 已经解好了：再点不多花调用。
+    again = (await rig.engine.solve_paper_item(paper_id, stored["id"]))["items"][0]
+    assert (
+        again["solution_steps"] == solved["solution_steps"] and len(rig.provider.seen) == seen + 2
+    )
+
+    with pytest.raises(EngineError, match="这份卷子上没有这道题"):
+        await rig.engine.solve_paper_item(paper_id, stored["id"] + 100)
+
+
+def test_the_solution_of_a_marked_right_question_can_be_asked_for_through_the_api(tmp_path):
+    """老师判对的题录卷时先不解；入库以后想看，卷子页上点“解出来”。"""
+    application = App(tmp_path)
+    application.script(
+        page(question("1", BOX1, answer="x=5", mark="✓ 10分")),
+        locate(96, 204),
+        tag(REAL_KP),
+        js(
+            {
+                "findings": [{"kp_id": REAL_KP, "status": "solid", "evidence": "第 1 题对"}],
+                "focus": [],
+            }
+        ),
+        verify(),
+    )
+    try:
+        elder = application.child("陈舟")["id"]
+        page_id = upload_page(application, elder)
+        view = application.client.post(
+            "/api/papers", json={"student_id": elder, "artifact_ids": [page_id]}
+        ).json()
+        item = view["draft"]["items"][0]
+        assert item["solution_deferred"] is True and item["solution_steps"] == []
+        view = application.client.post(
+            f"/api/confirmations/{view['confirmation']['id']}",
+            json={"status": "accepted", "items": [{**item, "mark_checked": True}]},
+        ).json()
+        stored = view["items"][0]
+        assert (stored["mark"], stored["solution_steps"], stored["question_id"]) == (
+            "correct",
+            [],
+            None,
+        )
+        # 入库以后点“解出来”：解出来，也进了题库。
+        response = application.client.post(
+            f"/api/papers/{view['paper']['id']}/items/{stored['id']}/solve"
+        )
+        assert response.status_code == 202, response.text
+        solved = response.json()["items"][0]
+        assert solved["solution_steps"][0] == "移项，得 $3x=6$" and solved["question_id"]
+        assert (
+            application.client.post(
+                f"/api/papers/{view['paper']['id']}/items/{stored['id'] + 1}/solve"
+            ).status_code
+            == 409
+        )
+    finally:
+        application.close()

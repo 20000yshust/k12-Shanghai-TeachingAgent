@@ -19,7 +19,7 @@ from app.db.models import (
     TierChange,
 )
 from app.harness import combos, guards, planning, progress, student_model, weekly
-from app.harness.fallbacks import SETTER_GAVE_UP
+from app.harness.guards import SETTER_GAVE_UP
 from app.harness.invoke import REWRITTEN
 from app.harness.sessions import EngineError
 from app.harness.store import create_session, focus_kps, get_session
@@ -201,6 +201,17 @@ async def test_a_question_that_leaves_one_kp_out_is_sent_back_and_the_setter_tri
     assert entry.status == REWRITTEN and entry.changes[0].rule == "new_question"
     assert "没有真正用上「二元一次方程组」" in entry.changes[0].note
     assert len(bank(container)) == 1
+
+
+async def test_a_redraft_hears_every_earlier_complaint_not_only_the_last_one(container, trio):
+    """这一稿缺甲、下一稿缺乙：第三稿要同时听到两条意见，别改好一处又坏另一处。"""
+    only_system = verified("二元一次方程组")
+    rig = Rig(container, [DRAFT, ONE, DRAFT_TWO, only_system, DRAFT, BOTH, HELLO])
+    session_id = await rig.engine.start(student_id=trio, kp_ids=[LIN, SYS])
+
+    again = text_of(rig.seen[4][-1])
+    assert "不懂「二元一次方程组」、「一次函数的图象与性质」这道题也做得出来" in again
+    assert rig.engine.view(session_id)["item"]["status"] == "ready"
 
 
 async def test_a_combination_nobody_can_make_is_given_up_on_like_any_other_question(

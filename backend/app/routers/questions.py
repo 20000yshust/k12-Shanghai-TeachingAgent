@@ -1,16 +1,21 @@
+"""题库和练习卷。"""
+
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import String, cast, func, select
 from sqlalchemy.orm import Session
 
+from app.container import get_container, get_db
 from app.db.models import KnowledgePoint, Question, Student
-from app.deps import get_db
-from app.harness import bank
+from app.harness import bank, drawing, qtypes, worksheets
 from app.harness import subjects as subject_book
-from app.schemas import RetireIn, TagsIn, iso_z
+from app.schemas import RetireIn, TagsIn, WorksheetIn, iso_z
 
-router = APIRouter(prefix="/api/questions", tags=["questions"])
+# ---------- 题库 ----------
+# 题库：给家长抽检用，改标签、下架。
+
+questions_router = APIRouter(prefix="/api/questions", tags=["questions"])
 
 
 def _kp_names(db: Session) -> dict[str, str]:
@@ -46,7 +51,7 @@ def _row(db: Session, question: Question, names: dict[str, str]) -> dict:
     }
 
 
-@router.get("")
+@questions_router.get("")
 def list_questions(
     db: Session = Depends(get_db),
     status_filter: str | None = Query(default=None, alias="status"),
@@ -100,19 +105,33 @@ def list_questions(
     return {"rows": [_row(db, question, names) for question in rows], "total": total}
 
 
-@router.get("/tags")
+@questions_router.get("/{question_id}/figures/{name}")
+def question_figure(question_id: int, name: str, db: Session = Depends(get_db)) -> Response:
+    """题目配的图。
+
+    name 是 question（题目图）、solution（完整的解答图）、solution-3（解答图画到第 3 步）。
+    """
+    svg = drawing.svg(db.get(Question, question_id), name.removesuffix(".svg"))
+    if svg is None:
+        raise HTTPException(status_code=404, detail="这道题没有这张图")
+    return Response(
+        content=svg, media_type="image/svg+xml", headers={"Cache-Control": "public, max-age=86400"}
+    )
+
+
+@questions_router.get("/tags")
 def tags(db: Session = Depends(get_db)) -> list[dict]:
     """题库里在用的题挂了哪些标签，各有多少道。"""
     return bank.tally(db)["tags"]
 
 
-@router.get("/overview")
+@questions_router.get("/overview")
 def overview(db: Session = Depends(get_db)) -> dict:
     """题库总览：公共的、贡献出来的、只留在自己题库里的各有多少。"""
     return bank.tally(db)
 
 
-@router.patch("/{question_id}")
+@questions_router.patch("/{question_id}")
 def edit_tags(question_id: int, payload: TagsIn, db: Session = Depends(get_db)) -> dict:
     """改这道题的标签。标签是题库里筛选用的，比如 期中、2025；录卷子时按卷名自动挂过一回。"""
     question = db.get(Question, question_id)
@@ -131,7 +150,7 @@ def edit_tags(question_id: int, payload: TagsIn, db: Session = Depends(get_db)) 
     return _row(db, question, _kp_names(db))
 
 
-@router.post("/{question_id}/retire")
+@questions_router.post("/{question_id}/retire")
 def retire(question_id: int, payload: RetireIn, db: Session = Depends(get_db)) -> dict:
     """家长发现这道题有问题：下架。以后不再出给任何孩子。"""
     question = db.get(Question, question_id)
@@ -142,3 +161,109 @@ def retire(question_id: int, payload: RetireIn, db: Session = Depends(get_db)) -
     db.commit()
     db.refresh(question)
     return _row(db, question, _kp_names(db))
+
+
+# ---------- 练习卷 ----------
+# 练习卷：家长针对薄弱点开一张，题目在后台出。
+
+worksheets_router = APIRouter(prefix="/api", tags=["worksheets"])
+
+
+def _student(db: Session, student_id: int) -> Student:
+    student = db.get(Student, student_id)
+    if student is None or student.archived_at is not None:
+        raise HTTPException(status_code=404, detail="没有这个学生档案")
+    return student
+
+
+@worksheets_router.get("/students/{student_id}/weak")
+def weak(
+    student_id: int, subject: str = Query(default="math"), db: Session = Depends(get_db)
+) -> list[dict]:
+    """这一科的薄弱点，最该先练的在前。只按记录说。"""
+    return worksheets.weak_points(db, _student(db, student_id), subject)
+
+
+@worksheets_router.get("/students/{student_id}/qtypes")
+def question_types(
+    student_id: int, subject: str = Query(default="math"), db: Session = Depends(get_db)
+) -> dict:
+    """这一科、这个学段能勾的题型（预备班到初三是中考的，高一以上是高考的），照卷面上的先后排。"""
+    return worksheets.types_of(_student(db, student_id), subject)
+
+
+def _start(request: Request, db: Session, sheet) -> dict:
+    """后台开始出题，把这张卷子现在的样子给界面。"""
+    container = get_container(request)
+    answer = worksheets.view(db, sheet)
+    container.get_maker().start(container.get_engine().runtime, sheet.id)
+    return answer
+
+
+@worksheets_router.get("/worksheets")
+def listing(
+    student_id: int, db: Session = Depends(get_db), subject: str = Query(default="")
+) -> list[dict]:
+    """一个孩子的练习卷，新开的在前。说了 subject 就只看那一科的。"""
+    _student(db, student_id)
+    sheets = worksheets.sheet_ids_of(db, student_id)
+    return [
+        worksheets.view(db, sheet) for sheet in sheets if not subject or sheet.subject == subject
+    ]
+
+
+@worksheets_router.post("/worksheets", status_code=202)
+async def create(payload: WorksheetIn, request: Request, db: Session = Depends(get_db)) -> dict:
+    """家长开一张练习卷。题目后台出，拿着编号来问进度。"""
+    student = _student(db, payload.student_id)
+    subject = payload.subject or subject_book.of_student(db, student)[0]
+    try:
+        sheet = worksheets.create(
+            db,
+            student,
+            subject=subject,
+            kp_ids=payload.kp_ids,
+            per_kp=payload.per_kp,
+            tier_mode=payload.tier_mode,
+            qtype_counts=payload.qtypes,
+            combo_size=payload.combo_size,
+            combo_count=payload.combo_count,
+        )
+    except (worksheets.SheetError, qtypes.QTypeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from None
+    return _start(request, db, sheet)
+
+
+@worksheets_router.get("/worksheets/{sheet_id}")
+def read(
+    sheet_id: int, db: Session = Depends(get_db), student_id: int | None = Query(default=None)
+) -> dict:
+    sheet = worksheets.get(db, sheet_id, student_id=student_id)
+    if sheet is None:
+        raise HTTPException(status_code=404, detail="没有这张练习卷")
+    return worksheets.view(db, sheet)
+
+
+@worksheets_router.post("/worksheets/{sheet_id}/resume", status_code=202)
+async def resume(sheet_id: int, request: Request, db: Session = Depends(get_db)) -> dict:
+    """接着出：没出出来的、还没轮到的重新排队。"""
+    sheet = worksheets.get(db, sheet_id)
+    if sheet is None:
+        raise HTTPException(status_code=404, detail="没有这张练习卷")
+    if not worksheets.resume(db, sheet):
+        raise HTTPException(status_code=409, detail="这张练习卷正在出，或者已经出好了")
+    return _start(request, db, sheet)
+
+
+@worksheets_router.delete("/worksheets/{sheet_id}", status_code=204)
+async def drop(sheet_id: int, request: Request, db: Session = Depends(get_db)) -> None:
+    sheet = worksheets.get(db, sheet_id)
+    if sheet is None:
+        raise HTTPException(status_code=404, detail="没有这张练习卷")
+    worksheets.remove(db, sheet)
+    # 起后台任务要在事件循环里：这几个接口是 async 的。
+    await get_container(request).get_maker().cancel(sheet_id)
+
+
+# 按应用里挂载的先后排。两个中间隔着别的模块，main.py 里一个个点名，不整段接。
+ROUTERS = (questions_router, worksheets_router)

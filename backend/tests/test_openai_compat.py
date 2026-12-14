@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Callable
 
@@ -370,3 +371,21 @@ async def test_stream_carries_the_thinking_parameter_too():
     ]
     assert pieces == ["好"]
     assert bodies[0]["thinking"] == {"type": "disabled"}
+
+
+async def test_no_more_requests_than_the_cap_are_in_flight_at_once():
+    """接口的并发上限跟账号余额挂钩：同时最多发 concurrency 路，超出的在应用里排队，不报错。"""
+    flying = {"now": 0, "most": 0}
+
+    async def slow(request: httpx.Request) -> httpx.Response:
+        flying["now"] += 1
+        flying["most"] = max(flying["most"], flying["now"])
+        await asyncio.sleep(0.02)
+        flying["now"] -= 1
+        return httpx.Response(200, json=completion("好"))
+
+    provider, _ = make_provider(slow, concurrency=2)
+    hello = [{"role": "user", "content": "你好"}]
+    await asyncio.gather(*(provider.chat(hello) for _ in range(6)))
+
+    assert flying["most"] == 2

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import re
 import time
 from collections.abc import AsyncIterator, Awaitable
@@ -9,6 +10,7 @@ import openai
 from httpx import AsyncClient
 from openai import AsyncOpenAI
 
+from app.config import DEFAULT_CONCURRENCY
 from app.llm.base import LLMProvider
 from app.llm.types import ChatResult, JsonFormat, LLMError, Message, Thinking, Usage
 
@@ -115,9 +117,13 @@ class OpenAICompatProvider(LLMProvider):
         embedding_model: str | None = None,
         timeout: float = 60.0,
         http_client: AsyncClient | None = None,
+        concurrency: int = DEFAULT_CONCURRENCY,
     ) -> None:
         if not api_key:
             raise LLMError("没有配置密钥")
+        # 同时最多发这么多请求，超出的在这里排队。接口的并发上限和账号余额挂钩，自己先限住，
+        # 一张练习卷几十道一起出时才不会把自己挤到 429。
+        self._gate = asyncio.Semaphore(max(1, concurrency))
         self.model = model
         self.embedding_model = embedding_model
         self.base_url = base_url.rstrip("/")
@@ -174,12 +180,14 @@ class OpenAICompatProvider(LLMProvider):
     ) -> AsyncIterator[str]:
         kwargs = self._kwargs(messages, temperature, max_tokens, thinking, stream=True)
         try:
-            stream = await self._open_stream(kwargs)
-            async for chunk in stream:
-                delta = chunk.choices[0].delta if chunk.choices else None
-                # 思考过程在 reasoning_content 里，这里只往外吐正文。
-                if delta is not None and delta.content:
-                    yield delta.content
+            # 流式回答从发出到结束都占着一路并发，所以整段时间都守着闸门。
+            async with self._gate:
+                stream = await self._open_stream(kwargs)
+                async for chunk in stream:
+                    delta = chunk.choices[0].delta if chunk.choices else None
+                    # 思考过程在 reasoning_content 里，这里只往外吐正文。
+                    if delta is not None and delta.content:
+                        yield delta.content
         except openai.APITimeoutError as error:
             raise LLMError("模型接口超时", retryable=True) from error
         except openai.APIConnectionError as error:
@@ -190,9 +198,10 @@ class OpenAICompatProvider(LLMProvider):
     async def embed(self, texts: list[str]) -> list[list[float]]:
         if not self.embedding_model:
             raise LLMError("没有配置向量模型")
-        response = await _mapped(
-            self._client.embeddings.create(model=self.embedding_model, input=texts)
-        )
+        async with self._gate:
+            response = await _mapped(
+                self._client.embeddings.create(model=self.embedding_model, input=texts)
+            )
         return [item.embedding for item in sorted(response.data, key=lambda item: item.index)]
 
     def _kwargs(
@@ -243,7 +252,8 @@ class OpenAICompatProvider(LLMProvider):
         return kwargs
 
     async def _create(self, kwargs: dict[str, Any]) -> openai.types.chat.ChatCompletion:
-        return await _mapped(self._client.chat.completions.create(**kwargs))
+        async with self._gate:
+            return await _mapped(self._client.chat.completions.create(**kwargs))
 
     async def _create_stream(self, kwargs: dict[str, Any]) -> openai.AsyncStream:
         return await _mapped(self._client.chat.completions.create(**kwargs))

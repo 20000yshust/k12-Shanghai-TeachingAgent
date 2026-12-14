@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from datetime import timedelta
+
 import pytest
 from fastapi.testclient import TestClient
 
-from app import secrets
+from app import dates, secrets
 from app.config import Settings
 from app.container import Container
 from app.main import build_app
@@ -37,6 +39,25 @@ def container(settings) -> Container:
     container = Container.create(settings)
     container.db.initialise()
     return container
+
+
+@pytest.fixture
+def saturday(monkeypatch):
+    """把时钟拨到本周周六上午十点。时间照常往前走，写进数据库的时间戳也一起拨。
+
+    排计划的用例认“今天周几”。周日的“明天”在下一周，这一周的计划里没有它；周一到周五
+    剩的日子多，重新排出来的周计划会多排一项。固定拨到周六，哪一天跑都是同一个局面。
+    这个夹具要写在 container 前面：建档时记下的日期也得是拨过的。
+    """
+    real = dates._system_clock
+    now = real()
+    moved = (
+        (now - timedelta(days=now.astimezone().weekday() - 5))
+        .astimezone()
+        .replace(hour=10, minute=0, second=0, microsecond=0)
+    )
+    offset = now - moved
+    monkeypatch.setattr(dates, "_clock", lambda: real() - offset)
 
 
 @pytest.fixture

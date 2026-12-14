@@ -1,16 +1,27 @@
 """日期：一律按这台电脑所在的时区算"今天""这一周"。
 
-数据库里的时间戳是不带时区的 UTC（见 app.llm.usage.utcnow）。但"今天练了多久""哪天到期""这一周"
-要按本地日期算，不然早上八点以前都算前一天。
+整个应用只认这里的一个时钟：今天是几号、现在几点、写进数据库的时间戳（app.llm.usage.utcnow）
+都从这里拿。测试把它换成一个固定的时刻，排计划用的日期和记录的时间就在同一个时刻上。
+
+数据库里的时间戳是不带时区的 UTC。但"今天练了多久""哪天到期""这一周"要按本地日期算，
+不然早上八点以前都算前一天。
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta, timezone
 
 
+def _system_clock() -> datetime:
+    return datetime.now(UTC)
+
+
+_clock: Callable[[], datetime] = _system_clock
+
+
 def local_now() -> datetime:
-    return datetime.now().astimezone()
+    return _clock().astimezone()
 
 
 def today() -> date:
@@ -19,7 +30,12 @@ def today() -> date:
 
 def now_utc() -> datetime:
     """和数据库里存的时间戳同一个口径：不带时区的 UTC。"""
-    return datetime.now(UTC).replace(tzinfo=None)
+    return _clock().replace(tzinfo=None)
+
+
+def local_day(stamp: datetime) -> date:
+    """数据库里的一个时刻（不带时区的 UTC）是本地的哪一天。"""
+    return stamp.replace(tzinfo=UTC).astimezone().date()
 
 
 def parse(text: str) -> date:

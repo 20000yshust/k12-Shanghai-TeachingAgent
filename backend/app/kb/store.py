@@ -71,6 +71,30 @@ def prerequisites(db: Session, kp_id: str) -> list[KnowledgePoint]:
     return list(rows)
 
 
+def follows(db: Session, kp_id: str) -> list[KnowledgePoint]:
+    """学完 kp_id 才往下学的知识点：把它列成先修的那些，按课本顺序。"""
+    rows = db.scalars(
+        select(KnowledgePoint)
+        .join(KpPrerequisite, KpPrerequisite.kp_id == KnowledgePoint.id)
+        .where(KpPrerequisite.prerequisite_id == kp_id)
+    ).all()
+    return by_textbook(rows)
+
+
+def next_in_chapter(db: Session, kp_id: str) -> KnowledgePoint | None:
+    """同一章里，课本顺序上紧接着的那一个。已经是这一章的最后一个就是 None。"""
+    kp = get_kp(db, kp_id)
+    if kp is None:
+        return None
+    points = [
+        point
+        for point in kps_for_grade(db, kp.grade, subject=kp.subject)
+        if point.chapter == kp.chapter
+    ]
+    ids = [point.id for point in points]
+    return points[ids.index(kp_id) + 1] if kp_id in ids and kp_id != ids[-1] else None
+
+
 def catalogue_upto(db: Session, grade: int, *, subject: str = "math") -> list[tuple[str, str]]:
     """给标注员读卷时用的清单：这个年级和它之前各年级的知识点，(编号, 名称)。
 

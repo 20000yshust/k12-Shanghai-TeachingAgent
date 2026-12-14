@@ -83,7 +83,7 @@ export default function WeekPage() {
             ? "先给孩子建一份档案，才会有周计划。"
             : "正在读取档案……"}
           <div className="row wrap">
-            <Link className="button primary" to="/students">
+            <Link className="button primary" to="/family">
               去建档案
             </Link>
           </div>
@@ -165,7 +165,7 @@ export default function WeekPage() {
           <p className="muted">
             {span(shown.week_start, shown.week_end)} ·{" "}
             <span className="badge primary">{shown.status_word}</span> · 一共{" "}
-            {shown.minutes} 分钟，每天最多 {shown.days[0].limit} 分钟
+            {shown.minutes} 分钟，每天按 {shown.days[0].limit} 分钟排
           </p>
 
           <section className="card">

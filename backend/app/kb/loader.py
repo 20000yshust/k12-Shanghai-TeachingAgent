@@ -21,6 +21,7 @@ from sqlalchemy import JSON, delete, select
 from sqlalchemy.orm import Session
 
 from app.db.models import AppMeta, KnowledgePoint, KpGradeRequirement, KpPrerequisite
+from app.files import files_in
 from app.llm.usage import utcnow
 
 log = logging.getLogger(__name__)
@@ -91,18 +92,18 @@ class KbData(BaseModel):
     textbook: str = ""
     edition_note: str = ""
     sources: list[str] = []
-    # 这个学科从哪个年级开到哪个年级：要连着，而且都在 6 到 12 之间。
-    # 物理、化学八年级才有，所以不要求凑满七个年级。
+    # 这个学科在哪些年级开：都在 6 到 12 之间，从小到大排，不必连着。
+    # 物理、化学八年级、九年级才开始；上海地理六、七年级开，初二初三不开，高中再开。
     grades: list[KbGrade] = Field(min_length=1)
 
     @model_validator(mode="after")
     def _consistent(self) -> KbData:
         self.code = self.code or self.subject[:1].upper()
-        covered = sorted(item.grade for item in self.grades)
-        if len(set(covered)) != len(covered) or covered != list(
-            range(covered[0], covered[0] + len(covered))
-        ):
-            raise ValueError("一个学科从哪个年级开到哪个年级得是连着的，各一个，不能重复")
+        covered = [item.grade for item in self.grades]
+        if len(set(covered)) != len(covered):
+            raise ValueError("一个学科每个年级只能写一次")
+        if sorted(covered) != [item.grade for item in self.grades]:
+            raise ValueError("一个学科的年级要从小到大排")
         seen: dict[str, int] = {}
         for item in self.grades:
             # 编号里的两位是这一章在这个年级里排第几，不是课本上的章号（物理九年级从第 10 章排起）。
@@ -180,8 +181,8 @@ class KpRow(BaseModel):
 
 
 def data_files() -> list[Path]:
-    """每个学科的数据文件，按学科名排。"""
-    return sorted(DATA_DIR.glob("*/*.yaml"))
+    """每个学科的数据文件，按学科名排。插件带进来的学科（应用自己的文件夹里还没有的）也在。"""
+    return files_in(DATA_DIR, "*/*.yaml")
 
 
 def read(path: Path | None = None) -> KbData:
@@ -216,7 +217,7 @@ def check_codes(datas: list[KbData]) -> None:
 def subject_file(subject: str) -> Path | None:
     """一个学科的数据文件：它的目录里排在第一的那份。没有这个目录、目录里没有数据文件，回 None。"""
     path = DATA_DIR / subject
-    files = sorted(path.glob("*.yaml")) if path.is_dir() else []
+    files = files_in(path, "*.yaml")
     return files[0] if files else None
 
 

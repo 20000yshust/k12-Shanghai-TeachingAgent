@@ -38,18 +38,29 @@ fi
 
 cd "$ROOT/backend" || fail "找不到 backend 目录"
 
+# 最多等多少秒。平时几秒就起来。这个文件夹里第一次启动要先把 Python 和依赖装好：
+# 电脑上还没下载过的得等几分钟（实测 4 分钟上下），所以等得久一些。
+limit=60
+if [ ! -d "$ROOT/backend/.venv" ]; then
+  echo "第一次在这个文件夹里启动：要先把 Python 和依赖装好，没下载过的得等几分钟，下载过的十几秒就好。"
+  limit=900
+fi
+
 echo "正在启动课外辅导应用……"
 echo "用的时候别关这个窗口；关掉窗口应用就停了。"
 echo
-uv run uvicorn "app.main:build_app" --factory --host 127.0.0.1 --port "$PORT" --no-access-log &
+uv run uvicorn "app.main:build_app" --factory --host 0.0.0.0 --port "$PORT" --no-access-log &
 SERVER=$!
 
-# 等健康检查通过再打开浏览器，最多等一分钟。
-waited=0
+# 等健康检查通过再打开浏览器。按真实时间数：端口被别的程序占着时，每次探测都要等满一秒。
+# 等太久了和后端自己退了，是两回事，窗口里要说对是哪一种。
+started=$(date +%s)
 until curl -s -m 1 "${URL}api/system/health" >/dev/null 2>&1; do
-  waited=$((waited + 1))
-  if [ "$waited" -ge 60 ] || ! kill -0 "$SERVER" 2>/dev/null; then
+  if [ $(( $(date +%s) - started )) -ge "$limit" ]; then
     kill "$SERVER" 2>/dev/null
+    fail "等了 $((limit / 60)) 分钟还没准备好。看看是不是网络不通；网络没问题的话，再双击一次。"
+  fi
+  if ! kill -0 "$SERVER" 2>/dev/null; then
     fail "后端没有起来。往上翻，看看报了什么错。"
   fi
   sleep 1

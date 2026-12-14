@@ -1107,6 +1107,34 @@ def similarity(left: str, right: str) -> float:
     return 2 * len(left_grams & right_grams) / (len(left_grams) + len(right_grams))
 
 
+# 记忆、使用指导这些自然语言找“是不是一回事”时，虚词和代词不算内容：谁的话里都有它们。
+FILLER = frozenset("的了吗呢啊吧呀是有在和与或及给把被从到就都也还个这那我你他她它")
+
+
+def content(text: str) -> str:
+    """一段话里谈得到内容的字：去掉公式、英文、标点、空白和虚词。"""
+    text = re.sub(r"\$\$.*?\$\$|\$[^$\n]*\$|\\\[.*?\\\]|\\\(.*?\\\)", " ", text, flags=re.S)
+    text = re.sub(r"[A-Za-z]+", " ", text)
+    return "".join(char for char in text if char not in FILLER and char.isalnum())
+
+
+def covering(needle: str, haystack: str) -> float:
+    """needle 里的字组有几成也出现在 haystack 里，0 到 1。
+
+    只看 needle 这一头有多长：拿一道一两百字的题去比一句二三十字的记忆，分数不会被题干的
+    长度冲淡（similarity 是两头平均的，做这件事不行，它本来就是给核对两遍公式读图用的）。
+    """
+    wanted = bigrams(content(needle))
+    if not wanted:
+        return 0.0
+    return len(wanted & bigrams(content(haystack))) / len(wanted)
+
+
+def alike(left: str, right: str) -> float:
+    """两段话说的像不像同一件事：互相都有一大半对得上才算像。0 到 1。"""
+    return min(covering(left, right), covering(right, left))
+
+
 READINGS_AGREE_AT = 0.85
 
 

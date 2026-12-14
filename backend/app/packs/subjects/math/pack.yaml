@@ -29,10 +29,14 @@ grading:
   method: handwritten_steps     # 拍手写解答，逐步批改
   auto_check: sympy             # 答案能用 SymPy 验算
 interaction: [handwritten_photo, drawing, multiple_solutions]
-memory_item_types: [wrong_problem, method_insight]
+# 写小结时值得多看一眼的地方，填进记忆管理员的提示词。
+memory_guide:
+  - 解题过程：哪一步跳步，哪类题（分类讨论、含参数、证明题的书写依据）容易卡，卡在哪一步
+  - 讲法：画图、举例、类比里哪一种让他接上了
+  - 会做的题他是怎么想的：思路清不清楚，做完检不检验
 # 这一科的题和作答怎么写。填进各科共用的提示词里（提示词在 _shared/prompts）。
 notes:
-  writing: '公式和数学符号用 LaTeX：分数 \frac{}{}，根号 \sqrt{}，角 \angle，三角形 \triangle，全等 \cong，度数 ^\circ，乘号 \times，除号 \div，小于等于 \leq，大于等于 \geq'
+  writing: '公式和数学符号用 LaTeX，每一个公式、每一个符号都要整个包在公式记号里（行内用 $…$ 或 \(…\)）：\frac、\perp、\angle 这样的命令露在普通文字外面，学生看到的就是一串代码。分数 \frac{}{}，根号 \sqrt{}，角 \angle，三角形 \triangle，全等 \cong，度数 ^\circ，乘号 \times，除号 \div，小于等于 \leq，大于等于 \geq'
   beyond: "（比如十字相乘法、换元）"
   question_types: "选择题、填空题、计算题、解答题、证明题、应用题、作图题"
   easy: "一步就能套公式做完的题"

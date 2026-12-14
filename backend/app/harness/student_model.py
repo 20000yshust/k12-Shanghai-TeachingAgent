@@ -14,10 +14,20 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from app.db.models import StudentKpState, TierChange
+from app import dates
+from app.db.models import (
+    ItemSource,
+    ItemStatus,
+    KnowledgePoint,
+    PracticeSession,
+    SessionItem,
+    SessionStatus,
+    StudentKpState,
+    TierChange,
+)
 from app.kb import store as kb
 from app.llm.usage import utcnow
 from app.schemas import iso_z
@@ -401,3 +411,334 @@ def calibrate(
     ]
     record(db, student_id=student_id, moves=lifted)
     return start
+
+
+# ---------- 近况和习惯：给教练的学习卡用，数字全由代码算 ----------
+
+# 算做题习惯看最近多少道题。少了说明不了什么，多了又是好久以前的事。
+HABBIT_WINDOW = 30
+HABBIT_LEAST = 5
+# 学习卡上带最近几次练习；一个知识点带最近几次的对错和最常见的两个错因。
+RECENT_SESSIONS = 3
+RECENT_TRIES = 5
+ERROR_TYPES_SHOWN = 2
+# 要先会的知识点里，最多点名几个不稳的。
+SHAKY_SHOWN = 3
+
+
+@dataclass(frozen=True)
+class Solved:
+    """一道他自己动手做过、批改过的练习题，学习卡要用的几项。"""
+
+    kp_ids: tuple[str, ...]
+    tier: int
+    correct: bool
+    clean: bool  # 独立做对：没点提示，没看解答
+    hint_level: int
+    viewed_solution: bool
+    attempts: int
+    error_type: str = ""
+    day: str = ""
+
+
+def solved_items(
+    db: Session,
+    *,
+    student_id: int,
+    subject: str = "",
+    limit: int = HABBIT_WINDOW,
+    kp_id: str = "",
+) -> list[Solved]:
+    """最近做过的练习题，新的在前。
+
+    只算自己动手做的题：教练出的和错题的变式。讲评卷子时对错是老师判的，解题辅导的题本来就是
+    他不会才带来的（那些另算，见 asked_items），补漏诊断不给提示，都说明不了他平时怎么做题。
+    说了 kp_id 就只留涉及这个知识点的题，所以要多翻一些才凑得够。
+    """
+    conditions = [
+        PracticeSession.student_id == student_id,
+        SessionItem.status == ItemStatus.GRADED,
+        SessionItem.grading.is_not(None),
+        SessionItem.paper_item_id.is_(None),
+        SessionItem.source.in_([str(ItemSource.COACH), str(ItemSource.REVIEW)]),
+        PracticeSession.mode != "diagnose",
+    ]
+    if subject:
+        conditions.append(PracticeSession.subject == subject)
+    rows = db.execute(
+        select(SessionItem, PracticeSession)
+        .join(PracticeSession, SessionItem.session_id == PracticeSession.id)
+        .where(*conditions)
+        .order_by(PracticeSession.id.desc(), SessionItem.position.desc())
+        .limit(limit * (8 if kp_id else 1))
+    ).all()
+    found: list[Solved] = []
+    for item, practice in rows:
+        if kp_id and kp_id not in (item.kp_ids or []):
+            continue
+        grading = item.grading or {}
+        result = grading.get("result") or {}
+        found.append(
+            Solved(
+                kp_ids=tuple(grading.get("kp_ids") or item.kp_ids or ()),
+                tier=int(grading.get("tier") or item.tier),
+                correct=bool(result.get("final_correct")),
+                clean=float(grading.get("score") or 0) >= CLEAN_WIN,
+                hint_level=item.max_hint_level,
+                viewed_solution=item.viewed_solution,
+                attempts=item.attempts,
+                error_type=result.get("error_type") or "",
+                day=dates.local_day(practice.ended_at or practice.created_at).isoformat(),
+            )
+        )
+        if len(found) >= limit:
+            break
+    return found
+
+
+def habits_of(items: Sequence[Solved]) -> dict[str, int]:
+    """最近这批题上数得出来的几件事。"""
+    return {
+        "count": len(items),
+        "clean": sum(1 for item in items if item.clean),
+        # 靠提示或者自己改了一遍才做对的；看解答的那类单独数。
+        "helped": sum(
+            1 for item in items if item.correct and not item.clean and not item.viewed_solution
+        ),
+        "viewed": sum(1 for item in items if item.viewed_solution),
+        "wrong": sum(1 for item in items if not item.correct),
+        # 没做出来，提示也没点、解答也没看：一声不吭。
+        "silent": sum(
+            1
+            for item in items
+            if not item.correct and not item.hint_level and not item.viewed_solution
+        ),
+    }
+
+
+@dataclass(frozen=True)
+class KpHistory:
+    """一个知识点的练习历史，学习卡要用的。"""
+
+    row: StudentKpState | None
+    started: int | None  # 第一次记下的档位；一次也没动过档位就是 None
+    recent: list[Solved]  # 最近的几次，新的在前
+    errors: list[tuple[str, int]]  # 做错时的错因和次数，多的在前
+
+
+def kp_history(db: Session, *, student_id: int, kp_id: str, tries: int = RECENT_TRIES) -> KpHistory:
+    """这个学生在这个知识点上练过什么、对错过什么。没有记录就都是空的。"""
+    row = db.scalars(
+        select(StudentKpState).where(
+            StudentKpState.student_id == student_id, StudentKpState.kp_id == kp_id
+        )
+    ).first()
+    first = db.scalars(
+        select(TierChange)
+        .where(TierChange.student_id == student_id, TierChange.kp_id == kp_id)
+        .order_by(TierChange.id)
+    ).first()
+    mine = solved_items(db, student_id=student_id, kp_id=kp_id, limit=50)
+    counted: dict[str, int] = {}
+    for item in mine:
+        if item.error_type and not item.correct:
+            counted[item.error_type] = counted.get(item.error_type, 0) + 1
+    return KpHistory(
+        row=row,
+        started=first.from_tier if first is not None else None,
+        recent=mine[:tries],
+        errors=sorted(counted.items(), key=lambda entry: (-entry[1], entry[0])),
+    )
+
+
+# 学习卡上带他带这个知识点的题来问过几回，最多列最近几回。
+ASKED_SHOWN = 3
+
+
+@dataclass(frozen=True)
+class Asked:
+    """他带来问过的一道题，学习卡要用的几项。"""
+
+    day: str
+    correct: bool  # 最后交的那份作答对不对；没交过是 False
+    graded: bool  # 交没交过作答
+    clean: bool  # 自己想出来的：没点提示，没看解答
+    hint_level: int
+    viewed_solution: bool
+    error_type: str = ""
+    first_error_step: int | None = None
+
+
+def asked_items(
+    db: Session, *, student_id: int, kp_id: str, limit: int = ASKED_SHOWN, skip: int = 0
+) -> list[Asked]:
+    """他带着考这个知识点的题来问过的记录，新的在前。
+
+    只算真的问下去过的：交过作答、点过提示，或者看过讲解。一上来就说“不做了”的不算。
+    skip 是手上正在问的那一道：它不是“以前问过”。
+    """
+    rows = db.execute(
+        select(SessionItem, PracticeSession)
+        .join(PracticeSession, SessionItem.session_id == PracticeSession.id)
+        .where(
+            PracticeSession.student_id == student_id,
+            SessionItem.source == str(ItemSource.PHOTO),
+            SessionItem.status != ItemStatus.VOID,
+            SessionItem.id != skip,
+            or_(
+                SessionItem.grading.is_not(None),
+                SessionItem.viewed_solution.is_(True),
+                SessionItem.max_hint_level > 0,
+            ),
+        )
+        .order_by(PracticeSession.id.desc(), SessionItem.position.desc())
+        .limit(60)
+    ).all()
+    found: list[Asked] = []
+    for item, practice in rows:
+        grading = item.grading or {}
+        if kp_id not in (grading.get("kp_ids") or item.kp_ids or []):
+            continue
+        result = grading.get("result") or {}
+        found.append(
+            Asked(
+                day=dates.local_day(practice.ended_at or practice.created_at).isoformat(),
+                correct=bool(result.get("final_correct")),
+                graded=item.grading is not None,
+                clean=bool(result.get("final_correct"))
+                and float(grading.get("score") or 0) >= CLEAN_WIN,
+                hint_level=item.max_hint_level,
+                viewed_solution=item.viewed_solution,
+                error_type=result.get("error_type") or "",
+                first_error_step=result.get("first_error_step"),
+            )
+        )
+        if len(found) >= limit:
+            break
+    return found
+
+
+def shaky_prerequisites(
+    db: Session, *, student_id: int, kp_ids: Sequence[str], limit: int = SHAKY_SHOWN
+) -> list[tuple[str, StudentKpState]]:
+    """练这几个知识点要先会的里面，他练过、可最近一次没做出来的。
+
+    返回（名字，状态），最多 limit 个。
+    """
+    found: list[tuple[str, StudentKpState]] = []
+    seen: set[str] = set()
+    for kp_id in kp_ids:
+        for prerequisite in kb.prerequisites(db, kp_id):
+            if prerequisite.id in seen:
+                continue
+            seen.add(prerequisite.id)
+            row = db.scalars(
+                select(StudentKpState).where(
+                    StudentKpState.student_id == student_id,
+                    StudentKpState.kp_id == prerequisite.id,
+                )
+            ).first()
+            # streak 大于 0 是最近连着做对；一次都没练过的 row 不存在。
+            if row is None or row.attempts == 0 or row.streak > 0:
+                continue
+            found.append((prerequisite.name, row))
+            if len(found) == limit:
+                return found
+    return found
+
+
+@dataclass(frozen=True)
+class Recent:
+    """一次练完的练习，学习卡用。"""
+
+    day: str
+    practised: list[str]  # 练了哪些知识点
+    items: int
+    solved: int
+    moves: list[str]  # 档位动了的知识点和动到了第几档，一句话一条
+    mood: str = ""  # 那次收尾时记下的状态
+    suggestion: str = ""  # 那次留给下次的建议
+
+
+def _moved(move: Mapping) -> str:
+    return f"「{move['name']}」{'升' if move['to'] > move['from'] else '退'}到第 {move['to']} 档"
+
+
+def recent_sessions(
+    db: Session, *, student_id: int, subject: str, limit: int = RECENT_SESSIONS
+) -> list[Recent]:
+    """这一科最近几次练完的练习，新的在前。只看有小结的；课外探索不算练习。"""
+    rows = db.scalars(
+        select(PracticeSession)
+        .where(
+            PracticeSession.student_id == student_id,
+            PracticeSession.subject == subject,
+            PracticeSession.status == SessionStatus.ENDED,
+            PracticeSession.mode != "explore",
+            PracticeSession.summary.is_not(None),
+        )
+        .order_by(PracticeSession.id.desc())
+        .limit(limit)
+    ).all()
+    found = []
+    for row in rows:
+        summary = row.summary or {}
+        stats = summary.get("stats") or {}
+        moves = []
+        for move in summary.get("moves") or []:
+            name = kb.kp_name(db, move.get("kp_id", ""))
+            moves.append(_moved({**move, "name": name}))
+        found.append(
+            Recent(
+                day=dates.local_day(row.ended_at or row.created_at).isoformat(),
+                practised=list(summary.get("what_practised") or []),
+                items=int(stats.get("items") or 0),
+                solved=int(stats.get("solved") or 0),
+                moves=moves,
+                mood=" ".join((summary.get("student_mood") or "").split()),
+                suggestion=" ".join((summary.get("next_suggestion") or "").split()),
+            )
+        )
+    return found
+
+
+# 练稳和不稳的口径：至少练两次；八成做对算稳，一半不到算不稳。
+LEAST_TRIES = 2
+
+
+def steady(row: StudentKpState) -> bool:
+    """这个知识点他练稳了没有：做对的占八成以上。练没练够次数由调用方看。"""
+    return row.correct * 5 >= row.attempts * 4
+
+
+def unsteady(row: StudentKpState) -> bool:
+    return row.correct * 2 < row.attempts
+
+
+def strong_and_weak(
+    db: Session, *, student_id: int, subject: str, skip: Sequence[str] = (), limit: int = 3
+) -> tuple[list[str], list[str]]:
+    """这一科里他已经练稳的、还不稳的知识点名字，各最多 limit 个。
+
+    只练过一次的什么都说明不了，不放进来。
+    """
+    names = dict(
+        db.execute(
+            select(KnowledgePoint.id, KnowledgePoint.name).where(KnowledgePoint.subject == subject)
+        ).all()
+    )
+    rows = db.scalars(
+        select(StudentKpState).where(
+            StudentKpState.student_id == student_id,
+            StudentKpState.kp_id.in_(list(names)),
+        )
+    ).all()
+    tried = [row for row in rows if row.kp_id not in set(skip) and row.attempts >= LEAST_TRIES]
+    strong = sorted((row for row in tried if steady(row)), key=lambda row: -row.rating)
+    weak = sorted(
+        (row for row in tried if unsteady(row)), key=lambda row: row.correct / row.attempts
+    )
+    return (
+        [names[row.kp_id] for row in strong[:limit]],
+        [names[row.kp_id] for row in weak[:limit]],
+    )

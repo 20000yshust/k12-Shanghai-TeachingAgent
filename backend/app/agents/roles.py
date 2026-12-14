@@ -8,10 +8,10 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Generic, TypeVar
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.agents.schemas import (
     AnswerCheck,
@@ -36,6 +36,9 @@ from app.agents.schemas import (
     TranscribedWork,
     Verification,
 )
+from app.figures import Figure
+from app.figures.examples import for_subject
+from app.figures.markers import strip as strip_markers
 from app.harness.qtypes import LETTERS as LETTER_CHECK
 from app.harness.qtypes import PARTS as PART_CHECK
 from app.harness.qtypes import TEXT as TEXT_CHECK
@@ -55,6 +58,7 @@ TAGGER = "标注员"
 TUTOR = "教练"
 READER = "录入员"
 SETTER = "出题员"
+DRAFTSMAN = "画图员"
 VERIFIER = "验题员"
 MEMORY_KEEPER = "记忆管理员"
 DIAGNOSER = "诊断员"
@@ -69,16 +73,20 @@ AUTONOMY_RULES = {
 }
 
 # 每个角色让模型先想多深，集中在这里配置。接口的思考强度最高到 high。
-# 判断类的角色（批改、验题、标注、出题、写记忆、诊断）要准，用 high；
-# 教练每轮都要回话，推荐员只是挑选，用 medium；录入员是认字，用 low。
+# 判断要准的（批改、标注、写记忆、诊断）用 high；录入员是认字，用 low；
+# 教练每轮都要回话，推荐员只是挑选，用 medium。
 # 向导答的是“这个怎么用”，答错了家长会白忙一场：要照使用指导答准，用 high。
 # 核对员只比两个现成的答案是不是同一件事，不用自己解题：用 medium。
+# 出题员 2026-12-12 从 high 降到 medium：真实模型量过，快慢和题的质量差不多；
+# token 省得不稳（一组少两成，一组几乎没变），降它是为了等得短一点。
 THINKING_BY_ROLE: dict[str, Thinking] = {
     TUTOR: Thinking(enabled=True, effort="medium"),
     READER: Thinking(enabled=True, effort="low"),
     RECOMMENDER: Thinking(enabled=True, effort="medium"),
     TAGGER: Thinking(enabled=True, effort="high"),
-    SETTER: Thinking(enabled=True, effort="high"),
+    SETTER: Thinking(enabled=True, effort="medium"),
+    # 画图员写的是点怎么摆、线怎么连；它的输出程序会算一遍，画不出来带着原因重来一回。
+    DRAFTSMAN: Thinking(enabled=True, effort="medium"),
     VERIFIER: Thinking(enabled=True, effort="high"),
     GRADER: Thinking(enabled=True, effort="high"),
     MEMORY_KEEPER: Thinking(enabled=True, effort="high"),
@@ -87,9 +95,27 @@ THINKING_BY_ROLE: dict[str, Thinking] = {
     JUDGE: Thinking(enabled=True, effort="medium"),
 }
 DEFAULT_THINKING = Thinking(enabled=True, effort="medium")
+# 同一个岗位做不同的事，想的深度可以不一样。键是这件事的编号（RoleSpec.id），
+# 这里配了的就盖过上面按岗位配的那个。
+# 验题员给出题员的题把关是出题这条线，跟出题员一样用 medium；
+# 练习卷上答案不唯一的题由它核对参考答案（review），也是这条线。
+# 它直接解学生拍来的题（solver）、核对教练说到的事实（fact_check）
+# 不在这里，还是照岗位的 high：孩子拍来的题要解得准。
+THINKING_BY_TASK: dict[str, Thinking] = {
+    "verifier": Thinking(enabled=True, effort="medium"),
+    "review": Thinking(enabled=True, effort="medium"),
+    # 录卷时把题目框改准，是照着两边的刻度读数，不用想。2026-12-13 拿一份 34 道题的月考卷用真实模型
+    # 对照过：开着思考（低）33 次调用输出 3.3 万 token、53 秒；不开是 608 个 token、3 秒，一次没错。
+    # 两种读法裁出来不一样的 5 道，都是不开的更准：开着的时候框收得太紧，
+    # 会切掉选项行或题目的第一行。
+    "paper_locator": Thinking(enabled=False, effort="low"),
+}
 
 
-def thinking_for(role: str) -> Thinking:
+def thinking_for(role: str, task: str = "") -> Thinking:
+    """这个角色做这件事之前想多深。task 是这件事的编号，没单独配的照岗位的来。"""
+    if task in THINKING_BY_TASK:
+        return THINKING_BY_TASK[task]
     return THINKING_BY_ROLE.get(role, DEFAULT_THINKING)
 
 
@@ -141,6 +167,8 @@ PAPER_READER = RoleSpec("paper_reader", READER, "paper_reader", PaperPage, "read
 PAPER_LOCATOR = RoleSpec("paper_locator", READER, "paper_locator", PaperBox, "reading")
 # 验题员除了给出题员的题把关，还直接解学生带来的题：同一岗位的另一种任务，不问能不能进题库。
 SOLVER = RoleSpec("solver", VERIFIER, "solver", Verification, "verifying")
+# 画图员：给一道题的配图写“怎么画”，程序照它算坐标、画图（见 app.figures）。它不用自己算数。
+DRAFT = RoleSpec("draftsman", DRAFTSMAN, "draftsman", Figure, "drawing")
 # 推荐员的另一种事：给拓展库里的一条材料写中文摘要、挂知识点。
 DIGEST = RoleSpec("digest", RECOMMENDER, "digest", ExtensionDigest, "digesting")
 # 验题员的另一种事：核对教练在课外探索里随口说到的事实。
@@ -177,6 +205,7 @@ __all__ = [
     "QUESTION_READER",
     "ROLES",
     "THINKING_BY_ROLE",
+    "THINKING_BY_TASK",
     "DIAGNOSER",
     "GRADER",
     "GUIDE",
@@ -193,9 +222,12 @@ __all__ = [
     "TAGGER",
     "TUTOR",
     "VERIFIER",
+    "VERIFIER_WITH_FIGURE",
     "call_role",
     "answer_check_request",
     "CONSOLIDATION",
+    "DRAFT",
+    "DRAFTSMAN",
     "PLAN_TALK",
     "REVIEW",
     "REVIEW_ORDER",
@@ -206,6 +238,7 @@ __all__ = [
     "fact_check_request",
     "topic_tag_request",
     "diagnosis_request",
+    "draftsman_request",
     "draft_request",
     "grading_request",
     "guide_request",
@@ -291,24 +324,22 @@ def _request(
     content: str | list[ContentPart],
     history: list[Message] | None = None,
 ) -> RoleRequest[T]:
+    # 题目文字里指图的记号发给模型没有用（它看不到图），去掉。
     messages: list[Message] = [
-        {"role": "system", "content": system},
-        *(history or []),
-        {"role": "user", "content": content},
+        {"role": "system", "content": strip_markers(system)},
+        *([{**old, "content": _without_figures(old["content"])} for old in history or []]),
+        {"role": "user", "content": _without_figures(content)},
     ]
     return RoleRequest(spec, messages)
 
 
-def _user_text(request: RoleRequest) -> str:
-    """把请求里 user 部分的文字拼起来，测试和日志用。"""
-    parts: list[str] = []
-    for message in request.messages[1:]:
-        content = message["content"]
-        if isinstance(content, str):
-            parts.append(content)
-        else:
-            parts.extend(part["text"] for part in content if part.get("type") == "text")
-    return "\n".join(parts)
+def _without_figures(content: str | list[ContentPart]) -> str | list[ContentPart]:
+    if isinstance(content, str):
+        return strip_markers(content)
+    return [
+        {**part, "text": strip_markers(part["text"])} if "text" in part else part
+        for part in content
+    ]
 
 
 async def call_role(
@@ -320,7 +351,7 @@ async def call_role(
             request.spec.schema,
             request.messages,
             temperature=request.spec.temperature,
-            thinking=thinking_for(request.spec.name),
+            thinking=thinking_for(request.spec.name, request.spec.id),
         )
 
 
@@ -467,6 +498,19 @@ STRETCH = (
 # 紧接着上面那段：单题才说得出“不超出上面列出的知识点”。
 STRETCH_ONLY = "用到的知识不超出上面列出的知识点。"
 
+# 选择、填空这类只答一个短答案的题型：压轴那一档说的是“多个小问”，对它讲不通。
+# 真实模型试出来的：不说清楚，第 5 档的选择、填空十有八九被验题员嫌“没分小问、太简单”而打回。
+_SHORT_ANSWER = "这一道是{name}，只答一个短答案，不分小问"
+_SET_SHORT = (
+    _SHORT_ANSWER + "。档位对照这道题本身：得出答案要几步推理、条件要不要自己转化、"
+    "要不要分类讨论或构造；“步骤多”说的是得出答案的过程长，不是小问多。"
+)
+_CHECK_SHORT = (
+    _SHORT_ANSWER + "。判断难度时，档位说明里的“多个小问”对它不适用，"
+    "不能因为没分小问就说它够不上这个档位：看得出答案要几步推理、条件要不要自己转化、"
+    "要不要分类讨论或构造。"
+)
+
 
 def draft_request(
     pack: SubjectPack,
@@ -480,8 +524,11 @@ def draft_request(
     combination: bool = False,
     stretch: bool = False,
     form: Form | None = None,
+    flavour: str = "",
 ) -> RoleRequest[DraftQuestion]:
     """出题员围绕一个知识点出一道题。variant_of 给了就出它的变式。
+
+    flavour 是这个孩子感兴趣的东西（见 memory.flavour）：只管题目的情境和选材，不管考什么、出多难。
 
     combination 是组合题：knowledge_point 里列了几个知识点，这道题要把它们串起来才做得出。
     stretch 是给学有余力的孩子出练习卷：这道题的档位可以高出课本对这个年级的要求。
@@ -507,6 +554,8 @@ def draft_request(
         f"## 难度分档\n{_tiers(pack)}",
         f"## 这道题的档位\n{tier}：{pack.tier_name(tier)}——{pack.tier_note(tier)}",
     ]
+    if form is not None and form.qtype.short_answer:
+        sections.append(_SET_SHORT.format(name=form.qtype.name))
     if combination:
         # 岗位说明里写的是“题目只考查指定的知识点”，组合题要把它放宽到列出的这几个。
         sections.append(COMBINATION)
@@ -514,6 +563,11 @@ def draft_request(
         sections.append(STRETCH + (STRETCH_ONLY if form is None or form.tied else ""))
     if form is not None:
         sections.append(form.text())
+    if flavour:
+        sections.append(
+            "## 这个孩子感兴趣的（只用来说定题目的情境和选材，不管考什么、出多难）\n"
+            f"{flavour}\n用得上就用，用不上不勉强；和这道题不相关的不要硬套。"
+        )
     if variant_of:
         sections.append(
             "## 出一道变式题\n学生已经做过下面这道题。换一个情境或换数值，"
@@ -538,6 +592,85 @@ def draft_request(
     return _request(ROLES["setter"], system, "\n\n".join(sections))
 
 
+# 出题员说要配图，画图员画的是哪一种。
+_NEED = {
+    "question": "只画题目图（draw）：题目里描述的那张图，学生照着它做题。aux 留空。",
+    "solution": "画解答用的图：先把题目里的图形画进 draw（题目本身不带图，学生自己画），"
+    "再把解答时加上的线（辅助线、受力、光路、等效电路）按步骤写进 aux。",
+    "both": "题目图写进 draw（学生看到的只有它，解答里加的线不要放进来）；"
+    "解答时加上的线按步骤写进 aux。",
+}
+
+
+def draftsman_request(
+    pack: SubjectPack,
+    *,
+    stem: str,
+    solution: str,
+    need: str,
+    feedback: str = "",
+    figure_note: str = "",
+) -> RoleRequest[Figure]:
+    """画图员给一道题写画法。need 是出题员说要哪种图（question、solution、both）。
+
+    feedback 是上一稿的毛病：程序照画法画不出来的原因，或者验题员说图和题目哪里对不上。
+    figure_note 是题目原来带着的图的文字描述（录入员看照片写的，学生核对过）：解题辅导的题才有，
+    题目图照它重画。
+    """
+    sections = [
+        f"## 学科\n{pack.name}",
+        f"## 题目\n{stem}",
+        f"## 参考解答\n{solution}",
+        f"## 这次要画什么\n{_NEED[need]}",
+    ]
+    if figure_note:
+        sections.append(
+            "## 题目原来的图\n题目带着一张图，照片里的原样照不进来。下面是看照片写下来的描述，"
+            f"学生核对过。题目图（draw）照它画，题目文字里说的条件照样要对得上：\n{figure_note}"
+        )
+    if feedback:
+        sections.append(
+            f"## 上一稿的毛病\n{feedback}\n照着改。改不好的就少画一点，画出来的要和题目一致。"
+        )
+    sections.append("## 例子（写法照这个来，内容换成本题的）\n" + for_subject(pack.id))
+    sections.append("写出这道题的画法。")
+    return _request(DRAFT, pack.render("draftsman"), "\n\n".join(sections))
+
+
+class FigureChecked(Verification):
+    """有配图的题：验题员做完，顺便看图和题目对不对得上。"""
+
+    figure_problem: str = Field(
+        default="",
+        description="配图和题目对不上时写明哪里对不上（画的不是题目说的那个图、标错了、少了题目给的条件）；"
+        "对得上、题目没有配图就留空",
+    )
+
+
+VERIFIER_WITH_FIGURE = replace(ROLES["verifier"], schema=FigureChecked)
+
+
+def figure_check_request(
+    pack: SubjectPack, *, stem: str, figure_note: str, figure: str
+) -> RoleRequest[FigureChecked]:
+    """验题员核对一张画好的图：不解题，只看图的文字清单和题目对不对得上。
+    解题辅导的图走这里。
+
+    出题流程里的图是验题员解题时顺便核对的；这里题已经解过了，所以只问图。
+    """
+    sections = [f"## 题目\n{stem}"]
+    if figure_note:
+        sections.append(f"## 题目原来的图（录入员看照片写的描述，学生核对过）\n{figure_note}")
+    sections.append(figure)
+    sections.append(
+        "不用解题，verdict 填 pass、solution_steps 留空。"
+        "只回答一件事：这张图的文字清单和题目对不对得上"
+        "——画的是不是题目说的那个图，点、线的名字和题目一致不一致，题目给的长度、角度、位置关系有没有画对。"
+        "对得上，figure_problem 留空；对不上，写明哪里对不上。"
+    )
+    return _request(VERIFIER_WITH_FIGURE, pack.render("verifier"), "\n\n".join(sections))
+
+
 def verification_request(
     pack: SubjectPack,
     *,
@@ -546,12 +679,15 @@ def verification_request(
     tier: int | None = None,
     kps: list[str] | None = None,
     qtype: QType | None = None,
+    figure: str = "",
 ) -> RoleRequest[Verification]:
     """验题员独立解一道题，判断它能不能进题库。它看不到出题员的解答。
 
     tier 是出题时想要的难度档。给了，验题员就顺便判断这道题是不是名副其实。
     kps 是组合题要用的几个知识点的名称。给了，验题员做完还要报出它的解答里哪些是非用不可的。
     qtype 是练习卷上勾的题型：选择题只报选项字母，按小问编号作答的题型要写全每一问。
+    figure 是这道题配图的文字清单（见 harness.drawing.note）。
+    给了，验题员做完顺便核对图和题目对不对得上。
     """
     system = pack.render("verifier")
     sections = [f"## 年级\n{grade_label}", f"## 题目\n{stem}"]
@@ -561,6 +697,8 @@ def verification_request(
         )
     if qtype is not None:
         sections.append(f"## 题型\n{qtype.name}。{_HOW_TO_ANSWER[qtype.check]}")
+        if qtype.short_answer and tier is not None:
+            sections.append(_CHECK_SHORT.format(name=qtype.name))
     if kps:
         sections.append("## 这道题要用到的知识点\n" + "、".join(kps))
     parts = question_parts(stem)
@@ -578,8 +716,12 @@ def verification_request(
             "做不到的那几个，才是你的解答真正用上的：把它们的名称照抄进 kp_used。"
             "做得出来的不要写；一个都没有就留空。"
         )
-    sections.append("独立解这道题，并判断它能不能进题库。")
-    return _request(ROLES["verifier"], system, "\n\n".join(sections))
+    if figure:
+        sections.append(figure)
+    sections.append("独立解这道题，并判断它能不能进题库。" + ("最后对一下配图。" if figure else ""))
+    return _request(
+        VERIFIER_WITH_FIGURE if figure else ROLES["verifier"], system, "\n\n".join(sections)
+    )
 
 
 # 按题型作答的题，验题员的最终答案怎么写才好比。
@@ -653,12 +795,27 @@ def solving_request(
             f"## 注意\n这道题分 {numbered} 几个小问。final_answer 要按小问写全，"
             "写成 (1) …；(2) …；每一问都写到（要证明的小问写“略”）。只写最后一问的答案算没写完。"
         )
+    sections.append(
+        "解完以后判断一件事：这道题讲给孩子听的时候，要不要配一张图（填 figure）。"
+        "应用画得出来的是几何图、函数图象、电路图、受力图、光路图、简单的实验装置；"
+        "纯计算、纯文字就能讲清的填 none，不为装饰加图。题目原来带着图的，至少是 question；"
+        "讲的时候要作辅助线、画受力、画光路的，是 solution 或者 both。"
+    )
     sections.append("独立解这道题，写出完整的解答。")
     text = "\n\n".join(sections)
     content: str | list[ContentPart] = text
     if images:
         content = [text_part(text), *images]
     return _request(SOLVER, system, content)
+
+
+def _memory_guide(pack: SubjectPack) -> str:
+    """这一科写小结时值得多看一眼的地方；学科包没写的就不出这一段。"""
+    if not pack.memory_guide:
+        return ""
+    return "## 这一科写观察时多看一眼的地方\n" + "".join(
+        f"- {line}\n" for line in pack.memory_guide
+    )
 
 
 def summary_request(
@@ -672,6 +829,7 @@ def summary_request(
         "memory",
         error_types=_error_types(pack),
         knowledge_points=_knowledge_points(knowledge_points),
+        memory_guide=_memory_guide(pack),
     )
     return _request(ROLES["memory"], system, f"## 会话记录\n{transcript}\n\n写这次会话的小结。")
 
@@ -701,6 +859,7 @@ def plan_talk_request(
     message: str,
     history: list[Message] | None = None,
     subject_name: str | None = None,
+    known: str = "",
 ) -> RoleRequest[PlanTalk]:
     """教练和学生商量周计划：岗位说明、之前商量过的话、现在的草案、学生这次说的话。
 
@@ -719,7 +878,32 @@ def plan_talk_request(
         f"## 这一周的草案\n{plan}\n\n## 能排的知识点（编号 名称：为什么是它）\n{topics}\n\n"
         f"## 学生这次说的\n{message}\n\n回应他。要改的写进 changes，办不到的在 reply 里说清楚。"
     )
+    if known:
+        # 家长说过的作息、注意力、近况（见 memory.schedule_notes）：商量排什么时候练该知道。
+        content = f"## 家长说过的、商量安排时该知道的\n{known}\n\n" + content
     return _request(PLAN_TALK, system, content, history)
+
+
+def paper_insight_request(
+    pack: SubjectPack,
+    *,
+    paper_log: str,
+    knowledge_points: list[tuple[str, str]] | None = None,
+) -> RoleRequest[SessionSummary]:
+    """记忆管理员看一份刚录进来的卷子：只写一两条从整份卷子看得出来的观察。"""
+    system = pack.render(
+        "memory",
+        error_types=_error_types(pack),
+        knowledge_points=_knowledge_points(knowledge_points),
+        memory_guide=_memory_guide(pack),
+    )
+    content = (
+        f"## 一份卷子的情况\n{paper_log}\n\n"
+        "这是一份刚录进来的卷子，不是一次练习的记录。只写 memory_notes：从整份卷子看得出来的、"
+        "对他以后学这一科有用的一两条观察（跨题的做法和书写习惯、哪类题总丢分、看得出来的学习状态）。"
+        "看不出就给空数组 []。别的几项都留空。"
+    )
+    return _request(ROLES["memory"], system, content)
 
 
 def consolidation_request(

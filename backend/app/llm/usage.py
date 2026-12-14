@@ -5,18 +5,20 @@ from collections.abc import AsyncIterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any, Protocol
 
 from sqlalchemy.orm import Session, sessionmaker
 
+from app import dates
 from app.db.models import LlmCallLog
 from app.llm.base import LLMProvider
 from app.llm.types import ChatResult, JsonFormat, Message, Thinking, Usage
 
 
 def utcnow() -> datetime:
-    return datetime.now(UTC).replace(tzinfo=None)
+    """现在的时间，不带时区的 UTC。整个应用的时钟只有一个，在 app.dates。"""
+    return dates.now_utc()
 
 
 @dataclass(frozen=True)

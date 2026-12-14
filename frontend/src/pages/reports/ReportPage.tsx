@@ -4,6 +4,8 @@ import { api, describeError } from "../../api";
 import { day, span } from "../../labels";
 import { useStudent } from "../../student";
 import type { ReportKind, ReportView } from "../../types";
+import { STATUS_CLASS } from "../papers/examWords";
+import ExamSections from "./ExamSections";
 
 type Row = {
   key: string;
@@ -29,7 +31,7 @@ const NUMBERS: Record<ReportKind, Row[]> = {
       label: "得分",
       format: (value, numbers) => `${value} / ${numbers.total_score ?? "？"}`,
     },
-    { key: "rate", label: "得分率", format: percent },
+    { key: "rate", label: "按题数算的得分率", format: percent },
     { key: "top_correct_tier", label: "做对的题最高到", format: tierWord },
   ],
   exam: [
@@ -44,7 +46,7 @@ const NUMBERS: Record<ReportKind, Row[]> = {
       label: "得分",
       format: (value, numbers) => `${value} / ${numbers.total_score ?? "？"}`,
     },
-    { key: "rate", label: "得分率", format: percent },
+    { key: "rate", label: "按题数算的得分率", format: percent },
     { key: "top_correct_tier", label: "做对的题最高到", format: tierWord },
   ],
   weekly: [
@@ -108,12 +110,6 @@ const EMPTY: Record<ReportKind, string> = {
   monthly: "还没有结论。",
   gap: "这次没有测出结论来。",
   bridge: "这一学年没有练出结论来。",
-};
-
-const STATUS_CLASS: Record<string, string> = {
-  mastered: "badge ok",
-  shaky: "badge warn",
-  missing: "badge danger",
 };
 
 /** 得分要卷子填了总分才有得看。 */
@@ -185,7 +181,7 @@ function ReportSheet({ id }: { id: number }) {
           </h1>
           <p className="muted">{INTRO[report.kind] ?? ""}</p>
         </div>
-        <Link className="link" to="/reports">
+        <Link className="link" to="/growth?tab=reports">
           ← 所有的报告
         </Link>
       </div>
@@ -235,6 +231,9 @@ function ReportSheet({ id }: { id: number }) {
           </div>
         </section>
       )}
+
+      {/* 卷子本身的账：和上一张比有没有长进，按档、按章、按题型考得怎么样。 */}
+      {report.exam && <ExamSections exam={report.exam} numbers={numbers} />}
 
       <section className="card">
         <h2>每一条结论</h2>

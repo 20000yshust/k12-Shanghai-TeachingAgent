@@ -173,9 +173,9 @@ def test_a_file_that_breaks_the_rules_is_rejected():
     twice = sample()
     twice["grades"][0]["chapters"][0]["points"] *= 2  # 编号重复
     bad.append(twice)
-    gapped = sample()
-    del gapped["grades"][3]  # 中间少一个年级：一个学科从几年级开到几年级得是连着的
-    bad.append(gapped)
+    backwards = sample()
+    backwards["grades"][2], backwards["grades"][3] = backwards["grades"][3], backwards["grades"][2]
+    bad.append(backwards)  # 年级倒着排：只能从小到大
     misplaced = sample()
     # 章号是 0 的衔接复习章只能排在最前面；放在后面章号就回头了，又没写在哪一册。
     misplaced["grades"][0]["chapters"].append(
@@ -190,6 +190,14 @@ def test_a_file_that_breaks_the_rules_is_rejected():
     for data in bad:
         with pytest.raises(ValidationError):
             KbData.model_validate(data)
+
+
+def test_a_subject_may_skip_grades_as_long_as_they_go_up():
+    """地理初中只在六、七年级学，高一再接着学：中间的年级可以空着，年级只能从小到大。"""
+    gapped = sample()
+    del gapped["grades"][3]
+    data = KbData.model_validate(gapped)
+    assert [item.grade for item in data.grades] == [6, 7, 8, 10, 11, 12]
 
 
 def test_a_subject_that_starts_later_or_calls_its_chapters_units():
@@ -364,19 +372,43 @@ def test_a_point_written_somewhere_in_a_list_or_a_dictionary_counts_as_used():
 
 # ---------- 别的学科 ----------
 
-COUNTS_BY_SUBJECT = {"physics": 175, "chemistry": 191, "english": 180, "chinese": 111}
-FIRST_GRADE = {"math": 6, "chinese": 6, "english": 6, "physics": 8, "chemistry": 8}
+COUNTS_BY_SUBJECT = {
+    "physics": 175,
+    "chemistry": 191,
+    "english": 180,
+    "chinese": 111,
+    "history": 178,
+    "politics": 92,
+    "geography": 70,
+    "biology": 78,
+}
+# 每一科在哪几个年级有课：物理、化学、生命科学八年级才开；地理、历史、思想政治高三只有复习。
+GRADES_BY_SUBJECT = {
+    "math": [6, 7, 8, 9, 10, 11, 12],
+    "chinese": [6, 7, 8, 9, 10, 11, 12],
+    "english": [6, 7, 8, 9, 10, 11, 12],
+    "physics": [8, 9, 10, 11, 12],
+    "chemistry": [8, 9, 10, 11, 12],
+    "history": [6, 7, 8, 9, 10, 11],
+    "politics": [6, 7, 8, 9, 10, 11],
+    "geography": [6, 7, 10],
+    "biology": [8, 9, 10, 11],
+}
 
 
 def test_every_subject_has_its_own_file_and_the_engine_can_tell_them_apart():
-    """五个学科各一份文件，一起读、一起校验：编号开头的字母不撞，年级都对得上。"""
+    """每个学科各一份文件，一起读、一起校验：编号开头的字母不撞，年级都对得上。"""
     datas = loader.read_all()
     assert [data.subject for data in datas] == [
+        "biology",
         "chemistry",
         "chinese",
         "english",
+        "geography",
+        "history",
         "math",
         "physics",
+        "politics",
     ]
     assert {data.subject: data.code for data in datas} == {
         "math": "M",
@@ -384,6 +416,10 @@ def test_every_subject_has_its_own_file_and_the_engine_can_tell_them_apart():
         "english": "E",
         "physics": "P",
         "chemistry": "C",
+        "history": "H",
+        "politics": "D",  # 道德与法治
+        "geography": "G",
+        "biology": "B",
     }
     for data in datas:
         rows = list(data.rows())
@@ -391,7 +427,7 @@ def test_every_subject_has_its_own_file_and_the_engine_can_tell_them_apart():
             len({row.id for row in rows}) == len(rows) == COUNTS_BY_SUBJECT.get(data.subject, 230)
         )
         grades = sorted({row.grade for row in rows})
-        assert grades == list(range(FIRST_GRADE[data.subject], 13)), data.subject
+        assert grades == GRADES_BY_SUBJECT[data.subject], data.subject
         # 每个年级的章号在编号里是从 1 排起的，不是课本上的章号。
         for row in rows:
             assert row.id.split("-")[0] == f"{data.code}{row.grade}"
@@ -533,3 +569,46 @@ def test_the_four_new_subjects_load_their_own_way(container):
             len(db.scalars(select(KnowledgePoint).where(KnowledgePoint.subject == "chinese")).all())
             == 111
         )
+
+
+def test_every_subject_says_what_has_to_be_learned_first():
+    """各科都写了先后关系。语文、英语、物理、化学和后来四科是新录的：先修一定排在课本上前面，所以不会成环；
+    每科挑一条关键链条盯着，免得以后改文件把编号改错。"""
+    chains = {
+        "math": ("M6-0302", "M6-0108"),  # 一元一次方程的解法，要先会有理数的混合运算
+        "physics": ("P9-0302", "P9-0205"),  # 欧姆定律，要先会串并联电路里电流、电压的特点
+        "chemistry": ("C11-0607", "C11-0604"),  # 盐类水解，要先会弱电解质的电离平衡
+        "english": ("E7-1501", "E6-1601"),  # 现在完成时，要先会一般过去时
+        "chinese": ("Y12-0302", "Y10-0502"),  # 《陈情表》这一组，要先读过《赤壁赋》《登泰山记》
+        "history": ("H7-0103", "H7-0102"),  # 盛唐气象，要先知道从贞观之治到开元盛世
+        "politics": ("D8-0602", "D8-0601"),  # 公民义务，要先懂公民权利
+        "geography": ("G10-0202", "G10-0201"),  # 大气受热过程，要先知道大气怎么分层
+        "biology": ("B10-0601", "B10-0501"),  # 分离定律，要先会减数分裂
+    }
+    # 关系条数的下限：哪一科不小心被整段删掉，这里会先叫。
+    floors = {
+        "math": 250,
+        "physics": 200,
+        "chemistry": 250,
+        "english": 200,
+        "chinese": 30,
+        "history": 100,
+        "politics": 40,
+        "geography": 45,
+        "biology": 40,
+    }
+    for data in loader.read_all():
+        rows = list(data.rows())
+        by_id = {row.id: row for row in rows}
+        later, earlier = chains[data.subject]
+        assert earlier in by_id[later].requires, data.subject
+        edges = [need for row in rows for need in row.requires]
+        assert len(edges) >= floors[data.subject], data.subject
+        if data.subject == "math":
+            continue  # 数学有两条指向后面章节的，一直是这样
+        seen: set[str] = set()
+        for row in rows:
+            assert set(row.requires) <= seen, (data.subject, row.id)
+            seen.add(row.id)
+        # 录了关系，“接着学”才给得出来：每科都有相当一部分知识点，被别的知识点当成先修。
+        assert len(set(edges)) >= len(rows) // 6, data.subject

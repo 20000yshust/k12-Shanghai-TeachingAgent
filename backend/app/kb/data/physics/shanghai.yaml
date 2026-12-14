@@ -1,0 +1,492 @@
+# 上海 物理 知识库初稿
+#
+# 这是初稿，请对着课本目录校对（知识地图页可以逐条改名、改要求）。来源和假定见下面的 sources、edition_note。
+# - 章和知识点按公开的课本目录整理，只用核对到的节名、课题、单元名；没有自己补细目。
+# - level（要求到什么程度）和 cap（这个知识点最高练到第几档）是初判，不是课程标准原文。
+#   档位：1 识记，2 直接应用，3 综合应用，4 变式迁移，5 压轴，6 拔高拓展（竞赛入门、自招、强基风格）。
+# - 整体按拔高定位：每个知识点在每一年级的上限都开到拔高拓展（第 6 档），上限不卡人；
+#   觉得哪个太深，在知识地图里把它的“最高练到第几档”调低，或者把这一条的 cap 写小。
+# - 编号里的四位：前两位是这一章在这个年级里排第几，不是课本上的章号；后两位是知识点在这一章里的次序。
+# - requires 是先修关系，只写了最明显的链条，编号必须是本文件里已有的知识点。
+#   高中的要用到初中和高一学过的，也照连（比如带电粒子在电场中的运动，要用到动能定理）。
+# - 这个学科从 8 年级开始，到 12 年级（8、9、10、11、12）。
+
+subject: physics
+code: P
+region: 上海
+textbook: "沪科技版（上海科学技术出版社，五·四学制）"
+edition_note: >
+  初中按 2024 年秋起使用的新教材：八上第 1–5 章、八下第 6–9 章、九上第 10–13 章、九下第 14–17 章，章节连续编号。知识点就是每一节的节名。
+  高中按上海科学技术出版社 2020–2023 版：必修第一至三册、选择性必修第一至三册，各册的章号有的接着上一册排、有的重新从一开始。这里按上海的教学用书目录归年级：高一必修第一、二册，高二必修第三册和选择性必修第一册，高三选择性必修第二、三册。
+  各节的细目和实验要求没有展开，以课本和课程标准为准。
+sources:
+  - "《义务教育教科书（五·四学制）·物理》八年级上册、八年级下册、九年级上册、九年级下册目录（电子课本网 dzkbw.org）"
+  - "上海科学技术出版社高中物理必修第一至三册、选择性必修第一至三册目录（电子课本网 dzkbw.org）"
+  - "上海市教育委员会 2024、2025、2026 年秋季中小学教学用书目录（各年级用的是哪一册）"
+  - "义务教育物理课程标准（2022 年版）、普通高中物理课程标准（2017 年版 2020 年修订）：只用来说明要求程度的用词"
+
+grades:
+  # ============ 八年级（初二） ============
+  - grade: 8
+    name: "八年级（初二）"
+    default_cap: 6
+    chapters:
+      - number: 1
+        name: "测量"
+        volume: "八年级上册"
+        strand: "实验探究"
+        level: 掌握
+        points:
+          - { id: P8-0101, name: "长度的测量", sections: "第 1 节" }
+          - { id: P8-0102, name: "时间的测量", sections: "第 2 节" }
+          - { id: P8-0103, name: "质量的测量", sections: "第 3 节" }
+      - number: 2
+        name: "机械运动"
+        volume: "八年级上册"
+        strand: "运动和相互作用"
+        level: 掌握
+        points:
+          - { id: P8-0201, name: "运动与静止", sections: "第 1 节" }
+          - { id: P8-0202, name: "运动的快慢", sections: "第 2 节", requires: [P8-0201, P8-0101, P8-0102] }
+          - { id: P8-0203, name: "速度的测量", sections: "第 3 节", requires: [P8-0202] }
+      - number: 3
+        name: "声现象"
+        volume: "八年级上册"
+        strand: "运动和相互作用"
+        level: 掌握
+        points:
+          - { id: P8-0301, name: "声音的产生和传播", sections: "第 1 节" }
+          - { id: P8-0302, name: "声音的特性", sections: "第 2 节", requires: [P8-0301] }
+          - { id: P8-0303, name: "声波的应用和控制", sections: "第 3 节", level: 理解, requires: [P8-0302] }
+      - number: 4
+        name: "光现象"
+        volume: "八年级上册"
+        strand: "运动和相互作用"
+        level: 掌握
+        points:
+          - { id: P8-0401, name: "光的反射", sections: "第 1 节" }
+          - { id: P8-0402, name: "平面镜成像", sections: "第 2 节", requires: [P8-0401] }
+          - { id: P8-0403, name: "光的折射", sections: "第 3 节" }
+          - { id: P8-0404, name: "凸透镜成像", sections: "第 4 节", cap: 6, requires: [P8-0403] }
+          - { id: P8-0405, name: "透镜的应用", sections: "第 5 节", level: 理解, requires: [P8-0404] }
+      - number: 5
+        name: "运动和力"
+        volume: "八年级上册"
+        strand: "运动和相互作用"
+        level: 掌握
+        points:
+          - { id: P8-0501, name: "力", sections: "第 1 节" }
+          - { id: P8-0502, name: "弹力 重力", sections: "第 2 节", requires: [P8-0501] }
+          - { id: P8-0503, name: "二力合成 二力平衡", sections: "第 3 节", requires: [P8-0502] }
+          - { id: P8-0504, name: "摩擦力", sections: "第 4 节", requires: [P8-0503] }
+          - { id: P8-0505, name: "牛顿第一定律", sections: "第 5 节", requires: [P8-0503, P8-0504] }
+      - number: 6
+        name: "密度与压强"
+        volume: "八年级下册"
+        strand: "物质"
+        level: 掌握
+        points:
+          - { id: P8-0601, name: "物质的密度", sections: "第 1 节", requires: [P8-0103, P8-0101] }
+          - { id: P8-0602, name: "固体、液体密度的测量", sections: "第 2 节", requires: [P8-0601] }
+          - { id: P8-0603, name: "压力与压强", sections: "第 3 节", requires: [P8-0501] }
+          - { id: P8-0604, name: "液体压强", sections: "第 4 节", requires: [P8-0603, P8-0601] }
+          - { id: P8-0605, name: "大气压强", sections: "第 5 节", requires: [P8-0603] }
+          - { id: P8-0606, name: "流体压强与流速的关系", sections: "第 6 节", requires: [P8-0603] }
+      - number: 7
+        name: "浮力"
+        volume: "八年级下册"
+        strand: "运动和相互作用"
+        level: 掌握
+        points:
+          - { id: P8-0701, name: "浮力", sections: "第 1 节", requires: [P8-0604, P8-0503] }
+          - { id: P8-0702, name: "阿基米德原理", sections: "第 2 节", requires: [P8-0701, P8-0601] }
+          - { id: P8-0703, name: "浮沉的条件及应用", sections: "第 3 节", cap: 6, requires: [P8-0702, P8-0503] }
+      - number: 8
+        name: "简单机械 功和能"
+        volume: "八年级下册"
+        strand: "能量"
+        level: 掌握
+        points:
+          - { id: P8-0801, name: "杠杆", sections: "第 1 节", requires: [P8-0501] }
+          - { id: P8-0802, name: "滑轮", sections: "第 2 节", requires: [P8-0801] }
+          - { id: P8-0803, name: "功与功率", sections: "第 3 节", requires: [P8-0501] }
+          - { id: P8-0804, name: "机械能及其转化", sections: "第 4 节", requires: [P8-0803, P8-0202] }
+          - { id: P8-0805, name: "机械效率", sections: "第 5 节", requires: [P8-0803, P8-0802] }
+      - number: 9
+        name: "物态变化"
+        volume: "八年级下册"
+        strand: "物质"
+        level: 掌握
+        points:
+          - { id: P8-0901, name: "温度", sections: "第 1 节" }
+          - { id: P8-0902, name: "汽化和液化", sections: "第 2 节", requires: [P8-0901] }
+          - { id: P8-0903, name: "熔化和凝固", sections: "第 3 节", requires: [P8-0901] }
+          - { id: P8-0904, name: "升华和凝华", sections: "第 4 节", requires: [P8-0902, P8-0903] }
+  # ============ 九年级（初三） ============
+  - grade: 9
+    name: "九年级（初三）"
+    default_cap: 6
+    chapters:
+      - number: 10
+        name: "内能"
+        volume: "九年级上册"
+        strand: "能量"
+        level: 掌握
+        points:
+          - { id: P9-0101, name: "热量 比热容", sections: "第 1 节", requires: [P8-0901] }
+          - { id: P9-0102, name: "内能", sections: "第 2 节", requires: [P9-0101, P8-0804] }
+          - { id: P9-0103, name: "热机及其工作原理", sections: "第 3 节", level: 理解, requires: [P9-0102] }
+          - { id: P9-0104, name: "热机的效率", sections: "第 4 节", requires: [P9-0103, P8-0805] }
+      - number: 11
+        name: "静电与电流"
+        volume: "九年级上册"
+        strand: "能量"
+        level: 掌握
+        points:
+          - { id: P9-0201, name: "简单的静电现象", sections: "第 1 节" }
+          - { id: P9-0202, name: "电流", sections: "第 2 节", requires: [P9-0201] }
+          - { id: P9-0203, name: "电压", sections: "第 3 节", requires: [P9-0202] }
+          - { id: P9-0204, name: "串联电路和并联电路", sections: "第 4 节", requires: [P9-0202] }
+          - { id: P9-0205, name: "串联电路和并联电路中电流、电压的特点", sections: "第 5 节", cap: 6, requires: [P9-0204, P9-0203] }
+      - number: 12
+        name: "欧姆定律"
+        volume: "九年级上册"
+        strand: "能量"
+        level: 掌握
+        points:
+          - { id: P9-0301, name: "电阻 变阻器", sections: "第 1 节", requires: [P9-0203] }
+          - { id: P9-0302, name: "电流与电压、电阻的关系", sections: "第 2 节", cap: 6, requires: [P9-0301, P9-0205] }
+          - { id: P9-0303, name: "电阻的测量", sections: "第 3 节", requires: [P9-0302, P9-0204] }
+          - { id: P9-0304, name: "电阻的串联和并联", sections: "第 4 节", requires: [P9-0302, P9-0205] }
+      - number: 13
+        name: "电功率"
+        volume: "九年级上册"
+        strand: "能量"
+        level: 掌握
+        points:
+          - { id: P9-0401, name: "电功", sections: "第 1 节", requires: [P9-0302, P9-0202, P9-0203] }
+          - { id: P9-0402, name: "电功率", sections: "第 2 节", cap: 6, requires: [P9-0401] }
+          - { id: P9-0403, name: "焦耳定律", sections: "第 3 节", requires: [P9-0402, P9-0302] }
+          - { id: P9-0404, name: "家庭电路", sections: "第 4 节", requires: [P9-0402, P9-0204] }
+      - number: 14
+        name: "电与磁"
+        volume: "九年级下册"
+        strand: "运动和相互作用"
+        level: 掌握
+        points:
+          - { id: P9-0501, name: "磁场", sections: "第 1 节" }
+          - { id: P9-0502, name: "电流的磁场", sections: "第 2 节", requires: [P9-0501, P9-0202] }
+          - { id: P9-0503, name: "通电导线在磁场中受到的作用力", sections: "第 3 节", requires: [P9-0502] }
+          - { id: P9-0504, name: "电磁感应", sections: "第 4 节", requires: [P9-0503] }
+      - number: 15
+        name: "电磁波及其应用"
+        volume: "九年级下册"
+        strand: "运动和相互作用"
+        level: 掌握
+        points:
+          - { id: P9-0601, name: "电磁波", sections: "第 1 节", level: 理解, requires: [P9-0502] }
+          - { id: P9-0602, name: "电磁波的应用", sections: "第 2 节", level: 理解, requires: [P9-0601] }
+      - number: 16
+        name: "从原子到星系"
+        volume: "九年级下册"
+        strand: "物质"
+        level: 掌握
+        points:
+          - { id: P9-0701, name: "原子 原子结构", sections: "第 1 节", level: 理解, requires: [P9-0201] }
+          - { id: P9-0702, name: "地球 太阳系", sections: "第 2 节", level: 理解 }
+          - { id: P9-0703, name: "银河系 宇宙", sections: "第 3 节", level: 理解, requires: [P9-0702] }
+      - number: 17
+        name: "能量的转移和转化 能源"
+        volume: "九年级下册"
+        strand: "能量"
+        level: 掌握
+        points:
+          - { id: P9-0801, name: "能量的转移和转化", sections: "第 1 节", requires: [P8-0804, P9-0102] }
+          - { id: P9-0802, name: "能源的开发与利用", sections: "第 2 节", level: 理解, requires: [P9-0801] }
+          - { id: P9-0803, name: "能源与可持续发展", sections: "第 3 节", level: 理解, requires: [P9-0802] }
+  # ============ 高一 ============
+  - grade: 10
+    name: "高一"
+    default_cap: 6
+    chapters:
+      - number: 1
+        name: "运动的描述"
+        volume: "必修第一册"
+        strand: "力学"
+        level: 掌握
+        points:
+          - { id: P10-0101, name: "质点 物理模型", sections: "1.1" }
+          - { id: P10-0102, name: "位置的变化 位移", sections: "1.2", requires: [P8-0101] }
+          - { id: P10-0103, name: "位置变化的快慢 速度", sections: "1.3", requires: [P10-0102, P8-0202] }
+          - { id: P10-0104, name: "速度变化的快慢 加速度", sections: "1.4", requires: [P10-0103] }
+      - number: 2
+        name: "匀变速直线运动"
+        volume: "必修第一册"
+        strand: "力学"
+        level: 掌握
+        points:
+          - { id: P10-0201, name: "伽利略对落体运动的研究", sections: "2.1", level: 理解, requires: [P10-0104] }
+          - { id: P10-0202, name: "自由落体运动的规律", sections: "2.2", requires: [P10-0201] }
+          - { id: P10-0203, name: "匀变速直线运动的规律", sections: "2.3", cap: 6, requires: [P10-0104] }
+      - number: 3
+        name: "相互作用与力的平衡"
+        volume: "必修第一册"
+        strand: "力学"
+        level: 掌握
+        points:
+          - { id: P10-0301, name: "生活中常见的力", sections: "3.1", requires: [P8-0501, P8-0502] }
+          - { id: P10-0302, name: "力的合成", sections: "3.2", requires: [P8-0503, P10-0301] }
+          - { id: P10-0303, name: "力的分解", sections: "3.3", requires: [P10-0302] }
+          - { id: P10-0304, name: "共点力的平衡", sections: "3.4", cap: 6, requires: [P10-0303] }
+      - number: 4
+        name: "牛顿运动定律"
+        volume: "必修第一册"
+        strand: "力学"
+        level: 掌握
+        points:
+          - { id: P10-0401, name: "牛顿第一定律", sections: "4.1", requires: [P8-0505] }
+          - { id: P10-0402, name: "牛顿第二定律", sections: "4.2", requires: [P10-0401, P10-0104, P10-0302] }
+          - { id: P10-0403, name: "力学单位制", sections: "4.3", level: 理解 }
+          - { id: P10-0404, name: "牛顿第三定律", sections: "4.4", requires: [P10-0401] }
+          - { id: P10-0405, name: "牛顿运动定律的应用", sections: "4.5", cap: 6, requires: [P10-0402, P10-0404, P10-0304] }
+      - number: 5
+        name: "曲线运动"
+        volume: "必修第二册"
+        strand: "力学"
+        level: 掌握
+        points:
+          - { id: P10-0501, name: "曲线运动", sections: "5.1", requires: [P10-0103] }
+          - { id: P10-0502, name: "平抛运动", sections: "5.2", requires: [P10-0501, P10-0202] }
+          - { id: P10-0503, name: "圆周运动", sections: "5.3", requires: [P10-0501] }
+          - { id: P10-0504, name: "向心力 向心加速度", sections: "5.4", requires: [P10-0503, P10-0402] }
+          - { id: P10-0505, name: "圆周运动的应用", sections: "5.5", requires: [P10-0504] }
+      - number: 6
+        name: "万有引力定律"
+        volume: "必修第二册"
+        strand: "力学"
+        level: 掌握
+        points:
+          - { id: P10-0601, name: "行星的运动", sections: "6.1" }
+          - { id: P10-0602, name: "万有引力定律", sections: "6.2", requires: [P10-0601, P10-0402] }
+          - { id: P10-0603, name: "万有引力定律的应用", sections: "6.3", requires: [P10-0602, P10-0504] }
+      - number: 7
+        name: "机械能守恒定律"
+        volume: "必修第二册"
+        strand: "力学"
+        level: 掌握
+        points:
+          - { id: P10-0701, name: "功", sections: "7.1", requires: [P8-0803, P10-0303] }
+          - { id: P10-0702, name: "功率", sections: "7.2", requires: [P10-0701, P10-0103] }
+          - { id: P10-0703, name: "动能 动能定理", sections: "7.3", requires: [P10-0701, P10-0402] }
+          - { id: P10-0704, name: "重力势能", sections: "7.4", requires: [P10-0701, P10-0402] }
+          - { id: P10-0705, name: "机械能守恒定律", sections: "7.5", cap: 6, requires: [P10-0703, P10-0704] }
+      - number: 8
+        name: "牛顿力学的局限性与相对论初步"
+        volume: "必修第二册"
+        strand: "近代物理"
+        level: 掌握
+        points:
+          - { id: P10-0801, name: "牛顿力学的局限性", sections: "8.1", level: 理解, requires: [P10-0402] }
+          - { id: P10-0802, name: "相对论初步", sections: "8.2", level: 理解, requires: [P10-0801] }
+          - { id: P10-0803, name: "宇宙的起源与演化", sections: "8.3", level: 理解, requires: [P9-0703] }
+  # ============ 高二 ============
+  - grade: 11
+    name: "高二"
+    default_cap: 6
+    chapters:
+      - number: 9
+        name: "静电场"
+        volume: "必修第三册"
+        strand: "电磁学"
+        level: 掌握
+        points:
+          - { id: P11-0101, name: "静电现象 电荷", sections: "9.1", requires: [P9-0201] }
+          - { id: P11-0102, name: "电荷的相互作用 库仑定律", sections: "9.2", requires: [P11-0101, P10-0302] }
+          - { id: P11-0103, name: "电场力 电场强度", sections: "9.3", requires: [P11-0102] }
+          - { id: P11-0104, name: "电势能 电势", sections: "9.4", requires: [P11-0103, P10-0704] }
+          - { id: P11-0105, name: "带电粒子在电场中的运动", sections: "9.5", cap: 6, requires: [P11-0104, P10-0703, P10-0402] }
+          - { id: P11-0106, name: "电容 电容器", sections: "9.6", requires: [P11-0104] }
+          - { id: P11-0107, name: "静电的利用与防范", sections: "9.7", level: 理解, requires: [P11-0101] }
+      - number: 10
+        name: "电路及其应用"
+        volume: "必修第三册"
+        strand: "电磁学"
+        level: 掌握
+        points:
+          - { id: P11-0201, name: "简单串联、并联组合电路", sections: "10.1", requires: [P9-0204, P9-0205] }
+          - { id: P11-0202, name: "电阻定律", sections: "10.2", requires: [P9-0301] }
+          - { id: P11-0203, name: "测量金属丝的电阻率", sections: "10.3", requires: [P11-0202, P9-0303] }
+          - { id: P11-0204, name: "多用电表", sections: "10.4", requires: [P9-0302, P9-0204] }
+          - { id: P11-0205, name: "闭合电路欧姆定律、电源电动势及内阻", sections: "10.5", requires: [P11-0201, P9-0302] }
+          - { id: P11-0206, name: "电源电动势及内阻的测量", sections: "10.6", requires: [P11-0205, P11-0204] }
+          - { id: P11-0207, name: "电功、电功率及焦耳定律", sections: "10.7", requires: [P9-0401, P9-0402, P11-0205] }
+          - { id: P11-0208, name: "家庭电路", sections: "10.8", requires: [P11-0207, P9-0404] }
+      - number: 11
+        name: "电磁场与电磁波初步"
+        volume: "必修第三册"
+        strand: "电磁学"
+        level: 掌握
+        points:
+          - { id: P11-0301, name: "磁现象 磁感线", sections: "11.1", requires: [P9-0501] }
+          - { id: P11-0302, name: "电流的磁场 磁感应强度", sections: "11.2", requires: [P11-0301, P9-0502] }
+          - { id: P11-0303, name: "磁通量 电磁感应现象", sections: "11.3", requires: [P11-0302, P9-0504] }
+          - { id: P11-0304, name: "电磁场与电磁波", sections: "11.4", requires: [P11-0303, P9-0601] }
+      - number: 12
+        name: "能源与可持续发展"
+        volume: "必修第三册"
+        strand: "能量"
+        level: 掌握
+        points:
+          - { id: P11-0401, name: "能源及其应用", sections: "12.1", level: 理解, requires: [P9-0802] }
+          - { id: P11-0402, name: "能量的转化", sections: "12.2", requires: [P11-0401, P10-0705] }
+          - { id: P11-0403, name: "能源与环境", sections: "12.3", level: 理解, requires: [P11-0402] }
+      - number: 1
+        name: "动量"
+        volume: "选择性必修第一册"
+        strand: "力学"
+        level: 掌握
+        points:
+          - { id: P11-0501, name: "相互作用中的守恒量 动量", sections: "1.1", requires: [P10-0103, P10-0402] }
+          - { id: P11-0502, name: "物体动量变化的原因 动量定理", sections: "1.2", requires: [P11-0501, P10-0402] }
+          - { id: P11-0503, name: "动量守恒定律", sections: "1.3", cap: 6, requires: [P11-0502, P10-0404] }
+      - number: 2
+        name: "机械振动"
+        volume: "选择性必修第一册"
+        strand: "力学"
+        level: 掌握
+        points:
+          - { id: P11-0601, name: "机械振动 简谐运动", sections: "2.1", requires: [P10-0402] }
+          - { id: P11-0602, name: "简谐运动的回复力和能量", sections: "2.2", requires: [P11-0601, P10-0705] }
+          - { id: P11-0603, name: "单摆", sections: "2.3", requires: [P11-0602] }
+          - { id: P11-0604, name: "受迫振动 共振", sections: "2.4", requires: [P11-0601] }
+      - number: 3
+        name: "机械波"
+        volume: "选择性必修第一册"
+        strand: "力学"
+        level: 掌握
+        points:
+          - { id: P11-0701, name: "机械波的形成和传播", sections: "3.1", requires: [P11-0601, P8-0301] }
+          - { id: P11-0702, name: "机械波的描述", sections: "3.2", requires: [P11-0701] }
+          - { id: P11-0703, name: "机械波的反射和折射", sections: "3.3", requires: [P11-0702, P8-0403] }
+          - { id: P11-0704, name: "机械波的干涉和衍射", sections: "3.4", requires: [P11-0702] }
+          - { id: P11-0705, name: "多普勒效应", sections: "3.5", requires: [P11-0702] }
+      - number: 4
+        name: "光"
+        volume: "选择性必修第一册"
+        strand: "光学"
+        level: 掌握
+        points:
+          - { id: P11-0801, name: "光的折射", sections: "4.1", requires: [P8-0403] }
+          - { id: P11-0802, name: "全反射", sections: "4.2", requires: [P11-0801] }
+          - { id: P11-0803, name: "光的干涉", sections: "4.3", requires: [P11-0704, P11-0801] }
+          - { id: P11-0804, name: "光的衍射和偏振", sections: "4.4", requires: [P11-0803] }
+          - { id: P11-0805, name: "激光", sections: "4.5", requires: [P11-0803] }
+  # ============ 高三 ============
+  - grade: 12
+    name: "高三"
+    default_cap: 6
+    chapters:
+      - number: 5
+        name: "磁场"
+        volume: "选择性必修第二册"
+        strand: "电磁学"
+        level: 掌握
+        points:
+          - { id: P12-0101, name: "安培力", sections: "5.1", requires: [P11-0302, P9-0503] }
+          - { id: P12-0102, name: "洛伦兹力", sections: "5.2", requires: [P12-0101] }
+          - { id: P12-0103, name: "带电粒子在匀强磁场中的圆周运动", sections: "5.3", cap: 6, requires: [P12-0102, P10-0504] }
+      - number: 6
+        name: "电磁感应定律"
+        volume: "选择性必修第二册"
+        strand: "电磁学"
+        level: 掌握
+        points:
+          - { id: P12-0201, name: "楞次定律", sections: "6.1", cap: 6, requires: [P11-0303] }
+          - { id: P12-0202, name: "法拉第电磁感应定律", sections: "6.2", cap: 6, requires: [P12-0201] }
+      - number: 7
+        name: "电磁感应定律的应用"
+        volume: "选择性必修第二册"
+        strand: "电磁学"
+        level: 掌握
+        points:
+          - { id: P12-0301, name: "自感现象和涡流现象", sections: "7.1", requires: [P12-0202, P11-0302] }
+          - { id: P12-0302, name: "交变电流", sections: "7.2", requires: [P12-0202] }
+          - { id: P12-0303, name: "变压器", sections: "7.3", requires: [P12-0302] }
+          - { id: P12-0304, name: "发电机和电动机", sections: "7.4", requires: [P12-0202, P12-0101] }
+      - number: 8
+        name: "电磁振荡与电磁波"
+        volume: "选择性必修第二册"
+        strand: "电磁学"
+        level: 掌握
+        points:
+          - { id: P12-0401, name: "麦克斯韦电磁场理论", sections: "8.1", level: 理解, requires: [P11-0304, P12-0202] }
+          - { id: P12-0402, name: "电磁波的产生与发射", sections: "8.2", requires: [P12-0401] }
+          - { id: P12-0403, name: "电磁波的传播和接收", sections: "8.3", requires: [P12-0402] }
+          - { id: P12-0404, name: "电磁波的应用", sections: "8.4", level: 理解, requires: [P12-0403] }
+      - number: 9
+        name: "传感器"
+        volume: "选择性必修第二册"
+        strand: "电磁学"
+        level: 掌握
+        points:
+          - { id: P12-0501, name: "传感器及其敏感元件", sections: "9.1", requires: [P11-0201] }
+          - { id: P12-0502, name: "常见传感器的工作原理", sections: "9.2", requires: [P12-0501, P11-0205] }
+          - { id: P12-0503, name: "传感器的应用", sections: "9.3", requires: [P12-0502] }
+      - number: 10
+        name: "分子动理论"
+        volume: "选择性必修第三册"
+        strand: "热学"
+        level: 掌握
+        points:
+          - { id: P12-0601, name: "分子的大小", sections: "10.1", requires: [P8-0101] }
+          - { id: P12-0602, name: "分子的运动 分子间的相互作用", sections: "10.2", requires: [P12-0601, P9-0102] }
+          - { id: P12-0603, name: "分子运动速率分布的统计规律", sections: "10.3", requires: [P12-0602] }
+      - number: 11
+        name: "气体、液体和固体"
+        volume: "选择性必修第三册"
+        strand: "热学"
+        level: 掌握
+        points:
+          - { id: P12-0701, name: "气体的状态", sections: "11.1", requires: [P8-0603, P8-0901] }
+          - { id: P12-0702, name: "气体的等温变化", sections: "11.2", cap: 6, requires: [P12-0701] }
+          - { id: P12-0703, name: "气体的等容变化和等压变化", sections: "11.3", requires: [P12-0702] }
+          - { id: P12-0704, name: "液体的基本性质", sections: "11.4", requires: [P12-0602] }
+          - { id: P12-0705, name: "固体的基本性质", sections: "11.5", requires: [P12-0704] }
+          - { id: P12-0706, name: "材料及其应用简介", sections: "11.6", level: 理解, requires: [P12-0705] }
+      - number: 12
+        name: "热力学定律"
+        volume: "选择性必修第三册"
+        strand: "热学"
+        level: 掌握
+        points:
+          - { id: P12-0801, name: "物体的内能", sections: "12.1", requires: [P12-0602, P9-0102] }
+          - { id: P12-0802, name: "能量的转化与守恒", sections: "12.2", requires: [P12-0801, P10-0705] }
+          - { id: P12-0803, name: "能量转化的方向性", sections: "12.3", requires: [P12-0802] }
+      - number: 13
+        name: "原子结构"
+        volume: "选择性必修第三册"
+        strand: "近代物理"
+        level: 掌握
+        points:
+          - { id: P12-0901, name: "电子的发现", sections: "13.1", requires: [P11-0105] }
+          - { id: P12-0902, name: "原子的核式结构模型", sections: "13.2", requires: [P12-0901, P9-0701] }
+          - { id: P12-0903, name: "玻尔的原子模型", sections: "13.3", requires: [P12-0902] }
+      - number: 14
+        name: "微观粒子的波粒二象性"
+        volume: "选择性必修第三册"
+        strand: "近代物理"
+        level: 掌握
+        points:
+          - { id: P12-1001, name: "光电效应 光子说", sections: "14.1", requires: [P11-0803, P12-0802] }
+          - { id: P12-1002, name: "波粒二象性", sections: "14.2", requires: [P12-1001] }
+          - { id: P12-1003, name: "原子结构的量子力学模型", sections: "14.3", level: 理解, requires: [P12-1002, P12-0903] }
+      - number: 15
+        name: "原子核"
+        volume: "选择性必修第三册"
+        strand: "近代物理"
+        level: 掌握
+        points:
+          - { id: P12-1101, name: "天然放射现象 原子核的衰变", sections: "15.1", requires: [P12-0902] }
+          - { id: P12-1102, name: "原子核的组成", sections: "15.2", requires: [P12-1101] }
+          - { id: P12-1103, name: "核能及其应用", sections: "15.3", requires: [P12-1102, P12-0802] }
+          - { id: P12-1104, name: "粒子物理简介", sections: "15.4", level: 理解, requires: [P12-1103] }

@@ -2,15 +2,18 @@
 
 每一步做完就把产出落库。需要人来确认时停下来，把会话标成"等待"；
 确认之后从停下的那一步接着跑，做完的步骤不重做。
-模型给的东西一律先过关卡（guards）才生效，拿不到就 用兜底（fallbacks）。
+模型给的东西一律先过关卡（guards）才生效，拿不到就用那里的兜底。
 """
 
 from __future__ import annotations
 
+import asyncio
 import re
 from collections import Counter
 from collections.abc import Awaitable, Callable, Container
+from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -35,6 +38,7 @@ from app.agents.schemas import (
     GradingResult,
     SessionSummary,
     TranscribedQuestion,
+    TranscribedWork,
     Verification,
 )
 from app.db.models import (
@@ -58,42 +62,42 @@ from app.db.models import (
     Student,
     TurnKind,
 )
+from app.figures.markers import strip as strip_markers
 from app.grades import grade_label
+from app.harness import active as active_time
 from app.harness import (
     bank,
     coach,
     combos,
-    diagnosis,
+    drawing,
     memory,
     mistakes,
     paper_review,
     planning,
     qtypes,
+    reports,
     student_model,
 )
 from app.harness import subjects as subject_book
 from app.harness.coach import CoachInput, CoachStep
-from app.harness.fallbacks import (
-    SETTER_GAVE_UP,
-    grading_fallback,
-    question_reading_fallback,
-    summary_fallback,
-    tagging_fallback,
-    verification_fallback,
-    work_reading_fallback,
-)
 from app.harness.guards import (
+    SETTER_GAVE_UP,
     check_answer_judge,
     check_grading,
     check_new_question,
     check_summary,
     check_tagging,
+    grading_fallback,
     is_proof,
+    question_reading_fallback,
+    summary_fallback,
+    tagging_fallback,
     unused_kps,
+    verification_fallback,
+    work_reading_fallback,
 )
-from app.harness.invoke import Change, invoke
+from app.harness.invoke import Change, Outcome, Runtime, invoke
 from app.harness.papers import MARK_WORDS
-from app.harness.runtime import Runtime
 from app.harness.store import (
     add_turn,
     artifacts_of_item,
@@ -145,11 +149,28 @@ REVIEW_AGAIN_NOTE = "错题复习：这道题你在「{origin}」做错过，这
 REVIEW_PASSED_NOTE = "这次复习算过关，下一次 {gap} 天后。"
 REVIEW_MASTERED_NOTE = "这次复习算过关。五次都过了，这道错题收进“已掌握”。"
 REVIEW_FAILED_NOTE = "这次复习还不算过关（{why}），明天换个样子再来一遍。"
+# 解题辅导里讲完一道题，趁热做的一道类似的题：它就是这道错题排着的第一次复习，挪到现在做。
+HELP_VARIANT_NOTE = "换一道类似的题，趁热自己做一遍：刚讲过的，先别翻回去看。"
+HELP_AGAIN_NOTE = "类似的题这会儿没出出来，先把刚才这道原题自己再做一遍。"
+HELP_VARIANT_PASSED_NOTE = "这道类似的题你自己做出来了。这道错题过几天换个样子再练。"
+HELP_VARIANT_FAILED_NOTE = "这道类似的题还没做出来，明天换个样子再来一遍。"
 # 组合题被打回：验题员独立做了一遍，有个知识点不知道也做得出来。带给出题员重出的话。
 MISSING = (
     "验题员独立做了一遍：不懂{names}这道题也做得出来，所以它不算组合题。"
     "请换一道：每个知识点都要承担不可少的一步，前后咬住（比如后一步要用到前一步的结果），"
     "把其中任何一个当作不会就做不出来。"
+)
+# 题目让学生“如图”找条件，可应用里没有图。真实模型试出来的：十几道几何题里有一道这样写。
+_FIGURE_WORDS = re.compile(r"如图|见图|下图|图中|图所示")
+NO_FIGURE = (
+    "题目写着“{word}”，可这道题没有配上图：要么在 figure 里说要配图"
+    "（几何图、函数图象、电路、受力、光路这类应用画得出来的图），"
+    "要么不写“{word}”，把图里的条件和位置关系写进题目文字"
+)
+# 出题员说要配图，画图员两稿都没画成。
+UNDRAWN = (
+    "这道题要配图，可画图员画不出来（{why}）。换成不用看图的写法："
+    "把图里的条件和位置关系写进题目文字，figure 填 none"
 )
 
 
@@ -204,10 +225,16 @@ def _reference(item: SessionItem) -> str:
     return f"{steps}\n最终答案：{item.final_answer}" if item.final_answer else steps
 
 
-def solution_text(item: SessionItem) -> str:
-    """给学生看的参考解答：先说关键思路，再是步骤。"""
-    steps = "\n".join(f"{number}. {step}" for number, step in enumerate(item.solution_steps, 1))
-    text = f"{steps}\n\n最终答案：{item.final_answer}" if item.final_answer else steps
+def solution_text(item: SessionItem, lines: list[str] | None = None) -> str:
+    """给学生看的参考解答：先说关键思路，再是步骤。
+
+    lines 不给，就是“1. …”“2. …”一步步排下来；给了就用给的那几行（每一步后面带了取图的记号，
+    见 sessions._solution_with_figures）。
+    """
+    if lines is None:
+        lines = [f"{number}. {step}" for number, step in enumerate(item.solution_steps, 1)]
+    text = "\n".join(lines)
+    text = f"{text}\n\n最终答案：{item.final_answer}" if item.final_answer else text
     return f"关键思路：{item.key_idea}\n\n{text}" if item.key_idea else text
 
 
@@ -285,15 +312,20 @@ async def prepare_coach_item(
         question = _pick_from_bank(db, practice, kp_ids=kp_ids, tier=item.tier, whole=combination)
         reason = ""
         if question is None:
-            question, reason = await draft_and_verify(
+            # 孩子正等着这道题：第一稿多出一份，哪份先验过用哪份。
+            question, reason = await draft_in_step(
                 runtime,
                 db,
-                practice=practice,
-                kp_ids=kp_ids,
-                tier=item.tier,
-                grade=student.grade,
-                combination=combination,
-                origin="组合题" if combination else "",
+                draft_order(
+                    db,
+                    practice=practice,
+                    kp_ids=kp_ids,
+                    tier=item.tier,
+                    grade=student.grade,
+                    combination=combination,
+                    origin="组合题" if combination else "",
+                    lanes=runtime.draft_lanes,
+                ),
             )
         if question is None:
             # 几回都对不上就不硬塞。这道题作废，告诉学生可以拍自己的题。
@@ -412,8 +444,7 @@ async def stock_question(
             return None
         student = db.get(Student, practice.student_id)
         # 后台备题是尽力而为：打回两回就算了，第三回留给当场出题。
-        question, _ = await draft_and_verify(
-            runtime,
+        order = draft_order(
             db,
             practice=practice,
             kp_ids=kp_ids,
@@ -422,7 +453,12 @@ async def stock_question(
             rounds=2,
             combination=combination,
         )
-        return question
+    # 会话关了再等模型：高档位的题要等上一两分钟，这中间不占着连接。
+    question, _ = await draft_and_verify(runtime, order)
+    if question is None:
+        return None
+    with runtime.db() as db:
+        return keep(db, question)
 
 
 # 核对员的四种结论（见 _second_opinion）。
@@ -438,8 +474,8 @@ async def _second_opinion(
     draft: DraftQuestion,
     verification: Verification,
     *,
-    practice: PracticeSession,
-    standalone: bool,
+    student_id: int,
+    session_id: int | None,
     skip: Container[int] = (),
 ) -> tuple[str, str]:
     """出题员和验题员的答案写法不同时，请核对员对照题目看一遍两边说的是不是同一件事。
@@ -456,8 +492,8 @@ async def _second_opinion(
             answer_check_request(
                 pack, stem=draft.stem, mine=draft.final_answer, theirs=verification.final_answer
             ),
-            student_id=practice.student_id,
-            session_id=None if standalone else practice.id,
+            student_id=student_id,
+            session_id=session_id,
             log=runtime.log,
             sleep=runtime.sleep,
         )
@@ -491,8 +527,60 @@ def _short_answers(*answers: str) -> bool:
     return sum(len(answer) for answer in answers) <= SECOND_OPINION_UNTIL
 
 
-async def draft_and_verify(
-    runtime: Runtime,
+# 第一稿同时出几份时，后面几份用这个温度：和第一份不一样，几份才互补。
+LANE_TEMPERATURE = 0.8
+SUPERSEDED = "另一稿先验过了，这一稿作废"
+# 一稿被打回的原因：("missing", 不知道也做得出来的知识点)，或者 ("plain"、"same"，验题员说的话)。
+Complaint = tuple[str, Any]
+# 落选的几稿还在等模型回话（已经发出去的调用不掐断）。留个引用，免得被回收；
+# 回话回来了它们记一笔作废，自己退场。
+_winding_down: set[asyncio.Task] = set()
+
+
+async def abandon() -> None:
+    """应用要关了：还在等回话的落选稿不等了。"""
+    tasks = [task for task in _winding_down if not task.done()]
+    for task in tasks:
+        task.cancel()
+    if tasks:
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def settle() -> None:
+    """等落选的几稿自己收尾。测试用。"""
+    if _winding_down:
+        await asyncio.gather(*list(_winding_down), return_exceptions=True)
+
+
+@dataclass(frozen=True)
+class DraftOrder:
+    """出一道题的定单：全是现成的值，不带数据库里的对象。
+
+    出题员、验题员、画图员、核对员一回话要几十秒。这中间谁也不抱着会话：连接池就那么些，
+    一张卷子几十道一起出，抱着等的话多出几张卷子连接就借光了。要查库的三样在开定单的时候
+    一次查好（见 draft_order）。
+    """
+
+    subject: str
+    student_id: int
+    session_id: int | None  # 哪次练习的；练习卷、后台备题这种不挂在练习上的是空
+    kp_ids: tuple[str, ...]
+    tier: int
+    grade: int
+    avoid: tuple[str, ...]  # 这个孩子做过的同类题，出题员不要再出一遍
+    wanted: tuple[str, ...]  # 组合题里几个知识点的名字：验题员照它报哪几个非用不可
+    brief: str  # 给出题员看的知识点说明
+    rounds: int = 3
+    variant_of: str = ""
+    origin: str = ""
+    combination: bool = False
+    stretch: bool = False
+    form: qtypes.Form | None = None
+    flavour: str = ""  # 他感兴趣的东西，出题员挑情境时可以贴着（见 memory.flavour）
+    lanes: int = 1
+
+
+def draft_order(
     db: Session,
     *,
     practice: PracticeSession,
@@ -507,57 +595,160 @@ async def draft_and_verify(
     stretch: bool = False,
     form: qtypes.Form | None = None,
     seen: list[str] | None = None,
+    lanes: int = 1,
+) -> DraftOrder:
+    """开一张出题的定单：把要查库的三样（见过的题、知识点名字和说明）用调用方的会话一次查好。
+
+    查完就走。后面等模型的那一段见 draft_and_verify，不碰数据库。
+    seen 是调用方另外查出来的（这个孩子以前的练习卷上出过的同类题），并进 avoid。
+    """
+    return DraftOrder(
+        subject=practice.subject,
+        student_id=practice.student_id,
+        session_id=None if standalone else practice.id,
+        kp_ids=tuple(kp_ids),
+        tier=tier,
+        grade=grade,
+        avoid=(*(seen or []), *_earlier_stems(db, practice, kp_ids)),
+        # 组合题要用的知识点名称。跨科的带着科名；比对的时候科名不影响。
+        wanted=tuple(combos.labelled(db, kp_ids)) if combination else (),
+        brief=_kp_brief(
+            db,
+            kp_ids,
+            grade,
+            subject=practice.subject,
+            combination=combination,
+            stretch=stretch,
+        ),
+        rounds=rounds,
+        variant_of=variant_of,
+        origin=origin,
+        combination=combination,
+        stretch=stretch,
+        form=form,
+        lanes=lanes,
+        flavour=memory.flavour(
+            db, student_id=practice.student_id, subject=practice.subject, kp_ids=kp_ids
+        ),
+    )
+
+
+def keep(db: Session, question: Question) -> Question:
+    """验过的题存进题库。一次短事务：存完，调用方的会话想关就关。
+
+    图是拿到编号以后才挂得上的（题干里取图的记号带着题号），见 drawing.hang。
+    """
+    db.add(question)
+    db.commit()
+    db.refresh(question)
+    drawing.hang(db, question)
+    return question
+
+
+async def draft_in_step(
+    runtime: Runtime, db: Session, order: DraftOrder
 ) -> tuple[Question | None, str]:
-    """出题员出，验题员独立解。答案一致、题目合格、难度名副其实，这道题才进题库。
+    """流水线的一步里出一道题：这一步的会话先交回去，等模型回话，再用它把题存进题库。
+
+    流水线一步从头到尾用同一个会话（见 sessions.Engine 的跑法）。出题要等几十秒，这中间不能
+    占着连接：开定单用到的查询做完就提交，连接还回连接池；等完回来接着用这个会话。
+    """
+    db.commit()
+    question, reason = await draft_and_verify(runtime, order)
+    if question is None:
+        return None, reason
+    return keep(db, question), ""
+
+
+async def draft_and_verify(runtime: Runtime, order: DraftOrder) -> tuple[Question | None, str]:
+    """出题员出，验题员独立解。答案一致、题目合格、难度名副其实，这道题才给调用方存进题库。
+
+    整个过程不碰数据库：定单里的东西都是现成的（见 draft_order），调用记录由决策日志自己开短会话写。
+    验过的题还没进题库（没有编号，图上的记号也还没挂）：调用方拿到以后用 keep 存。
+    会话是流水线那一步的、要接着用的，走 draft_in_step。
 
     打回了就把验题员的意见带给出题员重出，默认最多三回。
     variant_of 是学生以前做错的一道题：给了就出它的变式，和原题一模一样的不算。
-    combination 是组合题：要把 kp_ids 这几个知识点串在一道题里。出题员照这个出；验题员独立做完，
+    combination 是组合题：要把这几个知识点串在一道题里。出题员照这个出；验题员独立做完，
     报出它的解答里哪几个是非用不可的，少了一个就不收。
-    standalone 是练习卷这种不属于哪次练习的出题：调用记录不挂在练习上。
+    session_id 是空的（standalone）：练习卷、后台备题这种不属于哪次练习的出题，
+    调用记录不挂在练习上。
     stretch 是练习卷：档位高出这个年级的课本要求，出题员照档位出、不提那个上限。
     form 是练习卷上勾的题型（见 harness.qtypes.Form），出题员照它出。答案怎么对也按题型来：
     答案不唯一的题型（阅读、作文），验题员先自己做一遍，再核对出题员的参考答案。
-    seen 是这个孩子以前的练习卷上出过的同类题，出题员不要再出一遍。
+    lanes 大于 1：同时出这么多份、各验各的，哪一份先验过就用哪一份（孩子正等着的那道题才这样，
+    见 Runtime.draft_lanes）。
+    打回了重出时，前面每一稿被打回的原因都带上：改好一处、又坏另一处，是真实模型里最常见的白等。
     """
-    pack = load_subject_pack(practice.subject)
+    kp_ids, tier, grade = list(order.kp_ids), order.tier, order.grade
+    variant_of, origin = order.variant_of, order.origin
+    combination, stretch, form = order.combination, order.stretch, order.form
+    rounds, lanes = order.rounds, order.lanes
+    avoid, wanted = list(order.avoid), list(order.wanted)
+    pack = load_subject_pack(order.subject)
     label = grade_label(grade)
-    avoid = [*(seen or []), *_earlier_stems(db, practice, kp_ids)]
-    # 组合题要用的知识点名称：验题员照它报哪几个非用不可。
-    # 跨科的带着科名。验题员照它报哪几个非用不可，比对的时候科名不影响。
-    wanted = combos.labelled(db, kp_ids) if combination else []
     reason = "出题员没能出题"
-    feedback = ""
-    for _ in range(rounds):
+    # 上一稿的图被验题员挑出毛病时，带给画图员的话。
+    figure_feedback = ""
+
+    async def attempt(
+        note: str, *, heat: float = 0, superseded: Callable[[], bool] | None = None
+    ) -> tuple[Question | None, Complaint | None]:
+        """出一稿、验一稿，返回 (进题库的题, 这一稿被打回的原因)。
+
+        没成的题是 None；没被打回的原因也是 None。
+
+        note 是前面几稿被打回的原因。heat 是出这一稿的温度：同时出几份时，后面几份调高一点。
+        superseded 说另一稿已经先验过了：这一稿不再往下验，记成作废。
+        """
+        nonlocal reason, figure_feedback
         try:
+            request = draft_request(
+                pack,
+                knowledge_point=order.brief,
+                grade_label=label,
+                tier=tier,
+                variant_of=variant_of,
+                avoid=avoid,
+                feedback=note,
+                combination=combination,
+                stretch=stretch,
+                form=form,
+                flavour=order.flavour,
+            )
+            if heat:
+                request = replace(request, spec=replace(request.spec, temperature=heat))
             draft = await invoke(
                 runtime.provider,
-                draft_request(
-                    pack,
-                    knowledge_point=_kp_brief(
-                        db,
-                        kp_ids,
-                        grade,
-                        subject=practice.subject,
-                        combination=combination,
-                        stretch=stretch,
-                    ),
-                    grade_label=label,
-                    tier=tier,
-                    variant_of=variant_of,
-                    avoid=avoid,
-                    feedback=feedback,
-                    combination=combination,
-                    stretch=stretch,
-                    form=form,
-                ),
-                student_id=practice.student_id,
-                session_id=None if standalone else practice.id,
+                request,
+                student_id=order.student_id,
+                session_id=order.session_id,
                 log=runtime.log,
                 sleep=runtime.sleep,
             )
         except LLMError:
-            continue
+            return None, None
+        if superseded is not None and superseded():
+            draft.finalise(changes=[Change("superseded", SUPERSEDED)])
+            return None, None
+        # 出题员说要配图：画图员写画法，程序照着画。画不出来不硬配。
+        held, trouble = None, ""
+        if draft.value.figure != "none":
+            held, trouble = await drawing.draw(
+                runtime,
+                pack,
+                draft.value,
+                student_id=order.student_id,
+                session_id=order.session_id,
+                feedback=figure_feedback,
+            )
+        figure_feedback = ""
+        if held is None and draft.value.figure in ("question", "both"):
+            # 题目指着一张画不出来的图：和没有图就写“如图”是一回事，打回重出。
+            why = UNDRAWN.format(why=trouble)
+            draft.finalise(changes=[Change("new_question", why)])
+            reason = f"出题员和验题员没对上：{why}"
+            return None, ("plain", why)
         if form is not None and form.qtype.check == qtypes.REVIEW:
             # 答案不唯一的题没有“最终答案”可对：验题员先自己做一遍，再核对出题员的参考答案。
             request = review_request(
@@ -575,12 +766,14 @@ async def draft_and_verify(
                 tier=tier,
                 kps=wanted,
                 qtype=form.qtype if form is not None else None,
+                # 有配图就带上图的文字清单，验题员顺便核对图和题目对不对得上。
+                figure=drawing.note(held) if held is not None else "",
             )
         verification = await invoke(
             runtime.provider,
             request,
-            student_id=practice.student_id,
-            session_id=None if standalone else practice.id,
+            student_id=order.student_id,
+            session_id=order.session_id,
             log=runtime.log,
             fallback=verification_fallback(),
             sleep=runtime.sleep,
@@ -595,36 +788,51 @@ async def draft_and_verify(
         proving = {number for number, text in answer_parts(draft.value.stem) if is_proof(text)}
         # 两边的答案不是一字不差的，都请核对员对照题目判一遍：规则比不出一致的，它说相同才收；
         # 规则算对上的，它说对不上也照样打回。没接模型（回放、测试里也关着）就照规则的来。
-        judged, reason = "", ""
+        judged, judgement = "", ""
         # 规则已经算对上的，答案很长时就不请了：长答案它要想上一分多钟，孩子白等。
         second_opinion = verdict.by_rules and _short_answers(
             draft.value.final_answer, verification.value.final_answer
         )
         if runtime.judge_answers and (verdict.mismatch or second_opinion):
-            judged, reason = await _second_opinion(
+            judged, judgement = await _second_opinion(
                 runtime,
                 pack,
                 draft.value,
                 verification.value,
-                practice=practice,
-                standalone=standalone,
+                student_id=order.student_id,
+                session_id=order.session_id,
                 skip=proving,
             )
             if verdict.mismatch and judged == SAME:
                 accepted, why = True, ""
             elif accepted and judged == DIFFERS:
-                accepted, why = False, f"核对员对照题目判定两边的答案不是一回事：{reason}"
+                accepted, why = False, f"核对员对照题目判定两边的答案不是一回事：{judgement}"
         if accepted and form is not None and form.qtype.code == "translate":
             # 翻译：每句后面括号里给的词，参考译文里都要原样用到。
             if missing := qtypes.missing_given(draft.value.stem, draft.value.final_answer):
                 accepted, why = False, f"参考译文里{missing}"
+        wrong = getattr(verification.value, "figure_problem", "")
+        if accepted and held is not None and wrong:
+            # 验题员说图和题目对不上：毛病带给画图员，下一稿照着改图。
+            accepted, why = False, f"配图和题目对不上：{wrong}"
+            figure_feedback = f"验题员看了图的文字清单，说：{wrong}（题目没改的话，照着改图）"
+        # 学生看得到题目图的，才许题目里写“如图”。
+        shown = held is not None and draft.value.figure in ("question", "both")
+        if accepted and not shown and (word := _FIGURE_WORDS.search(draft.value.stem)):
+            # 学生只能对着一串文字找那张并不存在的图。
+            accepted, why = False, NO_FIGURE.format(word=word.group())
         same = accepted and bool(variant_of) and same_question(draft.value.stem, variant_of)
         if same:
             accepted, why = False, "这道题和原题一模一样，不算变式题"
-        changes = [] if accepted else [Change("new_question", why)]
+        # 验完才发现另一稿已经先过了：这一稿也作废，不进题库。不算被打回。
+        beaten = accepted and superseded is not None and superseded()
+        if beaten:
+            accepted, why = False, SUPERSEDED
+        mark = "superseded" if beaten else "new_question"
+        changes = [] if accepted else [Change(mark, why)]
         # 核对员判了相同的，三行各记一笔：这道题的答案是它判的，家长在练习记录里看得到。
         note = (
-            [Change("answers_same", f"两边的答案写法不同，核对员判定是同一个答案：{reason}")]
+            [Change("answers_same", f"两边的答案写法不同，核对员判定是同一个答案：{judgement}")]
             if judged == SAME and accepted
             else []
         )
@@ -638,43 +846,105 @@ async def draft_and_verify(
             ]
             draft.value = draft.value.model_copy(update={"solution_steps": steps})
         draft.finalise(changes=[*changes, *note])
-        verification.finalise(changes=[*([] if accepted else [Change("new_question", why)]), *note])
+        verification.finalise(changes=[*([] if accepted else [Change(mark, why)]), *note])
         if not accepted:
+            if beaten:
+                return None, None
             reason = f"出题员和验题员没对上：{why}"
-            missing = unused_kps(verification.value.kp_used, wanted)
-            if missing and verification.value.verdict == "pass":
-                feedback = MISSING.format(names="、".join(f"「{name}」" for name in missing))
-            elif same:
-                feedback = (
-                    f"上一道题被打回了：{why}。请换一个情境或换数值，"
-                    f"出一道名副其实的第 {tier} 档题。"
-                )
-            else:
-                feedback = f"验题员打回了上一道题：{why}。请重新出一道名副其实的第 {tier} 档题。"
-            continue
+            # 验题员自己做得出来，只是有个知识点它没用上：这个原因要单独说（见 MISSING）。
+            missing = (
+                unused_kps(verification.value.kp_used, wanted)
+                if verification.value.verdict == "pass"
+                else []
+            )
+            if missing:
+                return None, ("missing", missing)
+            return None, ("same" if same else "plain", why)
         question = Question(
-            subject=practice.subject,
+            subject=order.subject,
             source="coach",
             origin=origin,
-            owner_id=practice.student_id,
+            owner_id=order.student_id,
             kp_ids=kp_ids,
             grade=grade,
             difficulty_tier=tier,
             question_type=form.qtype.name
             if form is not None
-            else question_type(
-                draft.value.stem, plain=load_subject_pack(practice.subject).notes.plain_type
-            ),
+            else question_type(draft.value.stem, plain=pack.notes.plain_type),
             stem=draft.value.stem,
             solution_steps=draft.value.solution_steps,
             final_answer=draft.value.final_answer,
             key_idea=draft.value.key_idea,
             verification=verification.value.model_dump(),
         )
-        db.add(question)
-        db.commit()
-        db.refresh(question)
-        return question, ""
+        if held is not None:
+            question.drawing = held  # 存下来拿到编号以后才挂得上图，见 save
+        return question, None
+
+    def advise(heard: list[Complaint]) -> str:
+        """带给下一稿的意见：前面每一稿被打回的原因都带着，出题员一次改完。"""
+        names: list[str] = []
+        others: list[str] = []
+        for kind, payload in heard:
+            if kind == "missing":
+                names += [name for name in payload if name not in names]
+            elif payload not in others:
+                others.append(payload)
+        head = MISSING.format(names="、".join(f"「{name}」" for name in names)) if names else ""
+        listed = "\n".join(f"- {why}" for why in others)
+        if not others:
+            return head
+        if head:
+            return f"{head}\n前面的稿子还有这些问题，一并改掉：\n{listed}"
+        if len(others) == 1:
+            if heard[0][0] == "same":
+                return (
+                    f"上一道题被打回了：{others[0]}。请换一个情境或换数值，"
+                    f"出一道名副其实的第 {tier} 档题。"
+                )
+            return f"验题员打回了上一道题：{others[0]}。请重新出一道名副其实的第 {tier} 档题。"
+        return f"验题员打回了前面几道题：\n{listed}\n请重新出一道名副其实的第 {tier} 档题。"
+
+    async def first_of(count: int, note: str) -> tuple[Question | None, list[Complaint]]:
+        """同时出 count 份，哪一份先验过就用哪一份。都没过，把每一份被打回的原因都带回来。"""
+        lost = asyncio.Event()
+        tasks = [
+            asyncio.create_task(
+                attempt(note, heat=0 if at == 0 else LANE_TEMPERATURE, superseded=lost.is_set)
+            )
+            for at in range(count)
+        ]
+        heard: list[Complaint] = []
+        try:
+            pending = set(tasks)
+            while pending:
+                done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+                for task in done:
+                    question, complaint = task.result()
+                    if question is not None:
+                        lost.set()
+                        return question, []
+                    if complaint is not None:
+                        heard.append(complaint)
+            return None, heard
+        finally:
+            # 走到这儿，这一轮已经定了（有稿胜出，或者全都验完没过）：还在跑的那几稿都算落选。
+            lost.set()
+            for task in tasks:
+                if not task.done():
+                    _winding_down.add(task)
+                    task.add_done_callback(_winding_down.discard)
+
+    heard: list[Complaint] = []
+    for _ in range(rounds):
+        if lanes > 1:
+            question, complaints = await first_of(lanes, advise(heard))
+        else:
+            question, complaint = await attempt(advise(heard))
+            complaints = [complaint] if complaint else []
+        heard += complaints
+        if question is not None:
+            return question, ""
     return None, reason
 
 
@@ -705,7 +975,7 @@ _SAME_STRIP = re.compile(r"[\s$\\{}，,。.;；:：!！?？()（）\[\]【】“
 
 def same_question(left: str, right: str) -> bool:
     """两道题去掉空白和标点之后一字不差，就是同一道。"""
-    one, other = _SAME_STRIP.sub("", left), _SAME_STRIP.sub("", right)
+    one, other = (_SAME_STRIP.sub("", strip_markers(side)) for side in (left, right))
     return bool(one) and one == other
 
 
@@ -720,6 +990,47 @@ def _use_question(item: SessionItem, question: Question) -> None:
     item.key_idea = question.key_idea
 
 
+def variant_order(
+    db: Session, *, practice: PracticeSession, review: Review, rounds: int, lanes: int = 1
+) -> tuple[DraftOrder | None, Question | None]:
+    """错题变式题的定单：同一个知识点、同样的档位，换情境或换数值。
+
+    后台已经把这道备好了：定单是空的，给备好的那道题。
+    """
+    mistake = db.get(Mistake, review.mistake_id)
+    assert mistake is not None
+    if review.question_id is not None:
+        ready = db.get(Question, review.question_id)
+        if ready is not None:
+            return None, ready
+    student = db.get(Student, practice.student_id)
+    return (
+        draft_order(
+            db,
+            practice=practice,
+            kp_ids=list(mistake.kp_ids),
+            tier=mistake.tier,
+            grade=student.grade,
+            rounds=rounds,
+            variant_of=mistake.stem,
+            origin=f"错题变式：{mistake.origin}",
+            lanes=lanes,
+        ),
+        None,
+    )
+
+
+def note_variant(db: Session, review_id: int, question: Question | None) -> Question | None:
+    """出好的变式题存进题库、记在这次复习上，轮到它的时候是现成的。没出出来就什么也不记。"""
+    if question is None:
+        return None
+    question = keep(db, question)
+    review = db.get(Review, review_id)
+    review.question_id = question.id
+    db.commit()
+    return question
+
+
 async def make_variant(
     runtime: Runtime,
     db: Session,
@@ -727,33 +1038,20 @@ async def make_variant(
     practice: PracticeSession,
     review: Review,
     rounds: int,
+    lanes: int = 1,
 ) -> Question | None:
     """给一次复习出一道变式题：同一个知识点、同样的档位，换情境或换数值，验题员独立解过才要。
 
-    出好了记在这次复习上，轮到它的时候是现成的。
+    出好了记在这次复习上，轮到它的时候是现成的。会话是这一步的：等模型的那几十秒先交回去
+    （见 draft_in_step）。
+    lanes 见 draft_and_verify：学生等着的时候才多出一份。
     """
-    mistake = db.get(Mistake, review.mistake_id)
-    assert mistake is not None
-    if review.question_id is not None:
-        ready = db.get(Question, review.question_id)
-        if ready is not None:
-            return ready
-    student = db.get(Student, practice.student_id)
-    question, _ = await draft_and_verify(
-        runtime,
-        db,
-        practice=practice,
-        kp_ids=list(mistake.kp_ids),
-        tier=mistake.tier,
-        grade=student.grade,
-        rounds=rounds,
-        variant_of=mistake.stem,
-        origin=f"错题变式：{mistake.origin}",
-    )
-    if question is not None:
-        review.question_id = question.id
-        db.commit()
-    return question
+    order, ready = variant_order(db, practice=practice, review=review, rounds=rounds, lanes=lanes)
+    if order is None:
+        return ready
+    review_id = review.id
+    question, _ = await draft_in_step(runtime, db, order)
+    return note_variant(db, review_id, question)
 
 
 async def stock_variant(runtime: Runtime, practice_id: int, review_id: int) -> Question | None:
@@ -763,7 +1061,15 @@ async def stock_variant(runtime: Runtime, practice_id: int, review_id: int) -> Q
         review = db.get(Review, review_id)
         if practice is None or review is None or practice.status == SessionStatus.ENDED:
             return None
-        return await make_variant(runtime, db, practice=practice, review=review, rounds=2)
+        order, ready = variant_order(db, practice=practice, review=review, rounds=2)
+        if order is None:
+            return ready
+    # 会话关了再等模型（见 stock_question）。
+    question, _ = await draft_and_verify(runtime, order)
+    if question is None:
+        return None
+    with runtime.db() as db:
+        return note_variant(db, review_id, question)
 
 
 async def prepare_review_item(
@@ -786,7 +1092,10 @@ async def prepare_review_item(
     if "question" not in done:
         question = db.get(Question, review.question_id) if review.question_id else None
         if question is None and not run.context.get("stocked"):
-            question = await make_variant(runtime, db, practice=practice, review=review, rounds=2)
+            # 学生正等着这道复习题：第一稿多出一份，哪份先验过用哪份。
+            question = await make_variant(
+                runtime, db, practice=practice, review=review, rounds=2, lanes=runtime.draft_lanes
+            )
         if question is not None:
             _use_question(item, question)
         else:
@@ -806,14 +1115,19 @@ async def prepare_review_item(
                 "question_id": question.id if question is not None else None,
             },
         )
+        if practice.mode == str(ItemSource.PHOTO):
+            # 解题辅导里讲完趁热做的那道：不是到期的复习，话也换个说法。
+            text = HELP_VARIANT_NOTE if question is not None else HELP_AGAIN_NOTE
+        else:
+            text = (REVIEW_VARIANT_NOTE if question is not None else REVIEW_AGAIN_NOTE).format(
+                origin=mistake.origin
+            )
         add_turn(
             db,
             practice,
             speaker=Speaker.SYSTEM,
             kind=TurnKind.NOTE,
-            text=(REVIEW_VARIANT_NOTE if question is not None else REVIEW_AGAIN_NOTE).format(
-                origin=mistake.origin
-            ),
+            text=text,
         )
     if "greet" not in done:
         step = await coach.turn(
@@ -827,9 +1141,23 @@ async def prepare_review_item(
     return step
 
 
-def review_note(db: Session, item: SessionItem) -> str:
-    """复习题批改之后，告诉学生这一次算不算过关、下一次是哪天。"""
+def review_note(db: Session, item: SessionItem, *, helping: bool = False) -> str:
+    """复习题批改之后，告诉学生这一次算不算过关、下一次是哪天。
+
+    helping 是解题辅导里趁热做的那道类似的题：不说“复习过关”，只说这道类似的题做出来没有。
+    """
     ok, why = mistakes.review_verdict(item)
+    if helping:
+        if ok:
+            return HELP_VARIANT_PASSED_NOTE
+        if not item.grading["result"]["final_correct"]:
+            return HELP_VARIANT_FAILED_NOTE
+        how = {
+            "看了解答": "是看着解答做出来的",
+            "要了提示": "是靠提示做出来的",
+            "第一遍没做对": "第一遍没做对",
+        }
+        return f"这道类似的题{how.get(why, why)}，还不算会了：明天换个样子再来一遍。"
     if not ok:
         return REVIEW_FAILED_NOTE.format(why=why)
     review = db.get(Review, item.review_id) if item.review_id else None
@@ -859,16 +1187,22 @@ def _settle_reviews(db: Session, practice: PracticeSession) -> dict:
     return {"passed": passed, "failed": failed}
 
 
-def _default_after_grading(item: SessionItem, grading: GradingResult) -> str:
+def _default_after_grading(
+    item: SessionItem, grading: GradingResult, *, helping: bool = False
+) -> str:
     """批改之后，代码建议教练走的下一步。
 
     独立做对：系统会把下一题调难一档。扶着做对的：同一档再练一题。没做对：让他自己再试。
+    helping 是解题辅导：做对了这道题就问完了，没有下一题，也不升档，页面上有接下来的去处。
     """
     if not grading.final_correct:
         return "continue_problem"
-    # 复习题做完了就换下一道：它考的是以前做错的地方，没有升降档。
     if item.review_id is not None:
-        return "review_done"
+        # 复习题做完了就换下一道：它考的是以前做错的地方，没有升降档。
+        # 解题辅导里趁热做的那道也一样，只是后面等着的不是下一道复习。
+        return "helped_variant_done" if helping else "review_done"
+    if helping:
+        return "helped_done"
     clean = (item.grading or {}).get("score", 0) >= student_model.CLEAN_WIN
     return "step_up" if clean else "next_problem"
 
@@ -1080,7 +1414,10 @@ async def read_own_question(
             outcome.finalise(changes=[Change("own_question", why)])
             item.status = ItemStatus.READY
             db.commit()
-            done["solve"] = _save(db, run, "solve", {"ok": False, "reason": why})
+            # first 是给学生看的那一条原因；教练之后每一轮也看得到它（见 coach._unsolved_reason）。
+            done["solve"] = _save(
+                db, run, "solve", {"ok": False, "reason": why, "first": _first_reason(why)}
+            )
             add_turn(
                 db,
                 practice,
@@ -1097,6 +1434,11 @@ async def read_own_question(
             item.solution_steps = list(solution.solution_steps)
             item.final_answer = solution.final_answer or solution.solution_steps[-1]
             item.key_idea = solution.key_idea
+            # 讲这道题要不要配图，验题员顺手说了（figure）。要的话，流水线跑完放到后台去画
+            # （见 Engine._start_drawing、下面的 draw_own_question）。
+            item.figures = (
+                {"status": "wanted", "need": solution.figure} if solution.figure != "none" else None
+            )
             item.status = ItemStatus.READY
             db.commit()
             done["solve"] = _save(db, run, "solve", {"ok": True})
@@ -1113,7 +1455,70 @@ async def read_own_question(
     return step
 
 
+async def draw_own_question(runtime: Runtime, practice_id: int, item_id: int) -> None:
+    """解题辅导：题解出来以后，后台给这道题画讲解用的图（见 drawing.for_own_question）。
+
+    不放在流水线里：教练照常先开口，孩子照常能说话；画好了，图自己出现在对话框里。
+    开头看一眼、最后写结果各用各的短会话，等模型的那一段不占数据库。
+    """
+    with runtime.db() as db:
+        item = db.get(SessionItem, item_id)
+        practice = db.get(PracticeSession, practice_id)
+        if item is None or practice is None or (item.figures or {}).get("status") != "drawing":
+            return
+        pack = load_subject_pack(practice.subject)
+        stem, figure_note = item.stem, item.figure_note
+        steps, answer = list(item.solution_steps or []), item.final_answer or ""
+        need, student_id = item.figures["need"], practice.student_id
+    held, trouble = await drawing.for_own_question(
+        runtime,
+        pack,
+        stem=stem,
+        solution_steps=steps,
+        final_answer=answer,
+        need=need,
+        figure_note=figure_note,
+        student_id=student_id,
+        session_id=practice_id,
+    )
+    with runtime.db() as db:
+        item = db.get(SessionItem, item_id)
+        if item is None:
+            return
+        item.figures = (
+            {
+                "status": "ready",
+                "need": held.need,
+                "program": held.program.model_dump(),
+                "shown": held.shown[:300],
+                "steps": list(held.steps),
+            }
+            if held is not None
+            else {"status": "failed", "need": need, "why": trouble[:300]}
+        )
+        db.commit()
+
+
 # ---------- 批改 ----------
+
+
+async def read_work(
+    runtime: Runtime, db: Session, practice: PracticeSession, artifact: Artifact
+) -> str:
+    """请录入员把一张作答照片认成字（学生给你看做到一半的过程时用）。认不出返回空串。"""
+    pack = load_subject_pack(practice.subject)
+    outcome = await invoke(
+        runtime.provider,
+        work_reading_request(pack, images=[_image(runtime, artifact)]),
+        student_id=practice.student_id,
+        session_id=practice.id,
+        log=runtime.log,
+        fallback=work_reading_fallback(),
+        sleep=runtime.sleep,
+    )
+    if outcome.used_fallback:
+        return ""
+    return "\n".join(line for line in outcome.finalise().lines if line.strip())
 
 
 async def grade_submission(
@@ -1121,7 +1526,7 @@ async def grade_submission(
 ) -> None:
     """批改一次提交。
 
-    拍照的：录入员先读一遍，批改员对着图逐步批。批改说有错、有看不清、或者两次读的对不上，
+    拍照的：录入员读一遍，批改员对着图逐步批，两个同时看图。批改说有看不清、或者两次读的对不上，
     就请学生确认转写（可以改），再按文字重批。打字的直接按文字批。
     context 里的 reopen 为真，是学生点了"读错了？"：跳过读图和第一次批改，直接确认转写再重批。
     """
@@ -1137,10 +1542,10 @@ async def grade_submission(
     lines: list[str] = []
 
     if not reopen:
-        if not is_photo:
-            _skip(db, run, "read")
-        elif "read" not in done:
-            outcome = await invoke(
+        # 拍照交的，录入员和批改员同时看这张图：录入员只是认字，批改员要想很久，
+        # 先读后批会白白多等录入员那几秒。录入员的读法要到批改之后才用（对一对、给孩子确认）。
+        async def read_work() -> Outcome[TranscribedWork]:
+            return await invoke(
                 runtime.provider,
                 work_reading_request(pack, images=[image]),
                 student_id=practice.student_id,
@@ -1149,11 +1554,8 @@ async def grade_submission(
                 fallback=work_reading_fallback(),
                 sleep=runtime.sleep,
             )
-            reading = outcome.finalise()
-            done["read"] = _save(
-                db, run, "read", {"lines": reading.lines, "unclear": reading.unclear}
-            )
-        if "grade" not in done:
+
+        async def grade_work() -> Outcome[GradingResult]:
             request = (
                 grading_request(
                     pack, question=item.stem, reference_solution=_reference(item), images=[image]
@@ -1166,7 +1568,7 @@ async def grade_submission(
                     steps_text=artifact.text,
                 )
             )
-            outcome = await invoke(
+            return await invoke(
                 runtime.provider,
                 request,
                 student_id=practice.student_id,
@@ -1175,6 +1577,28 @@ async def grade_submission(
                 fallback=grading_fallback(),
                 sleep=runtime.sleep,
             )
+
+        wanted: list[tuple[str, Awaitable]] = []
+        if is_photo and "read" not in done:
+            wanted.append(("read", read_work()))
+        if "grade" not in done:
+            wanted.append(("grade", grade_work()))
+        results = dict(
+            zip(
+                (name for name, _ in wanted),
+                await asyncio.gather(*(job for _, job in wanted)),
+                strict=True,
+            )
+        )
+        if not is_photo:
+            _skip(db, run, "read")
+        elif "read" in results:
+            reading = results["read"].finalise()
+            done["read"] = _save(
+                db, run, "read", {"lines": reading.lines, "unclear": reading.unclear}
+            )
+        if "grade" in results:
+            outcome = results["grade"]
             verdict = check_grading(outcome.value, pack)
             final = outcome.finalise(verdict.result, verdict.changes)
             done["grade"] = _save(
@@ -1260,7 +1684,13 @@ async def grade_submission(
             db,
             practice,
             item=item,
-            coaching=CoachInput(default_next=_default_after_grading(item, grading)),
+            coaching=CoachInput(
+                default_next=_default_after_grading(
+                    item,
+                    grading,
+                    helping=practice.mode == str(ItemSource.PHOTO),
+                )
+            ),
         )
         _save(db, run, "coach", {})
     return step
@@ -1325,14 +1755,18 @@ def _apply_grading(
         else result_line(grading, pack, once=once),
         meta={"reopen": reopen},
     )
+    helping = practice.mode == str(ItemSource.PHOTO)
     if item.review_id is not None:
         add_turn(
             db,
             practice,
             speaker=Speaker.SYSTEM,
             kind=TurnKind.NOTE,
-            text=review_note(db, item),
+            text=review_note(db, item, helping=helping),
         )
+    elif helping:
+        # 解题辅导：没能独立做出来的，现在就记进错题本。“再练一道类似的”等着用它，不等收尾。
+        remember(db, practice, item)
 
 
 # ---------- 收尾 ----------
@@ -1368,9 +1802,15 @@ async def wrap_up(
             what_practised=facts["what_practised"],
             errors=[(error["kp_id"], error["error_type"]) for error in facts["errors"]],
         )
+        # 先给他看已经知道的关于这个学生的事：意思一样的不再换个说法记一遍。
+        # 第二个回来的是带了哪几条的编号：小结里说“和哪条是同一件事”“哪条已经好了”只能指这几条。
+        shown, known_ids = memory.known(
+            db, student_id=practice.student_id, subject=practice.subject, kp_ids=kp_ids
+        )
+        transcript = facts["text"] + shown
         outcome = await invoke(
             runtime.provider,
-            summary_request(pack, transcript=facts["text"], knowledge_points=names),
+            summary_request(pack, transcript=transcript, knowledge_points=names),
             student_id=practice.student_id,
             session_id=practice.id,
             log=runtime.log,
@@ -1382,6 +1822,7 @@ async def wrap_up(
             kp_ids=set(kp_ids),
             error_types=set(pack.error_type_ids()),
             error_kps=set(facts["error_kps"]),
+            known=known_ids,
         )
         final: SessionSummary = outcome.finalise(checked, changes)
         done["summary"] = _save(db, run, "summary", final.model_dump())
@@ -1393,6 +1834,7 @@ async def wrap_up(
             session_id=practice.id,
             summary=SessionSummary(**done["summary"]),
             kp_ids=kp_ids,
+            subject=practice.subject,
         )
         _save(db, run, "memory", {"notes": len(notes)})
 
@@ -1407,15 +1849,15 @@ async def wrap_up(
         )
         recorded = _record_mistakes(db, practice) if helping else 0
         output = {"moves": moves, "mistakes": recorded}
-        if practice.mode == str(ItemSource.REVIEW) or practice.mode == paper_review.MODE:
-            # 讲评里做的变式题就是那次排着的复习：和错题复习一样，这里按表现算过没过。
+        if any(item.review_id is not None for item in items_of(db, practice)):
+            # 讲评里、解题辅导里趁热做的变式题就是那次排着的复习：和错题复习一样，按表现算过没过。
             output["reviews"] = _settle_reviews(db, practice)
         if practice.mode == paper_review.MODE:
             # 讲评收尾：讲过的题在卷子上记成讲过，他当时怎么想的记在这道错题上。
             output["paper"] = paper_review.settle(db, practice)
         if practice.mode == "diagnose":
             # 补漏诊断收尾：按每道题的结果写一份报告，点名先补哪几个知识点。
-            report = diagnosis.build(db, student, practice)
+            report = reports.build(db, student, practice)
             if report is not None:
                 db.add(report)
                 db.commit()
@@ -1427,7 +1869,7 @@ async def wrap_up(
         practice.status = SessionStatus.ENDED
         practice.ended_at = utcnow()
         practice.end_reason = run.context.get("reason", "student")
-        practice.elapsed_seconds = int((practice.ended_at - practice.created_at).total_seconds())
+        practice.elapsed_seconds = active_time.close(practice, now=practice.ended_at)
         practice.waiting_for = ""
         stats = dict(facts["stats"])
         if helping:
@@ -1456,42 +1898,60 @@ async def wrap_up(
 
 
 def _record_mistakes(db: Session, practice: PracticeSession) -> int:
-    """解题辅导里没能独立做出来的题进错题本：没交的、看了解答的、靠提示才做对的、做错的。
+    """解题辅导收尾：没能独立做出来的题都进错题本。回的是这次一共有几道在错题本里。
 
-    独立做对的不进。同一道题（同一次辅导里的同一题）只记一次。
+    问完就记过的（看了解答的、批改出来没做对的）不记第二遍，只把后来才有的作答和批改补上。
     """
-    recorded = 0
-    for item in items_of(db, practice):
-        if item.status == ItemStatus.VOID or not item.stem:
-            continue
-        if (item.grading or {}).get("score", 0) >= student_model.CLEAN_WIN:
-            continue
-        grading = (item.grading or {}).get("result") or {}
-        answer, photo = _answer_of(db, item)
-        # 带图的题把图的说法跟题干记在一起，和卷子上录进来的一样：以后照着它出变式。
-        stem = item.stem + (f"\n（题目配图：{item.figure_note}）" if item.figure_note else "")
-        if (
-            mistakes.add(
-                db,
-                student_id=practice.student_id,
-                subject=practice.subject,
-                source="session_item",
-                source_id=item.id,
-                origin=f"解题辅导第 {item.position} 题",
-                stem=stem,
-                kp_ids=list(item.kp_ids),
-                error_type=grading.get("error_type") or "",
-                tier=item.tier,
-                student_answer=answer,
-                first_error_step=grading.get("first_error_step"),
-                solution_steps=list(item.solution_steps),
-                final_answer=item.final_answer,
-                photo_artifact_id=photo,
-            )
-            is not None
-        ):
-            recorded += 1
-    return recorded
+    kept = [remember(db, practice, item) for item in items_of(db, practice)]
+    return sum(1 for mistake in kept if mistake is not None)
+
+
+def remember(db: Session, practice: PracticeSession, item: SessionItem) -> Mistake | None:
+    """解题辅导里的一道题没能独立做出来：记进错题本，排好五次复习。
+
+    没交的、看了解答的、靠提示才做对的、做错的都算。独立做对的不记，作废的、题干是空的不记。
+    同一道题（同一次辅导里的同一题）只记一次：已经记过的，把后来才有的作答和批改补上。
+    """
+    if item.review_id is not None or item.paper_item_id is not None:
+        # 讲完趁热做的变式题、卷子上讲评的题不算：它们过没过按复习的口径结算。
+        return None
+    if item.status == ItemStatus.VOID or not item.stem:
+        return None
+    if (item.grading or {}).get("score", 0) >= student_model.CLEAN_WIN:
+        return None
+    grading = (item.grading or {}).get("result") or {}
+    answer, photo = _answer_of(db, item)
+    mistake = mistakes.of_item(db, item.id)
+    if mistake is not None:
+        # 看解答的那一刻就记下了，后来又交了一份、批改过：把作答和批改补上。
+        if grading:
+            mistake.error_type = grading.get("error_type") or mistake.error_type
+            mistake.first_error_step = grading.get("first_error_step")
+        if item.attempts:
+            mistake.student_answer, mistake.photo_artifact_id = answer.strip(), photo
+        db.commit()
+        return mistake
+    # 带图的题把图的说法跟题干记在一起，和卷子上录进来的一样：以后照着它出变式。
+    mistake = mistakes.add(
+        db,
+        student_id=practice.student_id,
+        subject=practice.subject,
+        source="session_item",
+        source_id=item.id,
+        origin=f"解题辅导第 {item.position} 题",
+        stem=item.stem + (f"\n（题目配图：{item.figure_note}）" if item.figure_note else ""),
+        kp_ids=list(item.kp_ids),
+        error_type=grading.get("error_type") or "",
+        tier=item.tier,
+        student_answer=answer,
+        first_error_step=grading.get("first_error_step"),
+        solution_steps=list(item.solution_steps),
+        final_answer=item.final_answer,
+        photo_artifact_id=photo,
+    )
+    # 记完就存盘：这一步是在学生看讲解的当场做的，接下来教练就要说话，它的调用日志走另一个连接。
+    db.commit()
+    return mistake
 
 
 def _answer_of(db: Session, item: SessionItem) -> tuple[str, int | None]:
@@ -1568,6 +2028,14 @@ def _transcript(db: Session, practice: PracticeSession, pack) -> dict:
             # 第一次没做对，后来自己改对了：错在哪只有过程里看得到，这里说一声。
             detail = "，第一次没做对，后来自己改对了"
             error_kps.extend(item.kp_ids)
+        if practice.mode == str(ItemSource.PHOTO) and item.source != str(ItemSource.REVIEW):
+            # 解题辅导：怎么收场的也写上。记忆管理员据此写他卡在哪一步、
+            # 哪种讲法之后他自己往下做了。
+            ended = [f"点了 {item.max_hint_level} 级提示"] if item.max_hint_level else []
+            if item.viewed_solution:
+                ended.append("最后看了解答")
+            if ended:
+                detail += "，" + "，".join(ended)
         names = "、".join(kb.kp_name(db, kp_id) for kp_id in item.kp_ids) or "没有标知识点"
         state = "做对了" if correct else ("没做对" if grading else "没有提交")
         # 复习题是以前做错的一道题的变式：告诉记忆管理员它从哪来。
@@ -1582,7 +2050,23 @@ def _transcript(db: Session, practice: PracticeSession, pack) -> dict:
             name = kb.kp_name(db, kp_id)
             if name not in what:
                 what.append(name)
-    lines.insert(1, f"- 一共 {len(items) - len(explained)} 题，做对 {solved} 题。")
+    own_items, own_solved = len(items) - len(explained), solved
+    if practice.mode == str(ItemSource.PHOTO):
+        # 解题辅导里趁热做的变式题另算一行，不混进“他带来问的题”里。
+        variants = [item for item in items if item.review_id is not None]
+        own_items -= len(variants)
+        own_solved -= sum(
+            1 for item in variants if item.grading and item.grading["result"]["final_correct"]
+        )
+    lines.insert(1, f"- 一共 {own_items} 题，做对 {own_solved} 题。")
+    if practice.mode == str(ItemSource.PHOTO):
+        lines.insert(
+            2,
+            "- 这是一次解题辅导：题都是学生自己带来、不会做的题，不是练习题。"
+            "“没做对”“没有提交”说的就是他带着这个知识点的问题来的，不是他不肯做。"
+            "观察写他在哪一步、哪种题上卡住，哪种讲法之后他自己往下做了"
+            "（effective_explanations 是这里的重点）。学生状态那一行，没有可写的就留空。",
+        )
     if explained:
         # 这是一次试卷讲评：卷子上没拿到分的题一道一道讲，讲过的题在“基本情况”里逐条列出。
         skipped = sum(
@@ -1604,13 +2088,19 @@ def _transcript(db: Session, practice: PracticeSession, pack) -> dict:
         # 这是一次错题复习：每道题都是以前做错的题的变式。过没过关只有一处口径，在 mistakes 里。
         verdicts = [mistakes.review_verdict(item)[0] for item in reviewed]
         reviews = {"passed": sum(verdicts), "failed": len(verdicts) - sum(verdicts)}
-        lines.append(
-            f"- 这是一次错题复习：交了 {len(reviewed)} 道，过关 {reviews['passed']} 道，"
-            f"没过关 {reviews['failed']} 道。没过关的过几天换个样子再做。"
-        )
-    checked = diagnosis.judged(items) if practice.mode == "diagnose" else []
+        if practice.mode == str(ItemSource.PHOTO):
+            lines.append(
+                f"- 讲完趁热做的类似的题：交了 {len(reviewed)} 道，"
+                f"自己做出来 {reviews['passed']} 道，没做出来 {reviews['failed']} 道。"
+            )
+        else:
+            lines.append(
+                f"- 这是一次错题复习：交了 {len(reviewed)} 道，过关 {reviews['passed']} 道，"
+                f"没过关 {reviews['failed']} 道。没过关的过几天换个样子再做。"
+            )
+    checked = reports.judged(items) if practice.mode == "diagnose" else []
     if checked:
-        # 这是一次补漏诊断：每个知识点一道题，稳不稳只有一处口径，在 diagnosis 里。
+        # 这是一次补漏诊断：每个知识点一道题，稳不稳只有一处口径，在 reports 的补漏诊断那一段里。
         tally = Counter(row["status"] for row in checked)
         diagnosis_stats = {status: tally[status] for status in ("mastered", "shaky", "missing")}
         lines.append(
@@ -1631,8 +2121,8 @@ def _transcript(db: Session, practice: PracticeSession, pack) -> dict:
         "errors": errors,
         "error_kps": list(dict.fromkeys(error_kps)),
         "stats": {
-            "items": len(items) - len(explained),
-            "solved": solved,
+            "items": own_items,
+            "solved": own_solved,
             "top_tier": _top_clean_tier(items),
             # 只有复习会话有：这次复习过关、没过关各几道。只有补漏诊断有：稳、不稳、不会各几个。
             **({"reviews": reviews} if reviewed else {}),

@@ -26,7 +26,6 @@ export default function PlanList({
   entries,
   tiers,
   tiersOf,
-  subject,
   disabled,
   onBegin,
 }: {
@@ -35,8 +34,6 @@ export default function PlanList({
   tiers: Tier[];
   /** 各科的分档：写了就照每一件事自己的学科叫。 */
   tiersOf?: (subject?: string | null) => Tier[];
-  /** 这一页正在看哪一科（练习开始区）。是这一科的事就不用再标学科。 */
-  subject?: string;
   disabled: boolean;
   onBegin: (input: BeginInput) => void;
 }) {
@@ -54,7 +51,6 @@ export default function PlanList({
           entry={entry}
           tiers={tiersOf?.(entry.subject) ?? tiers}
           tagged={mixed}
-          subject={subject}
           disabled={disabled}
           onBegin={onBegin}
         />
@@ -67,14 +63,12 @@ function PlanRow({
   entry,
   tiers,
   tagged,
-  subject,
   disabled,
   onBegin,
 }: {
   entry: PlanEntry;
   tiers: Tier[];
   tagged: boolean;
-  subject?: string;
   disabled: boolean;
   onBegin: (input: BeginInput) => void;
 }) {
@@ -82,7 +76,7 @@ function PlanRow({
   // 这件事是哪一科的：复习、诊断要带上学科才能开对；只练一科的计划不显示。
   const own = entry.subject ? { subject: entry.subject } : {};
   const tag =
-    tagged && entry.subject_name && entry.subject !== subject ? (
+    tagged && entry.subject_name ? (
       <span className="badge">{entry.subject_name}</span>
     ) : null;
   const ids = entry.session_ids ?? [];

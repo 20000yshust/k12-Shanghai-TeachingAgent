@@ -38,7 +38,7 @@ from app.db.models import (
 from app.grades import grade_label, grade_name
 from app.harness import memory, mistakes, planning, reports, store, student_model, weekly
 from app.harness import subjects as subject_book
-from app.harness.runtime import Runtime
+from app.harness.invoke import Runtime
 from app.kb import store as kb
 from app.packs import StageConfig, stage_for_grade
 
@@ -80,7 +80,6 @@ def _stage(stage: StageConfig) -> dict:
         "session_min": stage.session_minutes.min,
         "session_max": stage.session_minutes.max,
         "daily_limit": stage.daily_limit_minutes,
-        "explore_minutes": stage.explore_minutes,
     }
 
 
@@ -175,7 +174,7 @@ def bridge_points(
     """开学先补的知识点：新年级要用到的旧知识里还不稳、不会的，加上刚读完的这个年级里其余
     还不稳、不会的。
 
-    数据文件里没写先修关系的（现在只有数学写了），就只有后一种。
+    先修关系在数据文件里（五科都写了）。一个知识点前面查不到先修的，就只有后一种。
     不会的排在不稳的前面；同一种里，新年级马上要用的在前，其余讲得越近越靠前。
     每一科最多 BRIDGE_LIMIT 个。
     """
@@ -583,5 +582,6 @@ async def archive_memory(runtime: Runtime, student_id: int, *, facts: str) -> di
             or not memory.visible(db, student_id=student_id, kinds=[MemoryKind.OBSERVATION])
         ):
             return {"merged": 0, "skipped": "没有要归档的观察"}
-        row = await weekly.consolidate(runtime, db, student, week_start, facts=facts)
-        return {"merged": row.merged, "summary": weekly.summary_of(row)}
+    # 等模型的那一段由 consolidate 自己开短会话，这里不抱着会话等。
+    row = await weekly.consolidate(runtime, student_id, week_start, facts=facts)
+    return {"merged": row.merged, "summary": weekly.summary_of(row)}

@@ -167,6 +167,79 @@ def _v12_add_sheet_columns(engine: Engine) -> None:
             connection.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {definition}"))
 
 
+def _v13_add_memory_subject(engine: Engine) -> None:
+    """v13：教练的一条记忆多了“是哪一科的”。以前记下的算不分科，练哪一科都带给教练。"""
+    inspector = inspect(engine)
+    if "subject" in {item["name"] for item in inspector.get_columns("memory_items")}:
+        return
+    with engine.begin() as connection:
+        connection.execute(
+            text("ALTER TABLE memory_items ADD COLUMN subject VARCHAR NOT NULL DEFAULT ''")
+        )
+
+
+def _v14_add_question_figures(engine: Engine) -> None:
+    """v14：题目多了一列“配图”：画图员写的画法，程序照它画图。以前的题没有配图。"""
+    inspector = inspect(engine)
+    if "figures" in {item["name"] for item in inspector.get_columns("questions")}:
+        return
+    with engine.begin() as connection:
+        connection.execute(text("ALTER TABLE questions ADD COLUMN figures JSON"))
+
+
+def _v15_add_mock_predict(engine: Engine) -> None:
+    """v15：模拟考试多了两列：是不是押题卷、每一道题的押题依据。以前的考试都不是押题卷。"""
+    inspector = inspect(engine)
+    names = {item["name"] for item in inspector.get_columns("mock_exams")}
+    with engine.begin() as connection:
+        if "predict" not in names:
+            connection.execute(text("ALTER TABLE mock_exams ADD COLUMN predict BOOLEAN DEFAULT 0"))
+        if "reasons" not in names:
+            connection.execute(text("ALTER TABLE mock_exams ADD COLUMN reasons JSON"))
+
+
+def _v16_add_active_time(engine: Engine) -> None:
+    """v16：练习多记两栏有效作答时长。以前的练习照旧在，“练了多久”那一栏不变。"""
+    inspector = inspect(engine)
+    names = {item["name"] for item in inspector.get_columns("sessions")}
+    with engine.begin() as connection:
+        if "active_seconds" not in names:
+            connection.execute(
+                text("ALTER TABLE sessions ADD COLUMN active_seconds INTEGER NOT NULL DEFAULT 0")
+            )
+        if "active_since" not in names:
+            connection.execute(text("ALTER TABLE sessions ADD COLUMN active_since DATETIME"))
+
+
+def _v17_add_memory_life(engine: Engine) -> None:
+    """v17：记忆多了四栏：被见过几回、有效期、被哪一条取代、收起来的原因。以前的记忆都算长期有效。"""
+    inspector = inspect(engine)
+    names = {item["name"] for item in inspector.get_columns("memory_items")}
+    with engine.begin() as connection:
+        if "evidence_count" not in names:
+            connection.execute(
+                text(
+                    "ALTER TABLE memory_items ADD COLUMN evidence_count INTEGER NOT NULL DEFAULT 1"
+                )
+            )
+        if "expires_at" not in names:
+            connection.execute(text("ALTER TABLE memory_items ADD COLUMN expires_at DATETIME"))
+        if "superseded_by" not in names:
+            connection.execute(text("ALTER TABLE memory_items ADD COLUMN superseded_by INTEGER"))
+        if "hidden_why" not in names:
+            connection.execute(
+                text("ALTER TABLE memory_items ADD COLUMN hidden_why VARCHAR NOT NULL DEFAULT ''")
+            )
+
+
+def _v18_add_item_figures(engine: Engine) -> None:
+    """v18：解题辅导的题（学生自己带来的）也配图，画法存在题目卡上。"""
+    names = {item["name"] for item in inspect(engine).get_columns("session_items")}
+    with engine.begin() as connection:
+        if "figures" not in names:
+            connection.execute(text("ALTER TABLE session_items ADD COLUMN figures JSON"))
+
+
 UPGRADES: dict[int, Callable[[Engine], None]] = {
     2: _v2_add_reasoning_tokens,
     3: _v3_add_key_idea,
@@ -179,9 +252,15 @@ UPGRADES: dict[int, Callable[[Engine], None]] = {
     10: _v10_add_session_kps,
     11: _v11_raise_ceilings,
     12: _v12_add_sheet_columns,
+    13: _v13_add_memory_subject,
+    14: _v14_add_question_figures,
+    15: _v15_add_mock_predict,
+    16: _v16_add_active_time,
+    17: _v17_add_memory_life,
+    18: _v18_add_item_figures,
 }
 
-LATEST_VERSION = 12
+LATEST_VERSION = 18
 
 
 def _read_version(engine: Engine) -> int:

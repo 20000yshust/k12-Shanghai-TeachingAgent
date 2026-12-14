@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, describeError } from "../../api";
 import { useStudent } from "../../student";
-import type { PaperStatus, PaperSummary } from "../../types";
+import type { PaperStatus, PaperSummary, PapersOverview } from "../../types";
 import MarkBadge from "./Marks";
+import PapersOverviewPanel from "./PapersOverview";
 
 const STATUS: Record<PaperStatus, { label: string; className: string }> = {
   importing: { label: "录入中", className: "badge" },
@@ -44,6 +45,16 @@ export default function PapersPage() {
     studentId: 0,
     papers: [],
   });
+  // 最上面那块汇总（各科现状、每一次考试、要你动手的卷子），同样记着是哪个孩子的。
+  const [overview, setOverview] = useState<{
+    studentId: number;
+    found: PapersOverview;
+  } | null>(null);
+  // 汇总取不到不影响下面的名单和录卷子，所以不占页面顶上那条红条，只在它自己的位置说一声。
+  const [failure, setFailure] = useState<{
+    studentId: number;
+    message: string;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [pages, setPages] = useState<{ file: File; preview: string }[]>([]);
@@ -59,8 +70,23 @@ export default function PapersPage() {
       .list(studentId)
       .then((papers) => setState({ studentId, papers }))
       .catch((reason) => setError(describeError(reason)));
+    api.papers
+      .overview(studentId)
+      .then((found) => {
+        setOverview({ studentId, found });
+        setFailure(null);
+      })
+      .catch((reason) =>
+        setFailure({ studentId, message: describeError(reason) }),
+      );
   }, [studentId]);
   const papers = state.studentId === current?.id ? state.papers : [];
+  const found =
+    overview && overview.studentId === current?.id ? overview.found : null;
+  const overviewError =
+    !found && failure && failure.studentId === current?.id
+      ? failure.message
+      : "";
 
   // 离开页面时把预览用的地址还回去。
   useEffect(
@@ -136,18 +162,36 @@ export default function PapersPage() {
 
   return (
     <>
-      <h1 className="page-title">试卷</h1>
+      <div className="row between wrap">
+        <h1 className="page-title">试卷</h1>
+        {found && found.subjects.length > 0 && (
+          <a className="button ghost" href="#paper-form">
+            录一份卷子 ↓
+          </a>
+        )}
+      </div>
       <p className="muted">
         把孩子考过的卷子录进去：一页拍一张，或者直接传整份
         PDF。孩子当时怎么做的、老师怎么批的，都比事后补做一遍更准。
         每一科的第一份卷子各有一份起点报告，哪一科的卷子就记在哪一科上。
       </p>
       {error && <p className="banner danger">{error}</p>}
+      {found && <PapersOverviewPanel found={found} />}
+      {!found && overviewError && (
+        <p className="muted small exam-hint">
+          各科的汇总这次没取到（{overviewError}）。刷新一下再试。
+        </p>
+      )}
 
       {papers.length > 0 && (
         <section className="cards">
           {papers.map((paper) => {
-            const status = STATUS[paper.status] ?? STATUS.failed;
+            // 录到一半断了的、报告没写完的，比“录入中”“已入库”更要紧，先说这个。
+            const status = paper.report_pending
+              ? { label: "报告没写完", className: "badge warn" }
+              : paper.stalled
+                ? { label: "没录完，接着录 →", className: "badge danger" }
+                : (STATUS[paper.status] ?? STATUS.failed);
             const created = DATE.format(new Date(paper.created_at));
             return (
               <button
@@ -191,16 +235,23 @@ export default function PapersPage() {
                         mark="correct"
                         word={`对 ${paper.counts.correct}`}
                       />
-                      <MarkBadge
-                        mark="wrong"
-                        word={`错 ${paper.counts.wrong}`}
-                      />
+                      {paper.counts.wrong > 0 && (
+                        <MarkBadge
+                          mark="wrong"
+                          word={`错 ${paper.counts.wrong}`}
+                        />
+                      )}
                       {paper.counts.blank > 0 && (
                         <MarkBadge
                           mark="blank"
                           word={`没做 ${paper.counts.blank}`}
                         />
                       )}
+                    </span>
+                  )}
+                  {paper.report_pending && (
+                    <span className="small">
+                      卷子和题都入库了，点进去把报告补上 →
                     </span>
                   )}
                   {paper.report_id && (
@@ -219,7 +270,7 @@ export default function PapersPage() {
       )}
 
       {current ? (
-        <section className="card">
+        <section className="card" id="paper-form">
           <h2>录一份卷子</h2>
           <ol className="steps">
             <li>

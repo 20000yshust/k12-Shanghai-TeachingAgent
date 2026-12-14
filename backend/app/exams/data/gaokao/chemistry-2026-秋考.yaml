@@ -1,0 +1,539 @@
+stage: "高考"
+subject: "chemistry"
+year: 2026
+season: "秋考"
+title: "2026 年上海市高考（秋考）化学等级考试卷"
+kind: "回忆版"
+source: "https://app.gaokaozhitongche.com/newsexam/h/PMjBQJKM"
+quality: "考生考后回忆整理的文字版（高考直通车网站公开的部分），题目和答案都仅供参考，没有对着原卷核过；公式和图是从图片转写来的，写着〔图〕的地方原来是一张图或者一个公式，这里没有。"
+minutes: 60
+total: 100
+complete: true
+answer_text: |-
+  一、硝普钠的制备
+  【1~8题答案】
+  【答案】1. B 2. C
+  3.
+  蒸发结晶、趁热过滤 4.
+  将 H_2[Fe(CN)_5(NO)]转化为目标产物 Na_2[Fe(CN)_5(NO)]，同时将 NH_4^+转化为 NH_3· H_2O以便后续煮沸除去 5. C 6. B
+  7.
+  KNO_3、 NaNO_3 8.
+  2
+  二、阿法诺啡中间体的合成
+  【9~15题答案】
+  【答案】9.A 10.
+  CH3OH、浓 H2SO4、加热（或 Δ）
+  11. AD
+  12.
+  取少量 F 物质于试管中，加入 NaOH 水溶液并加热；冷却后加入稀 HNO3酸化至溶液呈酸性；再滴加 AgNO3溶液。若产生淡黄色沉淀，则说明含有溴元素。
+  13. ①
+  D ②
+  14.
+  O2 、Cu（或Ag）、 Δ ② .
+  BrCH2CH( CH3 ) CHO ③ .
+  HOCH2CH2OH 、 H^+ （或浓 H2SO4 、 Δ ④ .
+  三、液体储氢材料
+  【16~23题答案】
+  【答案】16. Cu / Al2O3 17. BCD 18. B
+  19. ① C ② . 温度不变，平衡常数 K不变，由 K=(1)/(c(H_2)^2) 可知氢气浓度不变 20. A
+  21. 4.65% 22. (25)/(9) 或2.78
+  23. 液体储氢材料常温下为液态，便于贮存运输：反应产物为氢气与液态有机物，易分离得到高纯度氢气；反应条件温和，能耗低
+  四、黄铜矿的浸出
+  【24~32题答案】
+  【答案】24. D 25. BC
+  26. ① .875 ② .不能 ③ .该温度下反应的 Δ G=Δ H-TΔ S>0 ，歧化反应正向自发， Cu^+ 会转化为 Cu^(2+) 和 Cu
+  27. 17 28.氧化剂
+  29. 2 H_2 O-4 e^-=O_2+4 H^+ 30.A
+  31. ① . A ② .4
+  32. ① H3O^+>NH3>H2O ② NH3中N原子有1对孤电子对， H2O中O原子有2对孤电子对，孤电子对越多对成键电子对的排斥力越大，键角越小
+  五、硫化镉量子点
+  【33~38题答案】
+  【答案】33.D 34.
+  Cd^(2+)+4 H_2 S+2 N O_3^-=CdS ↓+2 NO+3 S ↓+4 H_2 O 35. B 36. A 37.0.36 38.1.58
+  快来评价一下难度吧~
+  〔图〕
+  〔图〕
+  简单 0
+  〔图〕
+  〔图〕
+  一般 0
+  〔图〕
+  〔图〕
+  困难 0
+  平均分 0
+  0 分
+  确定
+  你的预估分数是多少？拖动后可查看大家的估分统计哦~
+  估分统计
+  人数
+  -->
+  特别声明：
+  1. 本站注明稿件来源为其他媒体的文/图等稿件均为转载稿，本站转载出于非商业性的教育和科研之目的，并不意味着赞同其观点或证实其内容的真实性。如转载稿涉及版权等问题，请作者在两周内速来电或来函联系，本站根据实际情况会进行下架处理。
+  2. 任何媒体、网站或个人未经本网协议授权不得转载、链接、转贴或以其他方式复制发表，违者本站将依法追究责任。 -->
+  相关推荐
+  〔图〕2017上海虹口区高三一模化学试题及参考答案最新相关
+  〔图〕2027河南青桐鸣高三12月联考热门相关
+  〔图〕广东省2027届普通高中毕业班第二次训练（广东二调/光大）热门相关
+  相关图文
+  -->
+  -->
+sections:
+  - name: "硝普钠的制备"
+    note: ""
+    material: |-
+      硝普钠（ Na_2[Fe(CN)_5(NO)] ）为一种速效和短时作用的血管扩张药，某化学实验小组按以下流程制备硝普钠晶体。
+      已知：
+      ①硝普钠易溶于水，溶解度随温度变化不大；
+      ②氧化步骤的反应方程式为：
+      K _4 [ Fe (CN) _6 ] + 6 HNO _3 = H _2 [ Fe (CN) _5 (NO) ] + CO _2 ↑ + NH _4 NO _3 + 4 KNO _3
+    questions:
+      - number: 1
+        qtype: ""
+        score: 0
+        kps: ["物质的制备"]
+        figure: false
+        lead: ""
+        stem: |-
+          已知 Na_2[Fe(CN)_5(NO)]中配体为 NO^+、 CN^- ，则该配合物的中心离子和配位数分别为_。
+          A. Fe^(2+)、5 B. Fe^(2+)、6 C. Fe^(3+)、5 D. Fe^(3+)、6
+        answer: ""
+        solution: ""
+      - number: 2
+        qtype: ""
+        score: 0
+        kps: ["物质的制备"]
+        figure: false
+        lead: ""
+        stem: |-
+          在第3步中，通常需要将 Na_2 CO_3缓慢滴加到圆底烧瓶中，需要用到的仪器是_。
+          A. 量筒 B. 烧杯 C. 恒压滴液漏斗 D. 长颈漏斗
+        answer: ""
+        solution: ""
+      - number: 3
+        qtype: ""
+        score: 0
+        kps: ["物质的制备"]
+        figure: false
+        lead: ""
+        stem: |-
+          连续操作包含的过程有_。
+        answer: ""
+        solution: ""
+      - number: 4
+        qtype: ""
+        score: 0
+        kps: ["物质的制备"]
+        figure: false
+        lead: ""
+        stem: |-
+          步骤 ③中加入 Na2CO3的作用是_。
+        answer: ""
+        solution: ""
+      - number: 5
+        qtype: ""
+        score: 0
+        kps: ["物质的制备"]
+        figure: false
+        lead: ""
+        stem: |-
+          制备过程中应选用的检验方法是_。
+          A. 甲基橙 B. 甲基红 C. pH计
+        answer: ""
+        solution: ""
+      - number: 6
+        qtype: ""
+        score: 0
+        kps: ["物质的制备"]
+        figure: false
+        lead: ""
+        stem: |-
+          步骤 ④中除去的物质 a是_。
+          A. 硝酸钠 B. 氨 C. 硝酸钾 D. 硝酸
+        answer: ""
+        solution: ""
+      - number: 7
+        qtype: ""
+        score: 0
+        kps: ["物质的制备"]
+        figure: false
+        lead: ""
+        stem: |-
+          物质 b 的主要成分是___。
+        answer: ""
+        solution: ""
+      - number: 8
+        qtype: ""
+        score: 0
+        kps: ["物质的制备"]
+        figure: false
+        lead: ""
+        stem: |-
+          已知粗产品中的硝普钠含有结晶水，加热一段时间后，其质量减少了 12% ，则粗产品中硝普钠的结晶水
+          个数为_(保留整数)。已知： M ( Na_2 [ Fe ( CN )_5 ( NO ) ] )=2 6 2 g · mol^(-1)
+        answer: ""
+        solution: ""
+  - name: "阿法诺啡中间体的合成"
+    note: ""
+    material: |-
+      阿法诺啡是一种强效阿片类镇痛药，具有很强的镇痛作用。其某种中间体的合成路线部分如下：
+      已知：(1) R_1CH_2COOR_2[Br_2/P]Br_2/P R_1CH(Br)COOR_2[N_2H_4]N_2H_4 R_1CH(NH_2)COOR_2
+      (2) H_2NCHCOOR_1BrR_2R_2CHCOOR_1
+    questions:
+      - number: 9
+        qtype: ""
+        score: 0
+        kps: ["有机合成"]
+        figure: false
+        lead: ""
+        stem: |-
+          可用于检测化合物 A 中官能团的仪器分析方法是_。
+          A. 红外光谱 B. 核磁共振氢谱法 C. 质谱法 D. 元素分析法
+        answer: ""
+        solution: ""
+      - number: 10
+        qtype: ""
+        score: 0
+        kps: ["有机合成"]
+        figure: false
+        lead: ""
+        stem: |-
+          反应 ①中需要的试剂和反应条件通常是_。
+        answer: ""
+        solution: ""
+      - number: 11
+        qtype: "multi"
+        score: 0
+        kps: ["有机合成"]
+        figure: false
+        lead: ""
+        stem: |-
+          关于化合物 D 的叙述正确的是_(不定项)
+          A. 有手性碳原子 B. 能与碳酸氢钠溶液反应
+          C. 能与茚三酮反应 D. 能与氢氧化钠溶液反应
+        answer: ""
+        solution: ""
+      - number: 12
+        qtype: ""
+        score: 0
+        kps: ["有机合成"]
+        figure: false
+        lead: ""
+        stem: |-
+          简述检验 F 物质中含有溴元素的实验法_。
+        answer: ""
+        solution: ""
+      - number: 13
+        qtype: ""
+        score: 0
+        kps: ["有机合成"]
+        figure: false
+        lead: ""
+        stem: |-
+          G → H反应分两步进行：
+          (1)反应(i)和(ii)的反应类型分别是_；
+          A. 取代反应、氧化反应 B. 加成反应、消去反应 C. 加成反应、取代反应 D. 取代反应、消去
+          反应
+          (2) 过程(i)中可能会生成副产物，经过过程(ii)副产物为最终产物H，其结构简式为_。
+        answer: ""
+        solution: ""
+      - number: 14
+        qtype: ""
+        score: 0
+        kps: ["有机合成"]
+        figure: false
+        lead: ""
+        stem: |-
+          写出一种同时满足下列条件的 A 的同分异构体的结构简式_。
+          i. 属于芳香族化合物，且与 FeCl_3 溶液可发生显色反应；
+          ii. 能与 NaHCO_3反应生成 CO_2;
+          iii. 核磁共振氢谱显示，该物质有4类化学环境不同的氢原子，其个数比为1:1:2:6
+        answer: ""
+        solution: ""
+      - number: 15
+        qtype: ""
+        score: 0
+        kps: ["有机合成"]
+        figure: false
+        lead: ""
+        stem: |-
+          结合以下合成信息，在括号中补全合成路线_。
+        answer: ""
+        solution: ""
+  - name: "液体储氢材料"
+    note: ""
+    material: |-
+      氢能源是一种来源丰富、清洁、高效、用途广泛的“绿色能源”，将氢作为能量载体储存起来，被认为是解决能源问题的最佳方案。
+      反应 I： GBL ( l )+2 H_2⇌ BDO ( l ) Δ H<0
+      反应Ⅱ： BDO(1)⇌ GBL(1)+2H_2
+      （反应I中可以近似认为 K≈ 1 / [H_2]^2
+    questions:
+      - number: 16
+        qtype: ""
+        score: 0
+        kps: ["化学平衡"]
+        figure: true
+        lead: ""
+        stem: |-
+          使用不同催化剂对反应的反应速率影响不同。下图使用的两种催化剂对反应速率的作用如下图所示，判断其中效果较好的催化剂，并说明理由。_
+        answer: ""
+        solution: ""
+      - number: 17
+        qtype: "multi"
+        score: 0
+        kps: ["化学平衡"]
+        figure: false
+        lead: ""
+        stem: |-
+          在恒容密闭容器中，能说明反应Ⅰ达到化学平衡状态的是_(不定项)。
+          A. BDO不再生成 B. v_逆(GBL) v_正(H_2)=1:2
+          C. 气体压强不再变化 D. 气体密度不再变化
+        answer: ""
+        solution: ""
+      - number: 18
+        qtype: "multi"
+        score: 0
+        kps: ["化学平衡"]
+        figure: false
+        lead: ""
+        stem: |-
+          下列措施可以使反应 II平衡正向移动的是_(不定项)。
+          A. 体积减少 B. 温度升高 C. 加入GBL D. 使用催化剂
+        answer: ""
+        solution: ""
+      - number: 19
+        qtype: ""
+        score: 0
+        kps: ["化学平衡"]
+        figure: false
+        lead: ""
+        stem: |-
+          恒温条件下，若将恒容密闭容器改为恒压密闭容器，则达到平衡时， H_2的浓度_。
+          A. 增大 B. 减小 C. 不变
+          原因是_。
+        answer: ""
+        solution: ""
+      - number: 20
+        qtype: ""
+        score: 0
+        kps: ["化学平衡"]
+        figure: false
+        lead: ""
+        stem: |-
+          在起始 GBL 1 mol、灰氢 6 mol、氢的物质的量分数为0.5的条件下，反应 t min达到平衡，此时氢气的物质的量分数为0.375，则每分钟生成 BDO 的物质的量是_mol。
+          A. 3/5t B. 5t/3 C. 3/5 D. 5/3
+        answer: ""
+        solution: ""
+      - number: 21
+        qtype: ""
+        score: 0
+        kps: ["化学平衡"]
+        figure: false
+        lead: ""
+        stem: |-
+          储氢密度代表了材料吸收氢气的能力，计算方法是：储氢材料的储氢密度 = (1mol)/() 储氢材料理论储氢最大质量 (1mol)/() 储氢材料质量 ，若 1 mol GBL理论上最多可吸收 2molH_2 ，则其理论储氢密度为_(用百分数表示，保留2位小数） (M(H_2)=2g·mol^(-1); M(GBL)=86g·mol^(-1))
+        answer: ""
+        solution: ""
+      - number: 22
+        qtype: ""
+        score: 0
+        kps: ["化学平衡"]
+        figure: false
+        lead: ""
+        stem: |-
+          在 2 L 密闭容器中，加入 1 mol 储氢材料、6 mol 灰氢(灰氢中 H_2物质的量分数为 0.5)，反应达到平衡时，储氢量为理论最大值的 90%，则此温度下，反应的 I 的平衡常数 K 为_。
+        answer: ""
+        solution: ""
+      - number: 23
+        qtype: ""
+        score: 0
+        kps: ["化学平衡"]
+        figure: false
+        lead: ""
+        stem: |-
+          氨分解制氢是通过催化将液氨分解为 H_2和 N_2的工业过程。请从贮存运输、生成物分离、反应条件的角度说明液体储氢材料反应比氨气脱氢的优点为_。
+        answer: ""
+        solution: ""
+  - name: "黄铜矿的浸出"
+    note: ""
+    material: |-
+      黄铜矿的湿法冶金技术，主要包括直接酸浸、氧化焙烧、硫酸化焙烧。下列是利用酸浸出黄铜矿（主要成分
+      CuFeS_2 ，含有少量 SiO_2杂质)回收其中铜和铁的工艺流程如图：
+    questions:
+      - number: 24
+        qtype: ""
+        score: 0
+        kps: ["氧化还原反应"]
+        figure: false
+        lead: ""
+        stem: |-
+          化合物 作为硫酸铜镀铜工艺的辅助光亮剂，可改善镀层的均匀性和光泽性，提升
+          电镀层的质量和稳定性。该分子中电负性最大与最小的元素分别是_。
+          A. C、S B. C. H C. N、S D. N、H
+        answer: ""
+        solution: ""
+      - number: 25
+        qtype: "multi"
+        score: 0
+        kps: ["氧化还原反应"]
+        figure: false
+        lead: ""
+        stem: |-
+          离子液体[ ] HSO4^-可用于萃取分离铜离子，该离子溶液中存在的作用力有 _(不定项)。
+          A. 配位键 B. 离子间静电作用 C. 氢键 D. 金属键
+        answer: ""
+        solution: ""
+      - number: 26
+        qtype: ""
+        score: 0
+        kps: ["氧化还原反应"]
+        figure: false
+        lead: ""
+        stem: |-
+          已知： Cu^+的歧化反应
+          2 Cu^+(aq)=Cu^(2+)(aq)+Cu(g) Δ H_1=1 2 1 2 kJ · mol^(-1)
+          Cu^+(aq)=Cu^+(g) Δ H_2=5 8 2 kJ · mol^(-1)
+          Cu^(2+)(g)=Cu^(2+)(aq) Δ H_3=-4 2 kJ · mol^(-1)
+          Cu(g)=Cu(s) Δ H_4=-3 3 7 kJ · mol^(-1)
+          2 Cu^+(aq)=Cu^(2+)(aq)+Cu(s) Δ H=
+          (1) 根据上述信息，计算反应热 Δ H= _kJ·mol ^(-1)
+          (2) 在 298 K时，反应 2 Cu^+ (aq)=Cu^(2+) (aq)+Cu (s)的 Δ S=-1 4 8 ~ J · mol^(-1) · K^(-1)则在该条件下， Cu^+在溶液中_(填“能”或“不能”)大量存在。理由是_。
+        answer: ""
+        solution: ""
+      - number: 27
+        qtype: ""
+        score: 0
+        kps: ["氧化还原反应"]
+        figure: false
+        lead: ""
+        stem: |-
+          写出黄铜矿焙烧生成冰铜的主要反应方程式：_
+          4 CuFeS_2+ _O_2+2 N H_3+ _=4 [ Cu ( NH_3 )_4 ]^(2+)+ ___
+          NH _4 ^+ + 2 Fe _2 O _3 + 8 SO _4 ^(2 -)
+        answer: ""
+        solution: ""
+      - number: 28
+        qtype: ""
+        score: 0
+        kps: ["氧化还原反应"]
+        figure: true
+        lead: ""
+        stem: |-
+          用硫酸浸出黄铜矿时，生成 Cu^(2+) 、 Fe^(3+) 、 SO_4^(2-) 。为了将目标铜元素分离提纯，需向反应液中多添加 _(选填“氧化剂”或“还原剂”)。
+          铜的提取最后一步为电解。电解装置中使用质子交换膜分隔两极室。如下图所示。
+          质子交换膜
+        answer: ""
+        solution: ""
+      - number: 29
+        qtype: ""
+        score: 0
+        kps: ["氧化还原反应"]
+        figure: false
+        lead: ""
+        stem: |-
+          写出正极的电极反应式_。
+        answer: ""
+        solution: ""
+      - number: 30
+        qtype: ""
+        score: 0
+        kps: ["氧化还原反应"]
+        figure: false
+        lead: ""
+        stem: |-
+          反应中 CuFeS2可以用_替代。
+          A. 葡萄糖 B. CO2 C. H2O D. O2
+        answer: ""
+        solution: ""
+      - number: 31
+        qtype: ""
+        score: 0
+        kps: ["氧化还原反应"]
+        figure: true
+        lead: ""
+        stem: |-
+          下图为 CuFeS2晶胞图，图中1个S进入的是2个Cu和2个Fe围成的四面体，有部分Cu未画出，则晶胞中未画出的Cu处在晶胞的_位置。
+          A. 体心 B. 面心 C. 顶点 D. 棱心
+          距离 Cu 原子最近的 S 原子有___个。
+        answer: ""
+        solution: ""
+      - number: 32
+        qtype: ""
+        score: 0
+        kps: ["氧化还原反应"]
+        figure: false
+        lead: ""
+        stem: |-
+          NH3 、 H2O 、 H3O^+ 三种微粒的键角从大到小的顺序是_。并说明 NH3 和 H2O 键角不同的原因是_。
+        answer: ""
+        solution: ""
+  - name: "硫化镉量子点"
+    note: ""
+    material: |-
+      CdS量子点是一种新型纳米半导体材料，在光电传感、太阳能电池领域应用广泛。以含镉废液(主要含 Cd^(2+) 、 H^+ 、 NO_3^- ，少量 Fe^(3+) 、 Pb^(2+) 杂质)为原料，经除杂、沉淀反应，制得CdS量子点，流程如下：
+      含镉废水 [pH ~至 3. 2-7. 4 ]氨水，调节 除杂 [pH ~至 3. 2-7. 4 ]过滤 Cd ( NO3 )2 纯净液 [通入 H2S]水浴晶化 [分离提纯]CdS CdS量子点
+      ①常温下， Ksp ( CdCO_3 )=5.2 × 10^(-12) Ksp [ Cd(OH)_2 ]=7.2 × 10^(-15) K_b(NH_3· H_2O)=1.8 × 10^(-5)。 ② Fe^(3+) 、 Pb^(2+) 完全沉淀的 pH=3.2 Cd^(2+) 开始沉淀的 pH=7.4 ：
+    questions:
+      - number: 33
+        qtype: ""
+        score: 0
+        kps: ["元素周期律"]
+        figure: false
+        lead: ""
+        stem: |-
+          根据镉(Cd)元素在周期表中的信息，推测其在元素周期表中的位置是_。
+          A. 第四周期第2族 B. 第五周期第VIII族 C. 第四周期第12族 D. 第五周期第IIB族
+        answer: ""
+        solution: ""
+      - number: 34
+        qtype: ""
+        score: 0
+        kps: ["元素周期律"]
+        figure: false
+        lead: ""
+        stem: |-
+          写出用过量 H_2S和 Cd ( N O_3 )_2溶液反应制备 CdS 量子点的离子方程式_。
+        answer: ""
+        solution: ""
+      - number: 35
+        qtype: ""
+        score: 0
+        kps: ["元素周期律"]
+        figure: false
+        lead: ""
+        stem: |-
+          量子点的直径一般为 2 nm-10 nm，下列关于量子液体的叙述正确的是_。
+          A. 该分散系为溶液 B. 用激光笔照射量子液体时能产生丁达尔现象
+          C. CdS量子点不稳定，易分解 D. 过滤能得到CdS晶体
+        answer: ""
+        solution: ""
+      - number: 36
+        qtype: ""
+        score: 0
+        kps: ["元素周期律"]
+        figure: false
+        lead: ""
+        stem: |-
+          当紫外光照射量子点时，量子点会发出不同波长的光。已知量子点直径越大，发出的光越偏向红光；量子点直径越小，发出的光越偏向蓝光。若发出的光更偏向蓝光，则该量子点的直径更接近于_。
+          A. 2 nm B. 10 nm C. 50 nm D. 100 nm
+        answer: ""
+        solution: ""
+      - number: 37
+        qtype: ""
+        score: 0
+        kps: ["元素周期律"]
+        figure: false
+        lead: ""
+        stem: |-
+          室温下，往含 Cd^(2+)溶液中加入 NH3· H_2 O至溶液的 pH=9. 7 ，可生成 Cd(OH)_2沉淀，则溶液中 (c(NH_4^+))/(c(NH_3· H_2 O))的比值为_。
+        answer: ""
+        solution: ""
+      - number: 38
+        qtype: ""
+        score: 0
+        kps: ["元素周期律"]
+        figure: false
+        lead: ""
+        stem: |-
+          国家环保规定排污时 Cd^(2+)的含量需要 ≤ 0.1mg·L^(-1)，现有室温下 1000 L 含 Cd^(2+)的废水需要排放，废水中 Cd^(2+)浓度为 1.0×10^(-5)mol·L^(-1)，需要加入_gNa_2CO_3。
+        answer: ""
+        solution: ""

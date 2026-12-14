@@ -30,7 +30,11 @@ error_types:
 grading:
   method: handwritten_steps     # 拍手写解答，逐步批改
 interaction: [handwritten_photo, drawing]
-memory_item_types: [wrong_problem, method_insight]
+# 写小结时值得多看一眼的地方，填进记忆管理员的提示词。
+memory_guide:
+  - 规范：化学式、方程式配平、条件和状态符号、单位
+  - 实验题：现象描述、除杂和检验的顺序、误差原因
+  - 计算：格式和有效数字、守恒关系选得对不对
 # 这一科的题和作答怎么写。填进各科共用的提示词里。
 notes:
   # 条件的写法只定一种（直接写在箭头上，不加括号）：出题员和验题员各写各的，写法不一样就对不上答案。

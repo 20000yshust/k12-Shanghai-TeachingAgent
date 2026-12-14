@@ -1,6 +1,7 @@
 # 学段配置：管节奏和交互，对所有学科生效。
 # grade 用数字：6–9 是预备班到初三，10–12 是高一到高三，见 app/grades.py。
 # tone 和 autonomy_rule 会填进教练的岗位说明。
+# session_minutes、daily_limit_minutes 是排计划用的量（一次练习按多久排题、一天按多久排），不是时长上限。
 stages:
   - id: junior_foundation
     name: 初中基础
@@ -13,8 +14,12 @@ stages:
     tone: 短句，多用鼓励，一次只问一个问题，不用术语堆砌
     rhythm: 小初衔接诊断；重在习惯（计算规范、审题）
     interaction: 家长拍照、陪学、看周报
-    explore_minutes: 10
     explore_style: "多用图和故事，少用符号；一个例子讲透了再往下走，每说两三句就问问他跟上了没有。"
+    # 画像分的尺子怎么叫：满分是哪个水平，85 分叫什么，95 分那条线叫什么。
+    # 初中不拿高考的标准说事：满分说成竞赛拓展的水平，85 分说成校内优秀。
+    scale_top: 竞赛拓展水平
+    scale_excellent: 校内优秀
+    scale_line: 竞赛拓展线
 
   - id: junior_divergence
     name: 初中分化
@@ -27,8 +32,12 @@ stages:
     tone: 自然、直接，像一个耐心的老师；该严肃的地方认真说
     rhythm: 物理化学加入；初三进入中考复习轮次
     interaction: 逐步放手，家长看周报
-    explore_minutes: 12
     explore_style: "让他自己先猜一猜、算一算，再说结论；举反例比直接讲规则管用。"
+    # 画像分的尺子怎么叫：满分是哪个水平，85 分叫什么，95 分那条线叫什么。
+    # 初中不拿高考的标准说事：满分说成竞赛拓展的水平，85 分说成校内优秀。
+    scale_top: 竞赛拓展水平
+    scale_excellent: 校内优秀
+    scale_line: 竞赛拓展线
 
   - id: senior_adaptation
     name: 高中适应
@@ -41,8 +50,11 @@ stages:
     tone: 直接讨论思路，像和一位认真的同学对话；尊重学生的判断
     rhythm: 暑假和开学各一次初高衔接诊断；确定选科
     interaction: 学生自主，家长看月报
-    explore_minutes: 15
     explore_style: "直接讨论想法，让他自己提出猜想再验证；可以写到高一学过的工具为止。"
+    # 画像分的尺子怎么叫：满分是哪个水平，85 分叫什么，95 分那条线叫什么。
+    scale_top: 清北水平
+    scale_excellent: 优秀
+    scale_line: 清北线
 
   - id: senior_advance
     name: 高中推进
@@ -55,8 +67,11 @@ stages:
     tone: 直接讨论思路，像和一位认真的同学对话；尊重学生的判断
     rhythm: 以语数英加三门选科为主
     interaction: 学生自主，家长看月报
-    explore_minutes: 15
     explore_style: "直接讨论想法，像和一位认真的同学对话；能推广的就推广，能严格说的就严格说。"
+    # 画像分的尺子怎么叫：满分是哪个水平，85 分叫什么，95 分那条线叫什么。
+    scale_top: 清北水平
+    scale_excellent: 优秀
+    scale_line: 清北线
 
   - id: exam_sprint
     name: 高考冲刺
@@ -69,5 +84,8 @@ stages:
     tone: 简洁、高效，围绕得分点说话；照顾备考压力
     rhythm: 一轮、二轮、三轮复习，套卷加专题，考后复盘
     interaction: 完全自主
-    explore_minutes: 10
     explore_style: "简洁，围绕他问的那一点说透；备考期间探索以放松和拓展视野为主，不展开成新的负担。"
+    # 画像分的尺子怎么叫：满分是哪个水平，85 分叫什么，95 分那条线叫什么。
+    scale_top: 清北水平
+    scale_excellent: 优秀
+    scale_line: 清北线

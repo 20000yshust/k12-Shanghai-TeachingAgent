@@ -52,6 +52,25 @@ export function tierName(tiers: Tier[], tier: number): string {
   return tiers.find((item) => item.id === tier)?.name ?? "";
 }
 
+/** 这一科先看几年级：自己挑过的；带着一个知识点来的，看它在哪个年级；不然看孩子念几年级。
+
+ *  这一科没有他这个年级的（六年级的孩子看物理）：看他还没学到的第一个年级，再没有就看最低的。
+ *  不能年级框里摆着八年级、心里还记着六年级，列表却是空的。
+ */
+export function gradeToShow(
+  grades: number[],
+  child: number | null | undefined,
+  picked: number | null = null,
+  wanted?: number,
+): number {
+  if (picked !== null) return picked;
+  if (wanted !== undefined) return wanted;
+  const mine = child ?? grades[0];
+  if (mine === undefined) return 6;
+  if (grades.length === 0 || grades.includes(mine)) return mine;
+  return grades.find((one) => one > mine) ?? Math.min(...grades);
+}
+
 export function tierLabel(tiers: Tier[], tier: number): string {
   const name = tierName(tiers, tier);
   return name ? `第 ${tier} 档 · ${name}` : `第 ${tier} 档`;
@@ -106,6 +125,7 @@ export const END_REASONS: Record<string, string> = {
   time_up: "时间到了",
   daily_limit: "今天练够了",
   replaced: "开了新的一次练习",
+  idle: "离开太久，系统收的尾",
   reviews_done: "到期的错题都复习完了",
   diagnosis_done: "要测的知识点都测完了",
   paper_done: "卷子上要讲的题都讲完了",
@@ -208,6 +228,11 @@ export function answerHint(subject: string): string {
       return "一行写一步，把过程写出来；化学式照书上写，比如 H₂O";
     case "physics":
       return "一行写一步，把过程写出来，数值带上单位";
+    case "history":
+    case "politics":
+    case "geography":
+    case "biology":
+      return "把答案打出来：只有一问就写一段，有几问按 (1)(2)(3) 分开写";
     default:
       return "一行写一步，把过程写出来";
   }
@@ -223,8 +248,13 @@ export function typingHint(subject: string): string {
     case "chemistry":
       return "化学式照书上写（比如 H₂O），化学方程式写在一行里、标上条件。";
     case "physics":
-      return "数值带上单位；式子写成 $v = s/t$ 这样的形式，读起来更准。";
+      return "数值带上单位；式子直接打就行，比如 v = s/t、s = 1/2 gt^2。";
+    case "history":
+    case "politics":
+    case "geography":
+    case "biology":
+      return "题目照原题打出来；材料长的话，打要问的那几句就行。";
     default:
-      return "公式写成 $x^2+1$ 这样的形式，读起来更准。";
+      return "公式直接打就行，比如 x^2 + 1、1/2、sqrt(2)。";
   }
 }

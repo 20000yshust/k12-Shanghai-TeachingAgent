@@ -73,7 +73,7 @@ export default function RoadmapPage() {
             ? "先给孩子建一份档案，才有成长路线。"
             : "正在读取档案……"}
           <div className="row wrap">
-            <Link className="button primary" to="/students">
+            <Link className="button primary" to="/family">
               去建档案
             </Link>
           </div>
@@ -130,24 +130,26 @@ export default function RoadmapPage() {
             </section>
           )}
 
-          {road.chapters.map((chapter) => (
-            <section className="card road-chapter" key={chapter.key}>
-              <h2>
-                {chapter.label}
-                <span className="muted small"> · {chapter.state_word}</span>
-              </h2>
-              <ul className="road">
-                {chapter.points.map((point) => (
-                  <RoadRow
-                    key={point.id}
-                    point={point}
-                    disabled={starting}
-                    onPractise={() => void practise(point.id)}
-                  />
-                ))}
-              </ul>
-            </section>
-          ))}
+          <div className="road-chapters">
+            {road.chapters.map((chapter) => (
+              <section className="card road-chapter" key={chapter.key}>
+                <h2>
+                  {chapter.label}
+                  <span className="muted small"> · {chapter.state_word}</span>
+                </h2>
+                <ul className="road">
+                  {chapter.points.map((point) => (
+                    <RoadRow
+                      key={point.id}
+                      point={point}
+                      disabled={starting}
+                      onPractise={() => void practise(point.id)}
+                    />
+                  ))}
+                </ul>
+              </section>
+            ))}
+          </div>
 
           {changes.length > 0 && (
             <section className="card">

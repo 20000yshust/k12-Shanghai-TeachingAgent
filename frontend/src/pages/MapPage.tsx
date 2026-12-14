@@ -1,8 +1,13 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Link, useNavigate, type NavigateFunction } from "react-router-dom";
+import {
+  Link,
+  useNavigate,
+  useSearchParams,
+  type NavigateFunction,
+} from "react-router-dom";
 import { api, describeError } from "../api";
 import { useBoot } from "../boot";
-import { moment, tierLabel } from "../labels";
+import { gradeToShow, moment, tierLabel } from "../labels";
 import { useStudent } from "../student";
 import type {
   ExploreTopic,
@@ -91,6 +96,10 @@ function MapSheet({
 }) {
   const { current, students, subjectName } = useStudent();
   const boot = useBoot();
+  // 从别处带着一个知识点过来（解题辅导问完，“接着学”的那一个）：一打开就选中它。
+  // 这张地图是按孩子和学科绑定的，从别的页过来总是重新打开，所以只认打开时地址上的那一个。
+  const [params] = useSearchParams();
+  const wanted = params.get("kp");
   const [meta, setMeta] = useState<KpMeta | null>(null);
   const [tree, setTree] = useState<KpGrade[]>([]);
   const [states, setStates] = useState<KpState[]>([]);
@@ -99,7 +108,7 @@ function MapSheet({
   // 没自己挑过年级，就看这个孩子念几年级。
   const [picked, setPicked] = useState<number | null>(null);
   const [needle, setNeedle] = useState("");
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(wanted);
   const [editing, setEditing] = useState<string | null>(null);
   // 右边详情栏里改：那里改的点不一定在左边当前列出来的年级里。
   const [panelEditing, setPanelEditing] = useState(false);
@@ -114,6 +123,14 @@ function MapSheet({
     meta?.difficulty_tiers ??
     [];
   const levels = meta?.levels ?? ["识记", "理解", "掌握", "运用"];
+  // 带过来的那个知识点在哪一个年级。它不在这一科里，就当没带。
+  const wantedGrade =
+    wanted &&
+    tree.find((item) =>
+      item.chapters.some((chapter) =>
+        chapter.points.some((point) => point.id === wanted),
+      ),
+    )?.grade;
 
   // 这一科的地图和元信息。
   useEffect(() => {
@@ -179,7 +196,12 @@ function MapSheet({
     };
   }, [selected, tree]);
 
-  const grade = picked ?? current?.grade ?? 6;
+  const grade = gradeToShow(
+    tree.map((item) => item.grade),
+    current?.grade,
+    picked,
+    wantedGrade || undefined,
+  );
   const tierOf = (kpId: string) => states.find((state) => state.kp_id === kpId);
   // 换了选中的点，旧详情先收起来，等新的取到再显示。
   const shownDetail = detail && detail.id === selected ? detail : null;
@@ -342,12 +364,18 @@ function MapSheet({
           </button>
         </p>
       )}
+      {/* 哪一版课本、哪几册核对过，写在“依据”里，不占页面上头的地方。 */}
       {meta && (
         <p className="muted">
-          {meta.textbook} · {meta.region}。{meta.edition_note}
+          {meta.textbook} · {meta.region}。
         </p>
       )}
-      {meta?.orientation && <p className="banner info">{meta.orientation}</p>}
+      {meta?.orientation && (
+        <details className="muted small">
+          <summary>教学定位说明</summary>
+          <p>{meta.orientation}</p>
+        </details>
+      )}
       {message && (
         <p className="banner ok">
           {message}
@@ -421,6 +449,7 @@ function MapSheet({
         {meta && meta.sources.length > 0 && (
           <details className="sources">
             <summary>依据</summary>
+            {meta.edition_note && <p>{meta.edition_note}</p>}
             <ul>
               {meta.sources.map((source) => (
                 <li key={source}>{source}</li>
@@ -433,13 +462,20 @@ function MapSheet({
         <p className="muted small">
           {students.length > 0 ? "选一个孩子之后" : "建一个档案之后"}
           才能从这里开始练。 现在可以看、可以改。
-          {students.length === 0 && <Link to="/students">去建档</Link>}
+          {students.length === 0 && <Link to="/family">去建档</Link>}
         </p>
       )}
       {current && !canPractise && (
         <p className="muted small">
           {current.nickname || current.name}的档案里没有这一科，这里只能看和改。
-          <Link to="/students">想练，先在“学哪几科”里加上</Link>
+          <Link to="/family">想练，先在“学哪几科”里加上</Link>
+        </p>
+      )}
+
+      {/* 六年级的孩子看物理：摆着的是八年级往后要学的，说一声。 */}
+      {current && shown && shown.grade > current.grade && (
+        <p className="muted small">
+          {subjectName(subject)}他这个年级还没有课，这里列的是往后要学的。
         </p>
       )}
 
@@ -586,7 +622,7 @@ function MapSheet({
               )}
               <p className="muted small">
                 有和它有关、又想知道“为什么”的问题？
-                <Link to="/explore">去课外探索</Link>
+                <Link to="/coach?tab=explore">去课外探索</Link>
               </p>
               {shownDetail.edited_at && (
                 <p className="muted small">

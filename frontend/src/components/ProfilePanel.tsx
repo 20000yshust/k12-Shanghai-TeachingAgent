@@ -5,18 +5,28 @@ import type {
   Profile,
   ProfileFacet,
   ProfileMilestone,
+  ProfileRuler,
   ProfileSubjectScore,
   Student,
 } from "../types";
 
+// 尺子按学段叫（初中是“校内优秀 / 竞赛拓展”，高中是“优秀 / 清北”）。后端还没重启时没有，按高中说。
+const RULER: ProfileRuler = {
+  excellent: "优秀",
+  top: "清北水平",
+  line: "清北线",
+};
+
 // 曲线上画出来的分数线：几分往上算哪一档。
-const GOALS: [number, string][] = [
-  [35, "打基础"],
-  [60, "扎实"],
-  [75, "良好"],
-  [85, "优秀"],
-  [95, "清北线"],
-];
+function goals(ruler: ProfileRuler): [number, string][] {
+  return [
+    [35, "打基础"],
+    [60, "扎实"],
+    [75, "良好"],
+    [85, ruler.excellent],
+    [95, ruler.line],
+  ];
+}
 // 纵轴画到 30–102：分最低是 35（识记档稳了），不留一大截空白的。
 const LOWEST = 30;
 const HIGHEST = 102;
@@ -26,8 +36,9 @@ const WAITING_SHOWN = 3;
 const CURVE_NOTE =
   "每个点是那一天过完时的分，只用那天以前做过的题算。后来测到新的知识点，平均分会跟着变：那是摸清了底，不全是进步或者退步。";
 
-const ABOUT =
-  "满分 100 分是清北水平，比考试的 100 分难得多：60 分是考试的及格线，85 分是优秀，95 分往上才是清北水平。练完一次、录一份做过的卷子，这里自己会更新。";
+function about(ruler: ProfileRuler): string {
+  return `满分 100 分是${ruler.top}，比考试的 100 分难得多：60 分是考试的及格线，85 分是${ruler.excellent}，95 分往上才到${ruler.line}。练完一次、录一份做过的卷子，这里自己会更新。`;
+}
 
 const scoreWord = (score: number) => score.toFixed(1);
 
@@ -42,9 +53,11 @@ function moved(amount: number): string {
 function Curve({
   points,
   marks,
+  ruler,
 }: {
   points: Profile["curve"];
   marks: Profile["marks"];
+  ruler: ProfileRuler;
 }) {
   const width = 760;
   const height = 250;
@@ -83,7 +96,7 @@ function Curve({
       role="img"
       aria-label="增长曲线"
     >
-      {GOALS.map(([score, name]) => (
+      {goals(ruler).map(([score, name]) => (
         <g key={score}>
           <line
             className={score >= 95 ? "curve-goal top" : "curve-goal"}
@@ -271,7 +284,7 @@ function Milestones({ rows }: { rows: ProfileMilestone[] }) {
   );
 }
 
-/** 学科画像：一科现在什么水平（满分 100 是清北水平）、能力六边形、增长曲线。
+/** 学科画像：一科现在什么水平（满分 100 是这个学段拔高拓展的水平）、能力六边形、增长曲线。
  * 练完一次、录完一份卷子，再打开就是新的。 */
 export default function ProfilePanel({
   student,
@@ -315,6 +328,12 @@ export default function ProfilePanel({
 
   const data = loaded?.subject === subject ? loaded.data : null;
   const growth = data?.growth ?? null;
+  const ruler = data?.ruler ?? RULER;
+  // 只录过卷子、还没在这里做过题：分是从卷子算的，画像上要说清楚。
+  const papersOnly =
+    data !== null &&
+    data.facts.items === 0 &&
+    (data.facts.paper_items ?? 0) > 0;
   const lift = (data?.moves ?? []).reduce((sum, row) => sum + row.lift, 0);
 
   return (
@@ -327,7 +346,7 @@ export default function ProfilePanel({
           <h2>
             {student.name}的学科画像：{data?.subject_name ?? ""}
           </h2>
-          <p className="muted small">{ABOUT}</p>
+          <p className="muted small">{about(ruler)}</p>
         </div>
         <button type="button" className="button ghost" onClick={onClose}>
           先收起
@@ -366,6 +385,13 @@ export default function ProfilePanel({
       )}
       {data && data.score !== null && data.band && (
         <>
+          {papersOnly && (
+            <p className="banner info">
+              {`现在的分主要依据录进来的 ${data.facts.papers} 份卷子测算（卷子上 ${
+                data.facts.paper_items ?? 0
+              } 道题）。准确、独立、挑战、稳定这四项看的是他怎么做题，在这里做过几道题就有了。`}
+            </p>
+          )}
           <div className="profile-top">
             <div className="profile-score">
               <p className="profile-number">
@@ -425,7 +451,7 @@ export default function ProfilePanel({
               {CURVE_NOTE}
               {data.curve.length <= 1 && " 才练了一天，多练几天才连得成线。"}
             </p>
-            <Curve points={data.curve} marks={data.marks} />
+            <Curve points={data.curve} marks={data.marks} ruler={ruler} />
           </div>
 
           <div className="profile-grid">
@@ -499,13 +525,19 @@ export default function ProfilePanel({
                 ))}
               </ul>
               <p className="muted small">
-                觉得哪条不对，到“教练对我的了解”里改或者收起来。
+                觉得哪条不对，到“成长”页的“教练对我的了解”里改或者收起来。
               </p>
             </div>
           )}
 
           <p className="muted small">
-            {`到现在练了 ${data.facts.sessions} 回、${data.facts.minutes} 分钟、${data.facts.items} 道题，测到 ${data.coverage.inside} 个知识点（${data.coverage.scope_word}一共 ${data.coverage.scope} 个，${data.coverage.percent}%）。没测到的还不算，测到了分数才准。`}
+            {papersOnly
+              ? `到这里还没有做过题；录进来的 ${data.facts.papers} 份卷子上共 ${data.facts.paper_items ?? 0} 道题，分是从它们算的。`
+              : `到现在练了 ${data.facts.sessions} 回、${data.facts.minutes} 分钟、${data.facts.items} 道题${
+                  (data.facts.paper_items ?? 0) > 0
+                    ? `，卷子上另有 ${data.facts.paper_items} 道题`
+                    : ""
+                }，测到 ${data.coverage.inside} 个知识点（${data.coverage.scope_word}一共 ${data.coverage.scope} 个，${data.coverage.percent}%）。没测到的还不算，测到了分数才准。`}
             {data.facts.skipped > 0 &&
               `另有 ${data.facts.skipped} 道题没交就过去了（空着交、看了解答或者换掉了），不算在分里。`}
             {`上次有记录：${data.facts.updated_at ? moment(data.facts.updated_at) : "—"}。`}

@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.agents.roles import coach_request
@@ -14,6 +15,7 @@ from app.db.models import (
     ItemStatus,
     Mistake,
     PaperItem,
+    PipelineRun,
     PracticeSession,
     SessionItem,
     Speaker,
@@ -21,13 +23,17 @@ from app.db.models import (
     TurnKind,
 )
 from app.grades import grade_label
-from app.harness import guards, memory, mistakes
-from app.harness.fallbacks import coach_fallback, salvage_reply
-from app.harness.guards import check_coach_turn
-from app.harness.invoke import Change, invoke
+from app.harness import drawing, guards, memory, mistakes
+from app.harness.guards import check_coach_turn, coach_fallback, salvage_reply
+from app.harness.invoke import Change, Runtime, invoke
 from app.harness.papers import MARK_WORDS
-from app.harness.runtime import Runtime
-from app.harness.store import add_turn, focus_kps, list_turns, turns_of_item
+from app.harness.store import (
+    add_turn,
+    focus_kps,
+    list_turns,
+    step_outputs,
+    turns_of_item,
+)
 from app.harness.student_model import CLEAN_WIN
 from app.kb import store as kb
 from app.llm.types import Message
@@ -42,6 +48,7 @@ HELPING = (
     "学生带了一道自己不会做的题来问你。这不是练习题：没有下一题，也不调难度，谈多久由他定。"
     "先问问他读到了哪些条件、试到了哪一步、卡在哪儿，再顺着他的思路往下带。"
     "提示和讲解都等他开口要。他做出来交给你，批改员会看；他想放弃，你尊重他。"
+    "学习卡上写着他以前有没有带着这个知识点的问题来过、当时怎么收场的：来过，就换个讲法。"
 )
 # 同样是解题辅导，但验题员没能先解出来：没有核对过的答案，教练自己说的答案不算数。
 HELPING_UNSOLVED = (
@@ -53,7 +60,17 @@ HELPING_UNSOLVED = (
     "并提醒他这个答案没有经过核对，最好再和老师对一下。"
 )
 # 学生没交过就想跳过时，练习里说的话在解题辅导里不合适：那道题本来就是他带来的。
-STAY_HELPING = "这道题先不放下。从你自己会的那一步开始试试；实在想停，点“这道不做了”也行。"
+# 实在想停，页面上那个按钮叫“这道不做了，换一道”。
+STAY_HELPING = "这道题先不放下。从你自己会的那一步开始试试；实在想停，点“这道不做了，换一道”也行。"
+# 解题辅导里讲完趁热做的那道类似的题：是这道错题排着的第一次复习，不是到期的错题复习。
+HELP_VARIANTING = (
+    "## 这是刚讲过的那道题的变式题\n"
+    "学生刚带着一道题来问，讲完了，系统趁热给他一道换个样子的题（下面那道原题就是他带来问的）。"
+    "请他自己做：他没开口要，不要提示，也不要提刚才那道题是怎么做的；交过来之后按批改结果说。"
+)
+HELP_VARIANT_START = (
+    "## 提示\n这是这道变式题的第一句话：一句话请他自己做完、交上来。不要讲从哪一步下手。"
+)
 # 错题复习：这道题是学生以前做错的一道题的变式。他做对了才算这次复习过关，靠提示做对的不算。
 REVIEWING = (
     "## 这是一道错题复习\n"
@@ -120,6 +137,21 @@ EXPLORE_START = (
 )
 
 
+# 学生给你看做到一半的过程，或者问你一句。不是交作业：没有批改，不算一次作答。
+DRAFT_LOOK = (
+    "## 学生给你看的过程\n"
+    "他刚发来的是做到一半的过程，或者问你的一句：这不是交作业，没有批改。只看他写了的部分："
+    "写对的肯定一句；写错的指出是哪一步、错在哪，让他自己改；他没写到的地方不说，也不替他往下做。"
+    "他问下一步怎么办：顺着他的思路点一句（问一个问题、指一个方向），不讲完，更不说答案。"
+    "他要是说自己做完了，请他点“交给教练”。"
+)
+DRAFT_UNREAD = (
+    "## 学生给你看的过程\n"
+    "他发来一张照片，可是没认出上面写的字。请他重拍一张清楚一点的（光线足、拍全、别拍到阴影），"
+    "或者把过程打出来。这一轮不要猜他写了什么。"
+)
+
+
 def talked(db: Session, item: SessionItem) -> bool:
     """讲评一道题时，学生说过自己的思路没有。只说了“下一题”“跳过”的不算。"""
     return any(
@@ -170,12 +202,18 @@ def _paper_brief(db: Session, item: SessionItem, pack) -> str:
     return "\n".join(lines)
 
 
-def _review_brief(db: Session, item: SessionItem, pack) -> str:
-    """教练在复习里额外知道的：学生上次做错的是哪道题、错在哪一步、当时怎么写的。"""
+def _review_brief(db: Session, item: SessionItem, pack, *, helping: bool = False) -> str:
+    """教练在复习里额外知道的：学生上次做错的是哪道题、错在哪一步、当时怎么写的。
+
+    helping 是解题辅导里趁热做的那道：不是到期的复习，开头和批改之后的说法都换成辅导的口径。
+    """
     mistake = db.get(Mistake, item.mistake_id)
     if mistake is None:
-        return REVIEWING
-    lines = [REVIEWING, f"### 他上次做错的题（{mistake.origin}）\n{mistake.stem}"]
+        return HELP_VARIANTING if helping else REVIEWING
+    lines = [
+        HELP_VARIANTING if helping else REVIEWING,
+        f"### 他上次做错的题（{mistake.origin}）\n{mistake.stem}",
+    ]
     if mistake.error_type:
         where = f"，第 {mistake.first_error_step} 步出错" if mistake.first_error_step else ""
         lines.append(f"当时的错因：{pack.error_type_name(mistake.error_type)}{where}。")
@@ -188,13 +226,39 @@ def _review_brief(db: Session, item: SessionItem, pack) -> str:
         # 过没过关由系统的口径定（靠提示做对的、改对的都不算），学生已经被告知了：
         # 教练照着说，别自相矛盾。
         ok, why = mistakes.review_verdict(item)
-        lines.append(
-            "系统已经判定：这次复习过关。"
-            if ok
-            else f"系统已经判定：这次复习还不算过关（{why}），学生已经知道明天换个样子再做一遍。"
-            "说句鼓励的就行，不要说这次过关了。"
-        )
+        if helping:
+            lines.append(
+                "系统已经判定：这道类似的题他自己做出来了。"
+                if ok
+                else f"系统已经判定：这道类似的题他还没做出来（{why}），"
+                "学生已经知道明天换个样子再来一遍。说句鼓励的就行，不要说他会了。"
+            )
+        else:
+            lines.append(
+                "系统已经判定：这次复习过关。"
+                if ok
+                else f"系统已经判定：这次复习还不算过关（{why}），"
+                "学生已经知道明天换个样子再做一遍。说句鼓励的就行，不要说这次过关了。"
+            )
     return "\n".join(lines)
+
+
+def _unsolved_reason(db: Session, practice: PracticeSession, item: SessionItem) -> str:
+    """验题员没能先解出这道题时它说的原因：读题那条流水线里记着，之后的每一轮都带给教练。
+
+    多半是题目没拍全、缺图或者有歧义。教练知道了，才能问学生补上缺的条件，而不是硬讲。
+    """
+    runs = db.scalars(
+        select(PipelineRun)
+        .where(PipelineRun.session_id == practice.id, PipelineRun.kind == "read_own_question")
+        .order_by(PipelineRun.id.desc())
+    ).all()
+    for run in runs:
+        if (run.context or {}).get("item_id") != item.id:
+            continue
+        solved = step_outputs(db, run).get("solve") or {}
+        return "" if solved.get("ok", True) else str(solved.get("first") or "")
+    return ""
 
 
 DEFAULT_NEXT = {
@@ -207,6 +271,15 @@ DEFAULT_NEXT = {
     "review_done": (
         "next_problem：这道复习题做完了，结果系统已经告诉学生了。说一句就换下一道，不用追问。"
     ),
+    # 解题辅导里这道题问完了：没有下一题，也不升档，接下来的去处由系统摆在页面上。
+    # 趁热再练一道类似的要不要，由学生自己点那个按钮；教练不替他定，系统也不提前备题。
+    "helped_done": (
+        "这道题问完了（他做对了，或者看过了解答）。他还有哪里没懂就接着答：continue_problem。"
+        "他说懂了、问完了：next_problem。接下来做什么，页面上有按钮，由他自己点，你不用替他定。"
+    ),
+    "helped_variant_done": (
+        "这道类似的题做完了，结果系统已经告诉学生了。说一句就停，不用追问；他说好了：next_problem。"
+    ),
 }
 
 
@@ -217,6 +290,21 @@ class CoachInput:
     requested_hint_level: int = 0  # 学生这轮点的提示等级，0 表示没点
     default_next: str = "continue_problem"
     just_started: bool = False  # 这是一次练习的第一次说话
+    unsolved: str = ""  # 验题员没能先解出这道题时，它说的原因
+    draft: bool = False  # 学生这一轮是给你看做到一半的过程，或者问你一句：不是交作业
+    unread: bool = False  # 他发来的是照片，可是没认出上面写的字
+
+
+def finished(item: SessionItem) -> bool:
+    """解题辅导里这道题到这里为止了。
+
+    他自己带来的题：做对了，或者看过解答。看过解答的题不可能再算独立做对，会进错题本。
+    讲完趁热做的那道类似的题：交过一次就算，对错都往下走。
+    """
+    if item.source == str(ItemSource.REVIEW):
+        return item.status == ItemStatus.GRADED
+    result = (item.grading or {}).get("result") or {}
+    return bool(result.get("final_correct")) or item.viewed_solution
 
 
 @dataclass(frozen=True)
@@ -252,7 +340,13 @@ def context(
     names = {kp_id: kb.kp_name(db, kp_id) for kp_id in (item.kp_ids if item else [])}
     sections = [
         memory.learning_card(
-            db, student_id=student_id, kp_names=names, question=item.stem if item else ""
+            db,
+            student_id=student_id,
+            kp_names=names,
+            question=item.stem if item else "",
+            subject=subject,
+            # 手上这道题是“正在问”，不算“以前问过”。
+            skip_item=item.id if item else 0,
         )
     ]
     if brief:
@@ -287,22 +381,37 @@ def context(
             sections.append(_paper_brief(db, item, pack))
         else:
             sections.append("## 学生现在的进展\n" + _progress(item, pack, db, grade))
+            if held := drawing.of_item(db, item):
+                sections.append(_figure_brief(item, held))
         if item.source == str(ItemSource.REVIEW) and item.mistake_id:
-            sections.append(_review_brief(db, item, pack) + (IN_PAPER if in_paper else ""))
-    if helping:
-        sections.append(HELPING if item is not None and item.solution_steps else HELPING_UNSOLVED)
+            sections.append(
+                _review_brief(db, item, pack, helping=helping) + (IN_PAPER if in_paper else "")
+            )
+    if helping and not (item is not None and item.source == str(ItemSource.REVIEW)):
+        if item is not None and item.solution_steps:
+            sections.append(HELPING)
+        else:
+            sections.append(
+                HELPING_UNSOLVED
+                + (f"\n验题员说的是：{coaching.unsolved}" if coaching.unsolved else "")
+            )
+    if coaching.draft:
+        sections.append(DRAFT_UNREAD if coaching.unread else DRAFT_LOOK)
     sections.append(
         "## 默认下一步\n"
         + DEFAULT_NEXT.get(coaching.default_next, DEFAULT_NEXT["continue_problem"])
     )
     if coaching.just_started:
-        reviewing = item is not None and item.source == str(ItemSource.REVIEW)
+        # 解题辅导里趁热做的那道变式题也在“复习题”里：它开头的说法和到期的复习不一样。
+        variant = item is not None and item.source == str(ItemSource.REVIEW)
         sections.append(
-            "## 提示\n这是今天的第一次说话。先打个招呼，请学生说说：这道题他读到了哪些条件，"
+            HELP_VARIANT_START
+            if helping and variant
+            else "## 提示\n这是今天的第一次说话。先打个招呼，请学生说说：这道题他读到了哪些条件，"
             "试到了哪一步，卡在哪儿。"
             if helping
             else REVIEW_START
-            if reviewing
+            if variant
             else PAPER_START
             if item is not None and item.paper_item_id
             else COMBO_START.format(names=_quoted(names.values()))
@@ -310,6 +419,41 @@ def context(
             else "## 提示\n这是今天的第一次说话，题目已经准备好了。打个招呼，请学生开始。"
         )
     return "\n\n".join(sections)
+
+
+def _figure_brief(item: SessionItem, held: drawing.Held) -> str:
+    """这道题配了图：告诉教练题目图里画了什么、解答图分几步、学生现在看到第几步。
+
+    教练看不到图，只看得到这份文字清单；讲的时候让它指着图说（“看图里那条虚线”）。
+    """
+    # 题目图摆在哪：题库的题在题目卡上、题目下面；学生自己带来的题（解题辅导）在对话里。
+    seat = "题目卡上、题目下面" if item.question_id else "对话里、教练第一句话的下面"
+    lines = [
+        "## 这道题配的图",
+        f"应用给这道题画了图，学生在对话里看得到（题目图在{seat}），你看不到。"
+        "下面是图的文字清单。讲的时候可以让他看着图说。",
+    ]
+    if held.need in ("question", "both"):
+        lines.append(f"题目图画了：{held.shown}")
+    if held.steps:
+        shown = drawing.shown_steps(item.max_hint_level, len(held.steps))
+        whole = "；".join(f"{at}. {why}" for at, why in enumerate(held.steps, 1))
+        if item.viewed_solution:
+            lines.append(f"他看过解答了，参考解答里带着完整的图。全图的步骤是：{whole}。")
+        else:
+            now = (
+                "图上还没有加线，你这句话下面还没有图"
+                if shown == 0
+                else "图上画到第 " + str(shown) + " 步，你这句话下面就摆着这张图"
+            )
+            lines.append(
+                f"解答图跟着提示一级一级画，摆在对话里：你给提示的话下面，紧跟着一张画到那一步的图，"
+                f"这一步刚加的线最深。全图的步骤是：{whole}。\n"
+                f"他现在点到第 {item.max_hint_level} 级提示，{now}。"
+                "给提示时只说图上已经画出来的这几步，不要说到后面的；"
+                "说到作图就照这几步的说法讲，让他看你这句话下面的图。"
+            )
+    return "\n".join(lines)
 
 
 def _quoted(names: Iterable[str]) -> str:
@@ -335,9 +479,13 @@ def _progress(item: SessionItem, pack, db: Session, grade: int) -> str:
             clean = item.grading.get("score", 0) >= CLEAN_WIN
             lines.append("- 最近一次批改：做对了。" + ("" if clean else "（靠提示做对的）"))
         elif result.steps:
-            first = result.first_error_step or result.steps[0].index
-            name = pack.error_type_name(result.error_type)
-            lines.append(f"- 最近一次批改：没有全对，第 {first} 步先出了问题（{name}）。")
+            if result.first_error_step is None and all(step.is_correct for step in result.steps):
+                # 做到一半就交上来了：写出来的都对，不能说他哪一步错了。
+                lines.append("- 最近一次批改：写出来的步骤都对，只是还没做完。请他接着往下做。")
+            else:
+                first = result.first_error_step or result.steps[0].index
+                name = pack.error_type_name(result.error_type)
+                lines.append(f"- 最近一次批改：没有全对，第 {first} 步先出了问题（{name}）。")
         else:
             lines.append("- 最近一次批改：没能批改。")
         detail = [
@@ -395,6 +543,16 @@ async def turn(
     """
     coaching = coaching or CoachInput()
     student = db.get(Student, practice.student_id)
+    helping = practice.mode == str(ItemSource.PHOTO)
+    over = helping and item is not None and finished(item)
+    if helping and item is not None and not item.solution_steps and not coaching.unsolved:
+        coaching = replace(coaching, unsolved=_unsolved_reason(db, practice, item))
+    if over and coaching.default_next == "continue_problem":
+        # 解题辅导里这道题问完了：没有“继续当前题目”这一说，默认下一步换成问完之后的去处。
+        coaching = replace(
+            coaching,
+            default_next="helped_variant_done" if item.review_id is not None else "helped_done",
+        )
     pack = load_subject_pack(practice.subject)
     request = coach_request(
         pack,
@@ -427,11 +585,13 @@ async def turn(
         # 学生做对之后，教练常常只顾着夸人，忘了写成 JSON。话是好话，别换成兜底话术。
         salvage=lambda failure: salvage_reply(failure, default_next=coaching.default_next),
     )
-    helping = practice.mode == str(ItemSource.PHOTO)
     rules = _review_rules(db, item, stated=outcome.value.stated_answer)
-    if helping and item is not None and "recent" not in rules:
-        # 解题辅导里学生刚说过的那一步，教练可以确认一句。
+    if item is not None and (helping or coaching.draft) and "recent" not in rules:
+        # 解题辅导里、学生给你看做到一半的过程时：他刚写过的那一步，教练可以确认一句。
         rules["recent"] = _last_student_words(db, item)
+    if over and item.source == str(ItemSource.PHOTO):
+        # 这道题问完了：学生说问完了就换。“再练一道类似的”只认学生在页面上点，教练提了也不做。
+        rules.update(skip_allowed=True, student_skips=guards.wants_skip(rules["recent"]))
     verdict = check_coach_turn(
         outcome.value,
         final_answer=item.final_answer if item else "",
