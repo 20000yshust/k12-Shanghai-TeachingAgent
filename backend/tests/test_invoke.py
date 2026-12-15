@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """调用入口：重试、兜底、决策日志。"""
 
 from __future__ import annotations

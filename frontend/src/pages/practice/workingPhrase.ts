@@ -1,3 +1,4 @@
+// 作者: Niles Yang，商用必究
 import type { AtWork } from "../../types";
 
 /** 这个角色此刻在做的事，一句话。count 是它同时做几份（同时出了几稿），不说就是一份。

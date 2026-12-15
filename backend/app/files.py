@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """列文件夹里的文件。知识库、学科包、真题库找自己的数据文件都用它。"""
 
 from __future__ import annotations

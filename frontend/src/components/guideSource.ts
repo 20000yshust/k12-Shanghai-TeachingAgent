@@ -1,3 +1,4 @@
+// 作者: Niles Yang，商用必究
 // 使用指导的正文从 guide.md 来（backend/app/harness/guide.md）：“问怎么用”读的也是它，两边不会说得不一样。
 // 这里只管把正文读成一块一块；排版在 guideBook.tsx。后端那一头在 backend/app/harness/guide.py，
 // 照同一种写法写。改了写法，两边一起改。

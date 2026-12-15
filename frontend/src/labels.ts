@@ -1,3 +1,4 @@
+// 作者: Niles Yang，商用必究
 import type { SessionSummary, Tier } from "./types";
 
 export function clock(seconds: number): string {

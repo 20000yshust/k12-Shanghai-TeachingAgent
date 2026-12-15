@@ -1,3 +1,4 @@
+// 作者: Niles Yang，商用必究
 import { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 // 使用指导的正文。页面照它显示，“问怎么用”照它回答（backend/app/harness/guide.py）：两边读的是同一份。

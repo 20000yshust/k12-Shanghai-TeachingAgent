@@ -1,3 +1,4 @@
+// 作者: Niles Yang，商用必究
 import { Component, type ErrorInfo, type ReactNode } from "react";
 
 /** 挡在每一页外面：哪一页画错了，只在这一页里说一声，不整个白屏。

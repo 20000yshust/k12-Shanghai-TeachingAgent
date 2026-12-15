@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """卷子和上传。"""
 
 from __future__ import annotations

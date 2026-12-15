@@ -1,3 +1,4 @@
+// 作者: Niles Yang，商用必究
 import { Navigate, useLocation } from "react-router-dom";
 
 /** 搬了家的旧地址：原样换到新地址上去，不留旧地址在来历里（按“后退”不会弹回来）。

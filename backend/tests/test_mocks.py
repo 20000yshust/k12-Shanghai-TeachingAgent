@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """模拟考试：卷面照上海中考、高考各科的卷面出，出整份卷子，导出去打印。只管出卷，孩子不在应用里做。"""
 
 from __future__ import annotations

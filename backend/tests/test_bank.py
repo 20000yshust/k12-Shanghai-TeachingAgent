@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """题库：公共的、贡献出来的、只留在自己题库里的；标签、筛选和总览。模型按剧本来。"""
 
 from __future__ import annotations

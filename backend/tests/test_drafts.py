@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """教练放松：做到一半可以先给教练看，想问就问，开口要提示也算数。都不批改、不算作答、不多调模型。"""
 
 from __future__ import annotations

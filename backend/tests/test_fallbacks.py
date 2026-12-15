@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """兜底：每一样都是确定的，带着失败标记，而且过了关卡不会惹出新问题。"""
 
 from __future__ import annotations

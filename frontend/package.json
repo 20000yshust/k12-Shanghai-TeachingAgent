@@ -2,6 +2,8 @@
   "name": "frontend",
   "private": true,
   "version": "0.6.0",
+  "author": "Niles Yang",
+  "license": "UNLICENSED",
   "type": "module",
   "scripts": {
     "dev": "vite",

@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """会话引擎：出题、说话、提示、交作业、确认、收尾，一条条走一遍。模型按剧本来。"""
 
 from __future__ import annotations

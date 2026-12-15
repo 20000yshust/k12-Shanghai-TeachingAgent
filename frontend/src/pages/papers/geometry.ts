@@ -1,3 +1,4 @@
+// 作者: Niles Yang，商用必究
 import { useEffect, useState, type RefObject } from "react";
 import type { PageColumn, PlacedBox } from "../../types";
 

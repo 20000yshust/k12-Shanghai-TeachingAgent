@@ -2,6 +2,9 @@
 name = "tutor-agent-backend"
 version = "0.6.0"
 description = "课外辅导 Agent 后端"
+authors = [{ name = "Niles Yang" }]
+# 没有开源许可：版权归作者，商用要先拿到作者的书面许可，全文在仓库根目录的 LICENSE。
+license = "LicenseRef-Proprietary"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115",

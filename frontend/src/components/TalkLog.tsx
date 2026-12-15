@@ -1,3 +1,4 @@
+// 作者: Niles Yang，商用必究
 import RichText from "./RichText";
 import type { Turn } from "../types";
 

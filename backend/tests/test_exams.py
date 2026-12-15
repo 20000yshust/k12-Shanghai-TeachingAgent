@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """真题库：自带的卷子和家长放的卷子都读得出来，考点频次是程序数的，考点能对上知识地图里的知识点。"""
 
 from __future__ import annotations

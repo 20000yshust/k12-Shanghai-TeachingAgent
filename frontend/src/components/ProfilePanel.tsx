@@ -1,3 +1,4 @@
+// 作者: Niles Yang，商用必究
 import { useEffect, useState, type CSSProperties } from "react";
 import { api, describeError } from "../api";
 import { day, moment } from "../labels";

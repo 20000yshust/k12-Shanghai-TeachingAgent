@@ -1,3 +1,4 @@
+// 作者: Niles Yang，商用必究
 import { useEffect, useRef, type MouseEvent } from "react";
 import type { Item } from "../../types";
 import { figureUrl, type FigureState } from "./figureFlow";

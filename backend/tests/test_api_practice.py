@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """接口：界面发来的请求，到引擎，再回到界面。模型按剧本来，知识库用真实的数据文件。"""
 
 from __future__ import annotations

@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """接口收发的数据格式。"""
 
 from __future__ import annotations
@@ -265,6 +266,7 @@ class FeatureOut(BaseModel):
 class HealthOut(BaseModel):
     status: str
     version: str
+    notice: str
     active_provider: str
     is_mock: bool
     data_dir: str

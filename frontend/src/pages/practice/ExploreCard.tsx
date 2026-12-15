@@ -1,3 +1,4 @@
+// 作者: Niles Yang，商用必究
 import RichText from "../../components/RichText";
 import type { SessionHead } from "../../types";
 

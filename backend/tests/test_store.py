@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """存取流程数据：挂在会话下的记录跟着会话的主人走，流水线的产出能留住。"""
 
 from __future__ import annotations

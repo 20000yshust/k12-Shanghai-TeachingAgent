@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """数据库自动备份：每天一次，升级前一次，能恢复。"""
 
 from __future__ import annotations

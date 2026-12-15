@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """练习相关：会话、解题辅导、确认事项、决策日志。"""
 
 from __future__ import annotations

@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """手机传图：口令、收件箱、局域网来的请求只能碰传图的两个地址。"""
 
 from __future__ import annotations

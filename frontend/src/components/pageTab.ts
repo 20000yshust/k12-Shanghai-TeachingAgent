@@ -1,3 +1,4 @@
+// 作者: Niles Yang，商用必究
 import { useSearchParams } from "react-router-dom";
 
 /** 一页里的一栏：编号写在地址上（?tab=编号），名字给人看。 */

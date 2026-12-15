@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """录试卷：读卷、备题、家长核对、入库、诊断和起点报告，一条条走一遍。模型按剧本来。"""
 
 from __future__ import annotations

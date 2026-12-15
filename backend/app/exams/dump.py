@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """把一份卷子写成题库的 YAML 文件：题目用竖线块，一行一行看得清、改得动。"""
 
 from __future__ import annotations

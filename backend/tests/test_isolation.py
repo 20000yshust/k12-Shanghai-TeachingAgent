@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """两个孩子共用一个应用，数据隔离是硬要求。这里守住三条：
 
 1. 学生私有表必须继承 StudentScopedMixin，student_id 非空且指向 students。

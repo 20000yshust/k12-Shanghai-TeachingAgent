@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """教练的记忆：存得住、想得起来，而且一个孩子的记忆绝不会出现在另一个孩子的卡片上。"""
 
 from __future__ import annotations

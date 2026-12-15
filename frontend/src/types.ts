@@ -1,3 +1,4 @@
+// 作者: Niles Yang，商用必究
 export interface StageRef {
   id: string;
   name: string;
@@ -431,6 +432,8 @@ export interface UsagePage {
 export interface Health {
   status: string;
   version: string;
+  /** 作者和版权声明，左侧栏底部照原样显示。后端还没重启时没有这一栏。 */
+  notice?: string;
   active_provider: string;
   is_mock: boolean;
   data_dir: string;

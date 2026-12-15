@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """配图：出题员说要图，画图员写画法，程序画出来，验题员顺便核对，图跟着题目进题库、发到页面上。"""
 
 from __future__ import annotations

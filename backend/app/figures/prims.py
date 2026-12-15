@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """画图这一路的公共件：图上的一笔、画好的图、画不下去时的报错。build.py 算，svg.py 画。"""
 
 from __future__ import annotations

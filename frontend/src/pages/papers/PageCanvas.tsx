@@ -1,3 +1,4 @@
+// 作者: Niles Yang，商用必究
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import type { DraftItem, PageColumn } from "../../types";
 import { boxOn, columnAt, drawBox, moveBox, tidyBox } from "./geometry";

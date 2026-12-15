@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """比较数学文字：排版不同不算不同，短数字要独立出现才算答案。"""
 
 from __future__ import annotations

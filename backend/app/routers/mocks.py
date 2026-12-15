@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """模拟考试的接口：开一场、看卷子、不要了。题目在后台出，这里只管发起和查看。"""
 
 from __future__ import annotations

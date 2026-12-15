@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """学生模型：掌握度怎么涨落，档位怎么走。面向学有余力的学生。"""
 
 from __future__ import annotations

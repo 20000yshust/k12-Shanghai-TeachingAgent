@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """记录：记忆、错题本、报告。"""
 
 from __future__ import annotations

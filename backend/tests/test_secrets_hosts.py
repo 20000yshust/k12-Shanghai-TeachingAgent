@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """密钥按服务商分开：DeepSeek 的密钥不发给智谱，智谱的密钥也不发给 DeepSeek。"""
 
 from app import secrets

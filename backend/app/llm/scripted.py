@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """按剧本依次回复的模型接口。测试和回放共用：让整条流程按预定的模型输出走一遍。"""
 
 from __future__ import annotations

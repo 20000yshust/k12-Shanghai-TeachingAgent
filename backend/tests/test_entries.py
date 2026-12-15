@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """三个接入口：地址、模型名、密钥的变量名只在一处定义，按地址认得出是哪个口。"""
 
 from app import entries

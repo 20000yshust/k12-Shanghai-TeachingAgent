@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """有效作答时长：只在孩子真在练的那几段里计时。"""
 
 from __future__ import annotations

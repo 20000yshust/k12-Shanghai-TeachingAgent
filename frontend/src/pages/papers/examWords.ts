@@ -1,3 +1,4 @@
+// 作者: Niles Yang，商用必究
 import type { ExamBasis } from "../../types";
 
 /** 得分率写成百分数：0.743 → 74%。算不出来的写“—”。 */

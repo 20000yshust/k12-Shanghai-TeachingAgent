@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """数据库结构升级：已有数据不能丢，升级只做一次。"""
 
 from __future__ import annotations

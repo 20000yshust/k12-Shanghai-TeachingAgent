@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """家长总览：两个孩子各自练了多久、有什么在等着家长。都从记录里数出来，不调模型。"""
 
 from __future__ import annotations

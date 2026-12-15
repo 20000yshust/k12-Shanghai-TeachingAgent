@@ -1,3 +1,4 @@
+// 作者: Niles Yang，商用必究
 import { useMemo, type ReactNode } from "react";
 import katex from "katex";
 import { pieces, plainMath } from "./plainMath";

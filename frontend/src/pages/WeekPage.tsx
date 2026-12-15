@@ -1,3 +1,4 @@
+// 作者: Niles Yang，商用必究
 import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { api, describeError } from "../api";

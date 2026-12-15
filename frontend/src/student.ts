@@ -1,3 +1,4 @@
+// 作者: Niles Yang，商用必究
 import { createContext, useContext } from "react";
 import type { Boot, Student } from "./types";
 

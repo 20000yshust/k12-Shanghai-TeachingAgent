@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """补漏诊断：学过、可还没练过的知识点，每个做一道题。交一次就定，不给提示；报告由代码写。"""
 
 from __future__ import annotations

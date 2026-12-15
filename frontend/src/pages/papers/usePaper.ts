@@ -1,3 +1,4 @@
+// 作者: Niles Yang，商用必究
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, describeError } from "../../api";
 import type { PaperView } from "../../types";

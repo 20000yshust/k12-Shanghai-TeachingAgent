@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """难度进阶：练习里谁来定升降档、什么时候升；每一次变化都有记录和理由；退档沿先修回溯。"""
 
 from __future__ import annotations

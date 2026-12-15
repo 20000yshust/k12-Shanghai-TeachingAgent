@@ -1,3 +1,4 @@
+// 作者: Niles Yang，商用必究
 import { Link } from "react-router-dom";
 import { useTierNames } from "../../boot";
 import { day, tierLabel } from "../../labels";

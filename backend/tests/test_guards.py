@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """把关规则：每一条规则一个用例，外加"没越线的提议原样通过"。"""
 
 from __future__ import annotations

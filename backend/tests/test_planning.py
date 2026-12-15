@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """周期引擎：今天练什么（每日计划）、一天练了多久、这一周怎么排（周计划的草案）。全由代码按记录排。"""
 
 from __future__ import annotations

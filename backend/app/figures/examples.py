@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """几张手写的样例：给画图员当范例，也拿来测试。写法同 schema。"""
 
 from __future__ import annotations

@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """模型角色的输出格式（合约）。harness 按这些格式检查角色的决定有没有越线。"""
 
 from __future__ import annotations

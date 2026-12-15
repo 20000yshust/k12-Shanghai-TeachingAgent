@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """教练的一轮：把该给它看的拼好，收回话和决定，过关卡，记进对话。执行决定是 sessions 的事。"""
 
 from __future__ import annotations

@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """上海的年级写法：五四制，六年级到九年级就是预备班到初三。"""
 
 from __future__ import annotations

@@ -1,3 +1,4 @@
+// 作者: Niles Yang，商用必究
 import { useEffect, useRef, useState } from "react";
 import type { Thought } from "../../types";
 import { atWorkPhrase } from "./workingPhrase";

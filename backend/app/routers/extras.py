@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """课外：拓展库、探索、每周推荐。"""
 
 from __future__ import annotations

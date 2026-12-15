@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """学生上传的照片：校验、转正、压缩后存成文件。PDF 拆成一页一张图。"""
 
 from __future__ import annotations

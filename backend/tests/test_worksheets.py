@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """家长出题：找薄弱点、开练习卷、后台出题过验题、接着出、一个孩子的卷子另一个看不到。"""
 
 from __future__ import annotations

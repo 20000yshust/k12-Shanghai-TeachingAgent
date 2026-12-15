@@ -1,3 +1,4 @@
+// 作者: Niles Yang，商用必究
 import { useState } from "react";
 import MathTextarea from "../../components/MathTextarea";
 import type { PaperItemView, PaperView } from "../../types";

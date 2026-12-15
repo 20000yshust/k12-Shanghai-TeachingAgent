@@ -1,3 +1,4 @@
+// 作者: Niles Yang，商用必究
 import { useMemo } from "react";
 import { encode } from "./qrMatrix";
 

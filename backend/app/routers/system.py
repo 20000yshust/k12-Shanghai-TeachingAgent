@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """系统：健康检查、模型设置、模型接口、启动元数据、问怎么用。"""
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
-from app import APP_VERSION, entries, plugins, secrets
+from app import APP_VERSION, NOTICE, entries, plugins, secrets
 from app.container import Container, get_container, get_db
 from app.db.migrations import current_version
 from app.db.models import LlmCallLog, Student
@@ -41,7 +42,7 @@ from app.schemas import (
 from app.settings_store import LlmUserSettings, UserSettings
 
 # ---------- 健康检查 ----------
-# 健康检查：版本、用的哪个模型、数据目录、几个学生。
+# 健康检查：版本、作者和版权、用的哪个模型、数据目录、几个学生。
 
 health_router = APIRouter(prefix="/api/system", tags=["system"])
 
@@ -57,6 +58,7 @@ def health(request: Request, db: Session = Depends(get_db)) -> HealthOut:
     return HealthOut(
         status="ok",
         version=APP_VERSION,
+        notice=NOTICE,
         active_provider=resolved.provider_name,
         is_mock=resolved.provider_name == "mock",
         data_dir=str(container.settings.data_dir),

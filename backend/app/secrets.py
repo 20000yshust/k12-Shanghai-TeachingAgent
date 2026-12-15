@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """密钥只存在本机，按这个顺序找：环境变量、backend/.env、macOS 钥匙串。永远不进代码和数据目录。
 
 backend/.env 几种写法都认：

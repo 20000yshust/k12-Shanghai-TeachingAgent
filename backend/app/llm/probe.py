@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 from __future__ import annotations
 
 from datetime import UTC, datetime

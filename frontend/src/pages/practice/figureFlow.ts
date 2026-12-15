@@ -1,3 +1,4 @@
+// 作者: Niles Yang，商用必究
 import type { MouseEvent } from "react";
 import type { Item, Turn } from "../../types";
 

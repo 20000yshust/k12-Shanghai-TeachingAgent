@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """学生：档案、初始化、家长总览。"""
 
 from __future__ import annotations

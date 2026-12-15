@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """组合题：几个知识点串在一道题里。开练、出题、验题把关、档位、记到每个知识点、每日计划、推荐。"""
 
 from __future__ import annotations

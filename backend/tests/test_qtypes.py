@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """练习卷的题型：目录对得上卷面，答案按题型对，翻译句里给的词要用到。"""
 
 from __future__ import annotations

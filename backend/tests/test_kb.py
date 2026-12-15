@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """知识库：数据文件的格式、载入的幂等性、家长校对不被覆盖、文件里删掉的知识点退场。"""
 
 from __future__ import annotations

@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """试卷讲评：清单怎么排、一道一道讲、讲错了不放出来、学生要跳过就跳过、变式题、收尾和讲评页。"""
 
 from __future__ import annotations

@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """题库和练习卷。"""
 
 from __future__ import annotations

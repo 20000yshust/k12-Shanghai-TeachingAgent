@@ -1,3 +1,4 @@
+// 作者: Niles Yang，商用必究
 import type { Mark } from "../../types";
 
 const MARK_CLASS: Record<Mark, string> = {

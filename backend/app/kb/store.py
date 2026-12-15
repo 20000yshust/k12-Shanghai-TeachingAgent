@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """读知识库。载入和校验见 loader。"""
 
 from __future__ import annotations

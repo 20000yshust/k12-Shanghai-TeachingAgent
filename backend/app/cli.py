@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """命令行工具。
 
 uv run python -m app.cli set-key      把密钥存进 macOS 钥匙串（输入时不显示）

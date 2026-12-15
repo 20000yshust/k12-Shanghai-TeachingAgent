@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """问怎么用：使用指导抽成段落、找相关的段落、向导照着答、没模型时给段落、家长通过接口问。"""
 
 from __future__ import annotations

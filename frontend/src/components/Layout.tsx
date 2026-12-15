@@ -1,3 +1,4 @@
+// 作者: Niles Yang，商用必究
 import { Fragment, useEffect, useState, type CSSProperties } from "react";
 import {
   Link,
@@ -200,6 +201,8 @@ export default function Layout() {
             <span className="badge ok">真实模型</span>
           )}
           {health && <span className="version">版本 {health.version}</span>}
+          {/* 作者和版权：照后端给的原样显示，页面上的这句话只有这一处。 */}
+          {health?.notice && <span className="version">{health.notice}</span>}
         </div>
       </aside>
       <main className="main">

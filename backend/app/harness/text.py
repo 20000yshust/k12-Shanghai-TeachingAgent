@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """比较数学文字用的工具：去掉排版差异再比，判断一句话里有没有出现某个答案。"""
 
 from __future__ import annotations

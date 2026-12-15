@@ -1,3 +1,4 @@
+// 作者: Niles Yang，商用必究
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
 import type { Boot, Tier } from "./types";

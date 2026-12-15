@@ -1,3 +1,4 @@
+# 作者: Niles Yang，商用必究
 """回放真实模型的输出：模型照原样说话时，引擎也得照原样走完，把关结果一道都不差。
 
 样本在 tests/replay/，由 `uv run python -m app.cli export-replay` 从一次真实练习里导出：
