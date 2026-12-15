@@ -39,6 +39,12 @@ def player(recording: dict) -> tuple[list[str], list[LLMError | None]]:
     return replies, errors
 
 
+def held_for_a_look_back(view: dict) -> bool:
+    """系统刚摆出“回顾一下再走”那一句：这道题被留下了。"""
+    last = view["turns"][-1] if view["turns"] else {}
+    return bool((last.get("meta") or {}).get("reflect"))
+
+
 @pytest.mark.parametrize("name", ["factoring_grade7", "coach_after_praise"])
 async def test_a_session_recorded_from_the_real_model_replays_end_to_end(container, name):
     recording = tape(name)
@@ -73,7 +79,11 @@ async def test_a_session_recorded_from_the_real_model_replays_end_to_end(contain
         view = rig.engine.view(practice_id)
         if recorded["tier"] >= 6 and recorded["solved"]:
             break  # 录的时候做到第 6 档做对就收了
-        if view["item"] is not None and view["item"]["id"] == item["id"]:
+        if held_for_a_look_back(view):
+            # 独立做出了第 4 档以上的题，教练夸一句就想换题：题被留下了，请他回顾一句
+            # （见 guards 的 reflect_hold）。录的时候还没有这一步，回放里的学生点“换一题”走。
+            await rig.engine.next_question(practice_id)
+        elif view["item"] is not None and view["item"]["id"] == item["id"]:
             await rig.engine.next_question(practice_id, direction="harder")
 
     await rig.engine.stock_wait(practice_id)

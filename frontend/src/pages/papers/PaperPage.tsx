@@ -8,6 +8,7 @@ import type { Mark, PaperItemView, PaperView } from "../../types";
 import MarkBadge from "./Marks";
 import PaperConfirm from "./PaperConfirm";
 import PaperReview from "./PaperReview";
+import RubricCard from "./RubricCard";
 import SolutionEditor, { type SolutionInput } from "./SolutionEditor";
 import { usePaper } from "./usePaper";
 
@@ -109,15 +110,20 @@ function ItemCard({
   item,
   open,
   word,
+  paperId,
   onCorrect,
   onSolve,
+  onRevise,
 }: {
   item: PaperItemView;
   open: boolean;
   word: boolean;
+  paperId: number;
   // 入库的卷子才有：改这道题的参考解答。
   onCorrect?: (input: SolutionInput) => Promise<PaperView | null>;
   onSolve?: (itemId: number) => Promise<PaperView | null>;
+  // 按采分点批过的题才有：改一稿再交以后把卷子重新取一遍。
+  onRevise?: () => Promise<void>;
 }) {
   return (
     <details className="paper-item" open={open}>
@@ -227,6 +233,9 @@ function ItemCard({
             <p className="muted small">这道题没有参考解答。</p>
           )}
           {onCorrect && <SolutionEditor item={item} onSave={onCorrect} />}
+          {onCorrect && onRevise && item.rubric && (
+            <RubricCard item={item} paperId={paperId} onDone={onRevise} />
+          )}
         </div>
       </div>
     </details>
@@ -237,10 +246,13 @@ function PaperReady({
   view,
   run,
   acting,
+  refresh,
 }: {
   view: PaperView;
   run: (work: () => Promise<PaperView>) => Promise<PaperView | null>;
   acting: boolean;
+  // 改一稿再交（升格）回的不是卷子的全貌：交完了把卷子重新取一遍。
+  refresh: () => Promise<void>;
 }) {
   const [search] = useSearchParams();
   const focus = Number(search.get("item")) || null;
@@ -358,10 +370,12 @@ function PaperReady({
             item={item}
             open={item.id === focus}
             word={!blank}
+            paperId={paper.id}
             onCorrect={(input) =>
               run(() => api.papers.correctSolution(paper.id, item.id, input))
             }
             onSolve={(itemId) => run(() => api.papers.solve(paper.id, itemId))}
+            onRevise={refresh}
           />
         ))}
       </section>
@@ -376,7 +390,7 @@ export default function PaperPage() {
 }
 
 function PaperSheet({ id }: { id: number }) {
-  const { view, error, setError, acting, run } = usePaper(id);
+  const { view, error, setError, acting, run, refresh } = usePaper(id);
   const { subjectName } = useStudent();
   const back = (
     <Link className="link" to="/papers">
@@ -437,7 +451,7 @@ function PaperSheet({ id }: { id: number }) {
           <Stalled view={view} acting={acting} run={run} setError={setError} />
         ))}
       {paper.status === "ready" && (
-        <PaperReady view={view} run={run} acting={acting} />
+        <PaperReady view={view} run={run} acting={acting} refresh={refresh} />
       )}
       {paper.status === "failed" && (
         <Stalled view={view} acting={acting} run={run} setError={setError} />

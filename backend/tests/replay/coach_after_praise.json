@@ -1,5 +1,5 @@
 {
- "about": "真实模型在一次练习里的原始输出，按调用顺序。由 export-replay 生成，给回归测试回放。\n这一份留着的是：学生做对之后，教练只说了话、没写成 JSON，被抢救回来照用。\n录的时候有 34 次调用。其中一组出题和验题，当时被判成答案不一致，现在的代码能对上，所以拿掉了那两次，剩下的和现在的流程一一对应。",
+ "about": "真实模型在一次练习里的原始输出，按调用顺序。由 export-replay 生成，给回归测试回放。\n这一份留着的是：学生做对之后，教练只说了话、没写成 JSON，被抢救回来照用。\n录的时候有 34 次调用。其中一组出题和验题，当时被判成答案不一致，现在的代码能对上，所以拿掉了那两次，剩下的和现在的流程一一对应。\n标成 rewritten／reflect_hold 的那几次是教练：学生独立做出了第 4 档以上的题，它夸一句（顺口问一句）就想换题，现在被关卡留下，题不换（见 guards 的 reflect_hold）。模型说的话没动，动的只是把关的结论；回放里的学生不答那句追问，点“换一题”往下走，和录的时候走的是同一条路。",
  "recorded_at": "2026-12-11T16:25:20.695975",
  "kp_id": "M7-0301",
  "grade": 7,
@@ -191,9 +191,11 @@
   {
    "role": "教练",
    "purpose": "coaching",
-   "status": "accepted",
+   "status": "rewritten",
    "failed": false,
-   "rules": [],
+   "rules": [
+    "reflect_hold"
+   ],
    "reply": "{\"reply\":\"全对，$-1$。分组干净，$b\\\\neq0$ 这一步也没漏。换个分法试试：$a^3-b^3$ 配 $a^2b-ab^2$，能约到同结果吗？下一题来了。\",\"next_action\":\"next_problem\",\"hint_level\":null,\"target\":\"\",\"student_state\":\"focused\",\"reason\":\"学生零提示独立做对，按默认换题并调难一档，顺手留一个多解追问。\"}"
   },
   {
@@ -231,9 +233,11 @@
   {
    "role": "教练",
    "purpose": "coaching",
-   "status": "accepted",
+   "status": "rewritten",
    "failed": false,
-   "rules": [],
+   "rules": [
+    "reflect_hold"
+   ],
    "reply": "{\"reply\":\"三问全对，压轴题一次就通了，第(2)问的讨论很稳。问一句：你为什么断定两个因子里必有一个是 1？——下一题已经准备好，接着来。\",\"next_action\":\"next_problem\",\"hint_level\":null,\"target\":\"\",\"student_state\":\"excited\",\"reason\":\"独立做对第5档压轴题三问，按默认换下一题。\"}"
   },
   {

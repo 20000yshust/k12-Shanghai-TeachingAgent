@@ -103,7 +103,7 @@ def placeholders(text: str) -> set[str]:
 
 def test_the_prompts_are_shared_and_every_subject_fills_in_its_own_part():
     """提示词只有一份，各科共用。学科特有的说法（公式怎么写、有哪些题型）由学科包带进去。"""
-    assert len(prompt_keys()) == 23
+    assert len(prompt_keys()) == 25
     assert not (SUBJECTS_DIR / "math" / "prompts").exists()
     assert sorted(list_subject_packs()) == [
         "biology",

@@ -87,6 +87,7 @@ async def start_practice(payload: StartIn, request: Request) -> dict:
             paper_id=payload.paper_id,
             exploring=payload.explore,
             subject=payload.subject,
+            mix=payload.mix,
         )
     except EngineError as error:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error

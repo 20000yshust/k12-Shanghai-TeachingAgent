@@ -26,6 +26,15 @@ error_types:
   - { id: logic, name: 分析推理, description: 因果关系、前后联系、比较评价推理不通 }
   - { id: strategy, name: 思路不会, description: 不知道从哪里下手，没有思路 }
   - { id: other, name: 其他, description: 以上都不是 }
+# 历史的错因没有“手误”一类的：都按五轮排。
+slip_types: []
+# 思想方法的目录：跨章节的“怎么想”。出题员给每道题挑一两种，学生模型按它另记一笔（思想方法练得怎么样）。
+methods:
+  - { id: timeline, name: 时空定位, note: "先把事件放回时间轴和空间里", words: [时间, 年代, 时空, 阶段, 时期, 时序, 朝代] }
+  - { id: evidence, name: 史料实证, note: "看史料的类型、来源和可信度，论从史出", words: [史料, 证据, 来源, 辨析, 实证, 一手, 二手] }
+  - { id: materialism, name: 唯物史观, note: "从经济基础、生产力、阶级关系看历史", words: [唯物史观, 经济基础, 生产力, 阶级, 社会存在, 人民群众] }
+  - { id: explanation, name: 历史解释, note: "分析原因、影响、意义，评价和比较", words: [解释, 评价, 原因, 影响, 意义, 比较, 评述, 评价] }
+
 grading:
   method: handwritten_steps     # 拍手写作答，逐步批改
 interaction: [handwritten_photo]

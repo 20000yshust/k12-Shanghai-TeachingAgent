@@ -28,6 +28,16 @@ error_types:
   - { id: strategy, name: 思路不会, description: 不知道从哪里下手，没有思路 }
   - { id: standard, name: 书写规范, description: 思路对，但没有写公式、没有代入数据、答案没有带单位 }
   - { id: other, name: 其他, description: 以上都不是 }
+# 错因里算“手误一类的”：算错、单位换算错。这样的错题只排两轮轻量复核，别的排五轮。
+slip_types: [operation, unit]
+# 思想方法的目录：跨章节的“怎么想”。出题员给每道题挑一两种，学生模型按它另记一笔（思想方法练得怎么样）。
+methods:
+  - { id: conservation, name: 守恒思想, note: "用能量、动量、电荷守恒看过程，不必逐步追究中间细节", words: [守恒, 机械能, 动量, 能量转化, 电荷] }
+  - { id: equivalent, name: 等效替代, note: "合力与分力、等效电路、合运动与分运动：复杂的换成简单的", words: [等效, 合力, 分力, 等效电路, 合运动, 分运动, 总电阻] }
+  - { id: critical, name: 临界态分析, note: "先找恰好、刚好、最大的那一种状态，再分情况", words: [临界, 恰好, 刚好, 最大静摩擦, 即将, 极限, 脱离] }
+  - { id: graph, name: 图像法, note: "从图线的斜率、面积、交点读出物理量", words: [图像, 图象, 斜率, 面积, 图线, 图上] }
+  - { id: model, name: 建模分析, note: "把实际情景抽象成质点、过程、受力图，再选规律", words: [受力分析, 质点, 理想, 忽略, 过程分析, 示意图, 匀变速, 建模] }
+
 grading:
   method: handwritten_steps     # 拍手写解答，逐步批改
 interaction: [handwritten_photo, drawing]
@@ -40,7 +50,7 @@ memory_guide:
 notes:
   writing: '物理量和公式用 LaTeX，每一个公式都要整个包在公式记号里（行内用 $…$ 或 \(…\)），数值带上单位（米、千克、秒、牛顿、伏特……），同一道题里单位的写法前后一致'
   beyond: "（比如用图像来分析运动过程、用能量的观点代替逐步分析受力）"
-  question_types: "选择题、填空题、实验题、计算题、解答题、作图题"
+  question_types: "选择题、填空题、实验题、计算题、解答题、作图题、综合题"
   easy: "一步就能套公式做完的题"
   reply_style: "，物理量和公式用 LaTeX，数值带上单位"
 # 没有要换掉的提示词：都用各科共用的那一份。

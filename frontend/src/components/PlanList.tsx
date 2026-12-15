@@ -9,6 +9,8 @@ export type BeginInput = {
   kp_ids?: string[];
   review?: boolean;
   diagnose?: boolean;
+  /** 混合盲测：几节的内容混在一道题里，题目不说是哪一节的，孩子自己看条件想。 */
+  mix?: boolean;
   paper_id?: number;
   /** 错题复习、补漏诊断是哪一科的。按知识点练的由知识点决定，不用带。 */
   subject?: string;
@@ -19,6 +21,7 @@ const BEGIN: Record<string, string> = {
   practice: "练这个",
   diagnose: "开始诊断",
   paper: "开始讲评",
+  mix: "开始盲测",
 };
 
 /** 一张计划单：今天或这一周要做的事。做完的打了勾，能点回去看。 */
@@ -112,7 +115,9 @@ function PlanRow({
           ? { diagnose: true, ...own }
           : entry.kind === "paper"
             ? { paper_id: entry.paper_id ?? 0 }
-            : { kp_id: entry.kp_id ?? "" },
+            : entry.kind === "mix"
+              ? { mix: true, kp_ids: entry.kp_ids ?? [], ...own }
+              : { kp_id: entry.kp_id ?? "" },
     );
   return (
     <li className={done ? "plan-row done" : "plan-row"}>

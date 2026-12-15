@@ -661,14 +661,38 @@ FINISH = js({"reply": "好，今天就到这里。", "next_action": "end_session
 
 async def test_two_good_sessions_in_a_row_move_the_tier_up_one(container, children):
     elder, _ = children
-    for _ in range(2):
+    sessions = [
         # 教练说换一题后，下一题照常要出题、验题，再打招呼。
-        rig = Rig(
-            container,
+        (
             [DRAFT, VERIFY, HELLO, CORRECT, NEXT, DRAFT, VERIFY, HELLO, CORRECT, FINISH, SUMMARY],
-        )
+            False,
+        ),
+        # 第二次从第 4 档起步：较难的题独立做对了，教练想换题被留住，孩子回顾一句才换
+        # （见 test_a_clean_win_on_a_hard_item_is_held_for_a_look_back）。
+        (
+            [
+                DRAFT,
+                VERIFY,
+                HELLO,
+                CORRECT,
+                NEXT,
+                NEXT,
+                DRAFT,
+                VERIFY,
+                HELLO,
+                CORRECT,
+                FINISH,
+                SUMMARY,
+            ],
+            True,
+        ),
+    ]
+    for script, look_back in sessions:
+        rig = Rig(container, script)
         practice_id = await rig.engine.start(student_id=elder, kp_id="M6-01")
         await rig.engine.submit(practice_id, text="3×4=12")
+        if look_back:
+            await rig.engine.say(practice_id, "看到 3×4 就先算乘法")
         await rig.engine.submit(practice_id, text="3×4=12")
         # 第二题做对后教练说今天就到这里：会话自己收尾。
         assert rig.engine.view(practice_id)["session"]["status"] == "ended"
@@ -1087,6 +1111,7 @@ async def test_a_strong_student_reaches_the_top_of_the_topic_in_two_sessions(con
     FINISH = js({"reply": "好，今天就到这里。", "next_action": "end_session"})
 
     # 第一次会话：三题全部独立做对，一题一个台阶，第 3、4、5 档。
+    # 第 4 档以上独立做对了，教练想换题会被留住：孩子回顾一句（看到什么想到这么做），才换下一题。
     rig = Rig(
         container,
         [
@@ -1100,6 +1125,7 @@ async def test_a_strong_student_reaches_the_top_of_the_topic_in_two_sessions(con
             HELLO,
             CORRECT,
             NEXT_SAME,
+            NEXT_SAME,
             DRAFT,
             VERIFY,
             HELLO,
@@ -1109,8 +1135,10 @@ async def test_a_strong_student_reaches_the_top_of_the_topic_in_two_sessions(con
         ],
     )
     practice_id = await rig.engine.start(student_id=elder, kp_id="M6-01")
-    for _ in range(2):
-        await rig.engine.submit(practice_id, text="3×4=12")
+    await rig.engine.submit(practice_id, text="3×4=12")
+    await rig.engine.submit(practice_id, text="3×4=12")
+    assert rig.engine.view(practice_id)["item"]["tier"] == 4
+    await rig.engine.say(practice_id, "看到 3x 和 1 就想先移项")
     assert rig.engine.view(practice_id)["item"]["tier"] == 5
     await rig.engine.submit(practice_id, text="3×4=12")
     view = rig.engine.view(practice_id)
@@ -1134,6 +1162,7 @@ async def test_a_strong_student_reaches_the_top_of_the_topic_in_two_sessions(con
             HELLO,
             CORRECT,
             NEXT_SAME,
+            NEXT_SAME,
             DRAFT,
             VERIFY,
             HELLO,
@@ -1145,6 +1174,7 @@ async def test_a_strong_student_reaches_the_top_of_the_topic_in_two_sessions(con
     practice_id = await rig.engine.start(student_id=elder, kp_id="M6-01")
     assert rig.engine.view(practice_id)["item"]["tier"] == 5
     await rig.engine.submit(practice_id, text="3×4=12")
+    await rig.engine.say(practice_id, "和上一题一样，先移项")
     assert rig.engine.view(practice_id)["item"]["tier"] == 6
     await rig.engine.submit(practice_id, text="3×4=12")
     with container.db.session() as db:

@@ -27,6 +27,14 @@ error_types:
   - { id: expression, name: 表述不规范, description: 知道意思，但要点不全、没有写出依据、术语用得不准 }
   - { id: strategy, name: 思路不会, description: 不知道从哪里下手，没有思路 }
   - { id: other, name: 其他, description: 以上都不是 }
+# 错因里算“手误一类的”：算错（遗传比例、概率）。这样的错题只排两轮轻量复核，别的排五轮。
+slip_types: [operation]
+# 思想方法的目录：跨章节的“怎么想”。出题员给每道题挑一两种，学生模型按它另记一笔（思想方法练得怎么样）。
+methods:
+  - { id: experiment, name: 实验探究, note: "提出假设、控制变量、设对照、分析误差", words: [实验, 探究, 变量, 对照, 假设, 误差, 设计] }
+  - { id: model, name: 模型建构, note: "用结构模型、示意图、数学模型说清机理", words: [模型, 结构, 示意, 建构, 模式, 流程] }
+  - { id: reasoning, name: 归纳演绎, note: "从现象归纳规律，用规律演绎推断（遗传推理）", words: [归纳, 演绎, 推理, 遗传, 概率, 规律, 判断, 推断] }
+
 grading:
   method: handwritten_steps     # 拍手写作答，逐步批改
 interaction: [handwritten_photo]

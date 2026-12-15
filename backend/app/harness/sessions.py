@@ -30,6 +30,7 @@ from app.db.models import (
     ItemSource,
     ItemStatus,
     Mistake,
+    Paper,
     PaperItem,
     PaperStatus,
     PipelineRun,
@@ -43,6 +44,7 @@ from app.db.models import (
     Student,
     TierChange,
     TurnKind,
+    Worksheet,
 )
 from app.figures.markers import item_marker, marker, strip
 from app.grades import grade_label
@@ -116,6 +118,7 @@ STAGE_WORDS = {
     "read": "读卷面",
     "prepare": "备题",
     "confirm": "等你核对",
+    "grade": "批改",
     "store": "入库",
     "diagnose": "写报告",
 }
@@ -150,6 +153,22 @@ NO_HINTS_IN_REVIEW = "讲评里不用点提示：哪里没听懂，直接跟教�
 NO_VARIANT = "这道题没有排着的复习，做不了变式题"
 NOT_ON_PAPER = "现在不是在讲卷子上的题"
 NOT_HELPED = "这道题现在做不了类似的题：还没问完，或者你自己做出来了"
+# 混合盲测：一章里（或者几章里）练稳了的几个知识点混在一起，不亮考点，一道一道做，
+# 考的是“看着条件，认得出该用学过的哪一样”。见 student_model.mix_groups、Engine.begin(mix=True)。
+MIX_TITLE = "混合盲测"
+NO_MIX = "现在还没有能合起来盲测的知识点：先在一章里把两个以上练稳"
+MIX_OPEN_NOTE = (
+    "下面 {count} 道题考的都是学过的东西，可我不说是哪一节。先看条件，想想该用学过的哪一样。"
+)
+MIX_NEXT_NOTE = "下一道，还是自己看条件。"
+MIX_DONE_NOTE = "这次盲测做完了。"
+# 热身题（题上的角色见 coach.WARM_ROLE）：今天要练的知识点，它要先会的里面有隔太久没练的，
+# 先各做一道。见 student_model.stale_prerequisites。
+WARM_OPEN_NOTE = "先热一下身：「{name}」有 {days} 天没练了，先做一道，再练今天的。"
+WARM_NEXT_NOTE = "热身好了，练今天的：「{name}」。"
+# 最近受挫了（见 student_model.struggle）：下一题退一档给道顺手的；做对了也先不升。
+STRUGGLE_EASIER = "最近连着几道没做出来，先给一道顺手的"
+STRUGGLE_STAY = "最近连着几道没做出来，做对了也先不升，稳一稳"
 
 # 确认卡对应的流水线步骤名。两种确认在各自的流水线里都叫 confirm。
 CONFIRM_STEP = "confirm"
@@ -251,10 +270,13 @@ class Engine:
         exploring: bool = False,
         subject: str = "",
         kp_ids: list[str] | None = None,
+        mix: bool = False,
     ) -> int:
         """开一次练习，记下第一道题。题目本身还没准备好，见 prepare。
 
         kp_ids 是组合题：把这几个知识点（同一科，两到三个）串在一道题里出。只给一个的，当单独练它。
+        mix 是混合盲测：kp_ids 是合起来测的几个知识点（都练稳过的），不给就挑一组。
+        题卡上不写考哪个。
 
         带了照片（artifact_id）或者题目文字（text）就是解题辅导：孩子带了一道自己不会做的题来。
         review 是错题复习：到期的错题一道一道做变式题，没有到期的就开不了。
@@ -369,6 +391,26 @@ class Engine:
                     artifact.item_id = item.id
                 else:
                     item.stem = text
+            elif mix:
+                group = self._mix_group(db, student, subject, kp_ids or [])
+                practice = create_session(
+                    db,
+                    student_id=student_id,
+                    mode=coach_turns.MODE_MIX,
+                    title=MIX_TITLE,
+                    subject=subject,
+                    kp_ids=group,
+                )
+                self._mix_item(db, practice, group[0])
+                add_turn(
+                    db,
+                    practice,
+                    speaker=Speaker.SYSTEM,
+                    kind=TurnKind.NOTE,
+                    text=MIX_OPEN_NOTE.format(count=len(group)),
+                )
+                db.commit()
+                return practice.id
             else:
                 try:
                     kps = combos.check(db, kp_id, kp_ids or [])
@@ -396,12 +438,6 @@ class Engine:
                 kp_id = kps[0] if kps else ""
                 if not kp_id or kb.get_kp(db, kp_id) is None:
                     raise EngineError("先选一个知识点")
-                tier = student_model.tier_for(
-                    db,
-                    student_id=student_id,
-                    kp_id=kp_id,
-                    tier_cap=kb.tier_cap(db, kp_id, student.grade),
-                )
                 practice = create_session(
                     db,
                     student_id=student_id,
@@ -409,9 +445,30 @@ class Engine:
                     focus_kp_id=kp_id,
                     subject=subject,
                 )
-                self._blank_item(
-                    db, practice, source=str(ItemSource.COACH), kp_ids=[kp_id], tier=tier
+                # 隔太久的先退一档（今天要练的，和它要先会的）：练到过的东西人会忘，
+                # 下次从低一档热身，做对了自然会升回去。要先会的里面生疏了的，
+                # 开头先各做一道热身题，再出今天的。
+                stale = student_model.stale_prerequisites(db, student_id=student_id, kp_id=kp_id)
+                student_model.cool_down(
+                    db,
+                    student_id=student_id,
+                    kp_ids=[kp_id, *(row.kp_id for _, row in stale)],
+                    session_id=practice.id,
                 )
+                tier = self._main_tier(db, practice)
+                if self._warm_items(db, practice, stale, tier):
+                    name, row = stale[0]
+                    add_turn(
+                        db,
+                        practice,
+                        speaker=Speaker.SYSTEM,
+                        kind=TurnKind.NOTE,
+                        text=WARM_OPEN_NOTE.format(name=name, days=student_model.idle_days(row)),
+                    )
+                else:
+                    self._blank_item(
+                        db, practice, source=str(ItemSource.COACH), kp_ids=[kp_id], tier=tier
+                    )
             db.commit()
             return practice.id
 
@@ -428,14 +485,16 @@ class Engine:
         exploring: bool = False,
         subject: str = "",
         kp_ids: list[str] | None = None,
+        mix: bool = False,
     ) -> int:
         """开始练习并当场把第一道题准备好。拍了自己的题就给 artifact_id，打了题目就给 text；
-        组合几个知识点就给 kp_ids。"""
+        组合几个知识点就给 kp_ids；混合盲测给 mix 和 kp_ids。"""
         await self.close_open(student_id)
         practice_id = self.begin(
             student_id=student_id,
             kp_id=kp_id,
             kp_ids=kp_ids,
+            mix=mix,
             artifact_id=artifact_id,
             text=text,
             review=review,
@@ -521,8 +580,10 @@ class Engine:
         else:
             context = {"item_id": item.id}
             steps, body = pipelines.prepare_steps(practice), pipelines.prepare_coach_item
-            # 补漏诊断备的是“下一个知识点”的题，按知识点对号；练习备的是下一档的题，按档位对号。
-            kp_id = item.kp_ids[0] if practice.mode == MODE_DIAGNOSE and item.kp_ids else ""
+            # 补漏诊断、盲测备的是“下一个知识点”的题，按知识点对号；
+            # 练习备的是下一档的题，按档位对号。
+            keyed = practice.mode in (MODE_DIAGNOSE, coach_turns.MODE_MIX)
+            kp_id = item.kp_ids[0] if keyed and item.kp_ids else ""
             await self._stock_ready(practice.id, tier=item.tier, kp_id=kp_id)
         await self._pipeline(db, practice, steps, context, body)
 
@@ -580,7 +641,13 @@ class Engine:
         stock = self._stock.get(practice.id)
         if stock is not None and stock.task.done():
             self._stock.pop(practice.id)
-        modes = (str(ItemSource.COACH), str(ItemSource.REVIEW), MODE_DIAGNOSE, paper_review.MODE)
+        modes = (
+            str(ItemSource.COACH),
+            str(ItemSource.REVIEW),
+            MODE_DIAGNOSE,
+            coach_turns.MODE_MIX,
+            paper_review.MODE,
+        )
         if not self.stock_next or practice.mode not in modes:
             return
         if practice.status != SessionStatus.ACTIVE or self._busy(db, practice):
@@ -589,6 +656,23 @@ class Engine:
             return
         item = current_item(db, practice)
         if item is None or item.status not in (ItemStatus.READY, ItemStatus.GRADED):
+            return
+        if practice.mode == coach_turns.MODE_MIX:
+            # 盲测：备下一个知识点的那道，档位按他在那个知识点上的记录来。
+            left = self._mix_left(db, practice)
+            if not left:
+                return
+            kp_id = left[0]
+            tier = self._mix_tier(db, practice, kp_id)
+            if pipelines.unseen_question(db, practice, kp_ids=[kp_id], tier=tier) is not None:
+                return
+            task = self.launch(
+                pipelines.stock_question(self.runtime, practice.id, tier, kp_id=kp_id)
+            )
+            self._stock[practice.id] = _Stock(tier=tier, task=task, kp_id=kp_id)
+            return
+        if self._warm_left(db, practice):
+            # 热身题一道接一道，档位各按各的，不提前备。
             return
         if practice.mode == paper_review.MODE:
             # 讲评：趁教练和孩子聊这道题，把这道题的变式题先备好。他要试一遍时是现成的；
@@ -624,12 +708,16 @@ class Engine:
             self._stock[practice.id] = _Stock(tier=mistake.tier, task=task, review_id=review.id)
             return
         kps = focus_kps(practice)
-        helped = item.status == ItemStatus.GRADED
-        tier = (
-            item.tier
-            if helped
-            else student_model.step_up(item.tier, tier_cap=self._tier_cap(db, practice))
-        )
+        if item.role == coach_turns.WARM_ROLE:
+            # 最后一道热身题：备的是今天要练的那道，档位按他的记录来，不看热身题做得怎么样。
+            tier = self._main_tier(db, practice)
+        else:
+            helped = item.status == ItemStatus.GRADED
+            tier = (
+                item.tier
+                if helped
+                else student_model.step_up(item.tier, tier_cap=self._tier_cap(db, practice))
+            )
         if (
             pipelines.unseen_question(db, practice, kp_ids=kps, tier=tier, whole=len(kps) > 1)
             is not None
@@ -709,7 +797,11 @@ class Engine:
                     "subject": practice.subject,
                     "focus_kp_id": practice.focus_kp_id,
                     # 这次围着哪几个知识点转：单独练是一个，组合题是几个，别的练习是空的。
-                    "kp_ids": focus_kps(practice),
+                    # 盲测还没做完的不说：题卡上不亮考点，“接着练”的卡上也不亮。
+                    "kp_ids": []
+                    if practice.mode == coach_turns.MODE_MIX
+                    and practice.status != SessionStatus.ENDED
+                    else focus_kps(practice),
                     "title": practice.title,
                     "started_at": iso_z(practice.created_at),
                     "ended_at": iso_z(practice.ended_at) if practice.ended_at else None,
@@ -1440,9 +1532,13 @@ class Engine:
         return run
 
     async def _drive_paper(self, db: Session, paper, run: PipelineRun) -> None:
-        """跑录入流水线。中途出错就记下来，卷子留在录入中，界面上给出"继续"。"""
+        """跑录入流水线。中途出错就记下来，卷子留在录入中，界面上给出"继续"。
+
+        自己出的练习卷回填进来的，跑的是回填那一条（不用读卷面、不用核对）。
+        """
+        body = papers.fill_paper if run.kind == "fill_paper" else papers.intake_paper
         try:
-            await papers.intake_paper(self.runtime, db, paper, run)
+            await body(self.runtime, db, paper, run)
         except Exception as error:
             log.exception("卷子 %s 的录入流水线出错", paper.id)
             fail_run(db, run, f"{type(error).__name__}: {error}")
@@ -1543,6 +1639,9 @@ class Engine:
                     "score": paper.score,
                     "status": paper.status,
                     "note": paper.note,
+                    # 自己出的练习卷回填进来的：来源是哪张卷子、做了多久。
+                    "worksheet_id": paper.worksheet_id,
+                    "minutes_taken": paper.minutes_taken,
                     "created_at": iso_z(paper.created_at),
                     "confirmed_at": iso_z(paper.confirmed_at) if paper.confirmed_at else None,
                 },
@@ -1731,6 +1830,72 @@ class Engine:
                 paper.note = note.strip()[:500]
             db.commit()
 
+    def start_fill(self, worksheet_id: int, payload: dict) -> int:
+        """自己出的练习卷做完了：立一份卷子的档，回填的流水线在后台跑（见 papers.fill_paper）。"""
+        with self.runtime.db() as db:
+            sheet = db.get(Worksheet, worksheet_id)
+            if sheet is None:
+                raise EngineError("没有这张练习卷")
+            pending = sum(1 for row in papers.sheet_items(db, sheet.id) if row.status == "pending")
+            if pending:
+                raise EngineError(f"这张练习卷还有 {pending} 道题没出出来，先点“接着出”")
+            if not payload.get("items"):
+                raise EngineError("至少回填一道题的对错或得分")
+            # 一张练习卷只录一份卷子：手滑交了两遍，不能记成考了两回。
+            filled = db.scalars(select(Paper).where(Paper.worksheet_id == sheet.id)).first()
+            if filled is not None:
+                raise EngineError("这张练习卷已经回填过了，卷子在“试卷”里")
+            paper = papers.create_fill_paper(db, sheet=sheet, payload=payload)
+            db.commit()
+            return paper.id
+
+    async def fill_sheet(self, worksheet_id: int, payload: dict) -> None:
+        """跑回填的流水线（见 start_fill）：开一条流水线，批主观题、入库、写报告。"""
+        with self.runtime.db() as db:
+            paper = db.scalars(
+                select(Paper).where(Paper.worksheet_id == worksheet_id).order_by(Paper.id.desc())
+            ).first()
+            if paper is None:
+                raise EngineError("没有这份卷子")
+            paper_id = paper.id
+            run = papers.latest_run(db, paper)
+            if run is None:
+                run = start_run(
+                    db,
+                    kind="fill_paper",
+                    steps=papers.FILL_STEPS,
+                    student_id=paper.student_id,
+                    paper_id=paper.id,
+                    context={"fill": payload},
+                )
+            else:
+                set_run_status(db, run, RunStatus.RUNNING)
+                run.error = ""
+            db.commit()
+        async with self._paper_lock(paper_id):
+            with self.runtime.db() as db:
+                paper = papers.get_paper(db, paper_id)
+                run = papers.latest_run(db, paper)
+                await self._drive_paper(db, paper, run)
+
+    async def revise_paper_item(self, paper_id: int, item_id: int, text: str) -> dict:
+        """卷子上一道按采分点批过的主观题：学生改了第二稿，再批一遍
+        （升格，见 papers.revise_item）。"""
+        async with self._paper_lock(paper_id):
+            with self.runtime.db() as db:
+                paper = papers.get_paper(db, paper_id)
+                if paper is None:
+                    raise EngineError("没有这份卷子")
+                if paper.status != PaperStatus.READY:
+                    raise EngineError("卷子还没入库")
+                item = db.get(PaperItem, item_id)
+                if item is None or item.paper_id != paper.id:
+                    raise EngineError("这份卷子上没有这道题")
+                try:
+                    return await papers.revise_item(self.runtime, db, paper, item, text)
+                except ValueError as error:
+                    raise EngineError(str(error)) from error
+
     async def solve_paper_item(self, paper_id: int, item_id: int) -> dict:
         """让验题员解一份入库卷子上的一道题（老师判对、录卷时先没解的）。解不出来，原话告诉家长。"""
         async with self._paper_lock(paper_id):
@@ -1893,9 +2058,11 @@ class Engine:
             item_view = (
                 None
                 if item is None or item.status == ItemStatus.VOID
-                else _item_view(item, pack, db)
+                else _item_view(item, pack, db, practice)
             )
             confirmation_view = _confirmation_view(confirmation) if confirmation else None
+            # 盲测：没做完之前不说这一组考哪几个，一道一道交了才逐道说。
+            blind = practice.mode == coach_turns.MODE_MIX and practice.status != SessionStatus.ENDED
             session_view = {
                 "id": practice.id,
                 "student_id": practice.student_id,
@@ -1905,8 +2072,12 @@ class Engine:
                 "subject": practice.subject,
                 "focus_kp_id": practice.focus_kp_id,
                 # 这次围着哪几个知识点转：单独练是一个，组合题是几个，别的练习是空的。
-                "kp_ids": focus_kps(practice),
+                "kp_ids": [] if blind else focus_kps(practice),
                 "title": practice.title,
+                # 盲测：做到第几道，一共几道。
+                "mix": self._mix_progress(db, practice)
+                if practice.mode == coach_turns.MODE_MIX
+                else None,
                 # 错题复习：这是第几道，后面还有几道到期的。
                 "reviews": self._review_progress(db, practice) if review else None,
                 # 补漏诊断：做到第几个知识点，后面还有几个。
@@ -1977,7 +2148,7 @@ class Engine:
             else:
                 return None
             return planning.after(db, student, asked) or None
-        if ended and practice.mode == str(ItemSource.COACH):
+        if ended and practice.mode in (str(ItemSource.COACH), coach_turns.MODE_MIX):
             return planning.after(db, student, focus_kps(practice), again=False) or None
         return None
 
@@ -2049,6 +2220,7 @@ class Engine:
         tier: int,
         source: str = str(ItemSource.PHOTO),
         kp_ids: list[str] | None = None,
+        role: str = "",
     ) -> SessionItem:
         return add_item(
             db,
@@ -2057,6 +2229,7 @@ class Engine:
             kp_ids=kp_ids or [],
             tier=tier,
             status=ItemStatus.PREPARING,
+            role=role,
         )
 
     async def _apply(self, db: Session, practice: PracticeSession, turn: CoachTurn) -> None:
@@ -2208,16 +2381,31 @@ class Engine:
             self._review_item(db, practice, review)
             await self._prepare_current(db, practice)
             return
+        if practice.mode == coach_turns.MODE_MIX:
+            await self._next_mix(db, practice)
+            return
+        if item is not None and item.role == coach_turns.WARM_ROLE:
+            await self._next_warm(db, practice)
+            return
         kps = focus_kps(practice)
         cap = self._tier_cap(db, practice)
+        # 最近受挫了（连着没做出来、不吭声、题一出来就看解答，见 student_model.struggle）：没做出来
+        # 就先退一档给道顺手的，做对了也先不升。教练说了方向的照教练的。
+        stung = not direction and bool(
+            student_model.struggle(
+                db, student_id=practice.student_id, subject=practice.subject, kp_ids=kps
+            )
+        )
         if item is None:
             tier = student_model.start_tier(cap)
         elif direction:
             tier = student_model.next_tier(item.tier, direction, tier_cap=cap)
         elif _clean_win(item):
-            tier = student_model.step_up(item.tier, tier_cap=cap)
+            tier = item.tier if stung else student_model.step_up(item.tier, tier_cap=cap)
+            reason = reason or (STRUGGLE_STAY if stung else "")
         else:
-            tier = student_model.next_tier(item.tier, "", tier_cap=cap)
+            tier = student_model.next_tier(item.tier, "easier" if stung else "", tier_cap=cap)
+            reason = reason or (STRUGGLE_EASIER if stung and tier < item.tier else "")
         fresh = self._blank_item(db, practice, source=str(ItemSource.COACH), kp_ids=kps, tier=tier)
         self._log_tier(db, practice, item, tier, decided_by=decided_by, reason=reason)
         await self._stock_ready(practice.id, tier=tier)
@@ -2242,7 +2430,8 @@ class Engine:
         教练写的理由里有评判学生的词或者报了数字的，不照抄，换成“没有写理由”。
         组合题是围着几个知识点出的：这次调档对这几个都算，每个知识点记一行，理由里说明是组合题。
         """
-        if previous is None:
+        if previous is None or previous.role == coach_turns.WARM_ROLE:
+            # 热身题和今天要练的不是一个知识点，档位不连着。
             return
         moved = previous.tier != tier
         if not moved and decided_by != "coach":
@@ -2398,6 +2587,172 @@ class Engine:
                 if row.id not in used
             ),
             None,
+        )
+
+    def _mix_group(
+        self, db: Session, student: Student, subject: str, wanted: list[str]
+    ) -> list[str]:
+        """这次盲测测哪几个知识点：周计划上排的那一组（wanted）就用它；没排的挑一组练稳得最多的。
+
+        排的那一组这会儿有的生疏了，照排的来：都是他练过的，测一回不碍事。排的只有一个是这一科的，
+        就当没排。一组也没有就开不了。
+        """
+        groups = student_model.mix_groups(db, student_id=student.id, subject=subject)
+        picked = next(
+            (group["kp_ids"] for group in groups if set(group["kp_ids"]) == set(wanted)), None
+        )
+        if picked is not None:
+            return picked
+        known = [
+            kp_id
+            for kp_id in dict.fromkeys(wanted)
+            if (point := kb.get_kp(db, kp_id)) is not None and point.subject == subject
+        ]
+        if len(known) >= student_model.MIX_LEAST:
+            return known[: student_model.MIX_MOST]
+        if not groups:
+            raise EngineError(NO_MIX)
+        return list(groups[0]["kp_ids"])
+
+    def _mix_tier(self, db: Session, practice: PracticeSession, kp_id: str) -> int:
+        """盲测里一个知识点的题从第几档出：按他练到的档位。"""
+        student = db.get(Student, practice.student_id)
+        return student_model.tier_for(
+            db,
+            student_id=practice.student_id,
+            kp_id=kp_id,
+            tier_cap=kb.tier_cap(db, kp_id, student.grade),
+        )
+
+    def _mix_item(self, db: Session, practice: PracticeSession, kp_id: str) -> SessionItem:
+        """往这次盲测里加一道：考一个知识点，题卡上不写是哪个。题目还没出，见 prepare。"""
+        return self._blank_item(
+            db,
+            practice,
+            source=str(ItemSource.COACH),
+            kp_ids=[kp_id],
+            tier=self._mix_tier(db, practice, kp_id),
+        )
+
+    def _mix_left(self, db: Session, practice: PracticeSession) -> list[str]:
+        """这次盲测还没出过题的知识点，按排定的次序。出坏了作废的那道不算出过。"""
+        done = {
+            row.kp_ids[0]
+            for row in items_of(db, practice)
+            if row.status != ItemStatus.VOID and row.kp_ids
+        }
+        return [kp_id for kp_id in practice.kp_ids if kp_id not in done]
+
+    def _mix_progress(self, db: Session, practice: PracticeSession) -> dict:
+        """这次盲测做到第几道，一共几道。"""
+        total = len(practice.kp_ids)
+        return {"index": total - len(self._mix_left(db, practice)), "total": total}
+
+    async def _next_mix(self, db: Session, practice: PracticeSession) -> None:
+        """盲测换下一道：下一个知识点，档位按他在那个知识点上的记录来。每个都出过了，收工。"""
+        left = self._mix_left(db, practice)
+        if not left:
+            add_turn(
+                db,
+                practice,
+                speaker=Speaker.SYSTEM,
+                kind=TurnKind.NOTE,
+                text=MIX_DONE_NOTE,
+            )
+            await self._wrap_up(db, practice, "mix_done")
+            return
+        add_turn(db, practice, speaker=Speaker.SYSTEM, kind=TurnKind.NOTE, text=MIX_NEXT_NOTE)
+        self._mix_item(db, practice, left[0])
+        await self._prepare_current(db, practice)
+
+    def _main_tier(self, db: Session, practice: PracticeSession) -> int:
+        """今天要练的那个知识点从第几档出（退过档的按退过的算，见 student_model.cool_down）。"""
+        student = db.get(Student, practice.student_id)
+        kp_id = practice.focus_kp_id
+        return student_model.tier_for(
+            db,
+            student_id=practice.student_id,
+            kp_id=kp_id,
+            tier_cap=kb.tier_cap(db, kp_id, student.grade),
+        )
+
+    def _warm_items(
+        self,
+        db: Session,
+        practice: PracticeSession,
+        stale: list[tuple[str, object]],
+        main_tier: int,
+    ) -> list[SessionItem]:
+        """开头先出的热身题：生疏了的先修各一道，档位不高于今天要练的。"""
+        made = []
+        for _, row in stale:
+            made.append(
+                self._blank_item(
+                    db,
+                    practice,
+                    source=str(ItemSource.COACH),
+                    kp_ids=[row.kp_id],
+                    tier=max(1, min(row.tier, main_tier)),
+                    role=coach_turns.WARM_ROLE,
+                )
+            )
+        return made
+
+    def _warm_left(self, db: Session, practice: PracticeSession) -> list[tuple[str, object]]:
+        """还要热身、可还没做过的先修知识点，按排定的次序。做完的（批改过、跳过的）不算。"""
+        done = {
+            row.kp_ids[0]
+            for row in items_of(db, practice)
+            if row.role == coach_turns.WARM_ROLE
+            and row.status in (ItemStatus.GRADED, ItemStatus.SKIPPED)
+            and row.kp_ids
+        }
+        if not practice.focus_kp_id:
+            return []
+        stale = student_model.stale_prerequisites(
+            db, student_id=practice.student_id, kp_id=practice.focus_kp_id
+        )
+        return [(name, row) for name, row in stale if row.kp_id not in done]
+
+    async def _next_warm(self, db: Session, practice: PracticeSession) -> None:
+        """热身题做完：还有要热身的接着热身；都热过了，出今天要练的那道（档位按他的记录来，
+        热身题做得怎么样不算在它头上）。"""
+        left = self._warm_left(db, practice)
+        if left:
+            tier = self._main_tier(db, practice)
+            _, row = left[0]
+            self._blank_item(
+                db,
+                practice,
+                source=str(ItemSource.COACH),
+                kp_ids=[row.kp_id],
+                tier=max(1, min(row.tier, tier)),
+                role=coach_turns.WARM_ROLE,
+            )
+            await self._prepare_current(db, practice)
+            return
+        add_turn(
+            db,
+            practice,
+            speaker=Speaker.SYSTEM,
+            kind=TurnKind.NOTE,
+            text=WARM_NEXT_NOTE.format(name=kb.kp_name(db, practice.focus_kp_id)),
+        )
+        tier = self._main_tier(db, practice)
+        fresh = self._blank_item(
+            db,
+            practice,
+            source=str(ItemSource.COACH),
+            kp_ids=[practice.focus_kp_id],
+            tier=tier,
+        )
+        await self._stock_ready(practice.id, tier=tier)
+        await self._pipeline(
+            db,
+            practice,
+            pipelines.PREPARE_STEPS,
+            {"item_id": fresh.id},
+            pipelines.prepare_coach_item,
         )
 
     def _tier_cap(self, db: Session, practice: PracticeSession) -> int:
@@ -2770,8 +3125,19 @@ def _tab_view(
     }
 
 
-def _item_view(item: SessionItem, pack, db: Session) -> dict:
-    """题目卡。没点"看解答"就不带参考解答和最终答案，最后一步的批语也不给。"""
+def _item_view(
+    item: SessionItem, pack, db: Session, practice: PracticeSession | None = None
+) -> dict:
+    """题目卡。没点"看解答"就不带参考解答和最终答案，最后一步的批语也不给。
+
+    盲测里没交之前：这道考的是哪个知识点也不给。
+    """
+    blind = (
+        practice is not None
+        and practice.mode == coach_turns.MODE_MIX
+        and practice.status != SessionStatus.ENDED
+        and item.attempts == 0
+    )
     grading = None
     if item.grading:
         result = GradingResult(**item.grading["result"])
@@ -2814,8 +3180,11 @@ def _item_view(item: SessionItem, pack, db: Session) -> dict:
         "status": item.status,
         "source": item.source,
         "tier": item.tier,
-        "kp_ids": list(item.kp_ids),
-        "kp_names": [kb.kp_name(db, kp_id) for kp_id in item.kp_ids],
+        # 盲测里没交之前不说考哪个；交了才说。热身题标出来，页面上好说这不是今天的主菜。
+        "kp_ids": [] if blind else list(item.kp_ids),
+        "kp_names": [] if blind else [kb.kp_name(db, kp_id) for kp_id in item.kp_ids],
+        "blind": blind,
+        "warm": item.role == coach_turns.WARM_ROLE,
         "stem": stem,
         "figure_note": item.figure_note,
         "attempts": item.attempts,

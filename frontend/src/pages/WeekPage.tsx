@@ -8,6 +8,12 @@ import type { WeekChange, WeekDay, WeekPlan, WeekSession } from "../types";
 const KIND_CLASS: Record<string, string> = {
   review: "badge primary",
   diagnose: "badge warn",
+  mix: "badge ok",
+};
+
+const VACATION_WORDS: Record<string, string> = {
+  winter: "寒假",
+  summer: "暑假",
 };
 
 export default function WeekPage() {
@@ -166,12 +172,14 @@ export default function WeekPage() {
             {span(shown.week_start, shown.week_end)} ·{" "}
             <span className="badge primary">{shown.status_word}</span> · 一共{" "}
             {shown.minutes} 分钟，每天按 {shown.days[0].limit} 分钟排
+            {shown.vacation &&
+              `（${VACATION_WORDS[shown.vacation] ?? "假期"}：一天可以排两项）`}
           </p>
-
           <section className="card">
             <h2>这一周的目标</h2>
             <p>{shown.goal}</p>
           </section>
+
           {finished && !shown.report && (
             <p className="banner info">
               {shown.status === "closed"
@@ -280,7 +288,9 @@ export default function WeekPage() {
                 </form>
               ) : (
                 <p className="muted small">
-                  家长定了计划。要改，请家长点“重新商量”。
+                  {shown.confirmed_by === "student"
+                    ? "这一周定下来了。想改，点下面的“重新商量”。"
+                    : "家长定了计划。要改，请家长点“重新商量”。"}
                 </p>
               )}
             </section>
@@ -292,7 +302,11 @@ export default function WeekPage() {
             </summary>
             {shown.status === "confirmed" && (
               <p>
-                已经定了。{shown.parent_note && `备注：${shown.parent_note}`}
+                已经定了。
+                {shown.confirmed_by === "student"
+                  ? "这一周是孩子自己定的。"
+                  : ""}
+                {shown.parent_note && `备注：${shown.parent_note}`}
                 {!finished && (
                   <button
                     type="button"
@@ -386,6 +400,29 @@ export default function WeekPage() {
                 >
                   就这样定了
                 </button>
+                {/* 初中起孩子自己也能定：自主学习者阶梯的一步，家长的不替他点。 */}
+                {shown.can_confirm_self && (
+                  <>
+                    <span className="muted small">或者让孩子自己来：</span>
+                    <button
+                      type="button"
+                      className="button"
+                      disabled={busy}
+                      onClick={() =>
+                        void run(() =>
+                          api.weeks.confirm(
+                            shown.id,
+                            current.id,
+                            note.trim(),
+                            "student",
+                          ),
+                        )
+                      }
+                    >
+                      我自己定了这一周
+                    </button>
+                  </>
+                )}
               </div>
             )}
           </details>
@@ -435,7 +472,7 @@ function DayCard({
         <ul className="week-items">
           {info.sessions.map((session) => (
             <li
-              key={`${session.kind}-${session.subject ?? ""}-${session.kp_id}`}
+              key={`${session.day}-${session.kind}-${session.subject ?? ""}-${session.kp_id}`}
               className="week-item"
             >
               <div>

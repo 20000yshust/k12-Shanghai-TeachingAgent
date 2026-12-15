@@ -29,7 +29,7 @@ def _row(db: Session, row_id: int, student_id: int) -> WeeklyPlan:
 
 
 @router.get("")
-def read(
+async def read(
     request: Request,
     db: Session = Depends(get_db),
     student_id: int = Query(gt=0),
@@ -94,11 +94,17 @@ def confirm(
     student_id: int = Query(gt=0),
     payload: WeekConfirmIn | None = None,
 ) -> dict:
-    """家长定了这一周的计划。从这天起，每日计划照它排。可以带一句话说明。"""
+    """定了这一周的计划。从这天起，每日计划照它排。家长定，或者初中起学生自己定
+    （payload.by）。可以带一句话说明。"""
     student = _student(db, student_id)
     row = _row(db, row_id, student_id)
     try:
-        weekly.confirm(db, row, note=payload.note if payload else "")
+        weekly.confirm(
+            db,
+            row,
+            note=payload.note if payload else "",
+            by=payload.by if payload else "parent",
+        )
     except weekly.WeekError as error:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
     return planning.week_view(db, student, row)

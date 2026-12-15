@@ -111,7 +111,8 @@ def mistake_due(container, student_id: int, number: int = 1, **fields) -> int:
         "stem": ORIGINAL,
         "kp_ids": [KP],
         "tier": 3,
-        "error_type": "operation",
+        # 概念不清：没学会一类的，走五轮复习（运算失误是手误一类的，只排两轮，见下面的那一段）。
+        "error_type": "concept",
         "first_error_step": 2,
         "student_answer": "x=5",
         "solution_steps": SOLUTION,
@@ -153,9 +154,10 @@ async def test_a_review_session_gives_the_child_a_variant_of_the_mistake(contain
     assert view["session"]["reviews"] == {"index": 1, "left": 0}
     item = view["item"]
     assert item["status"] == "ready" and item["source"] == "review"
+    # 这道错因是概念不清（没学会一类的）：第一轮的变式先退一档拆解（见 mistakes.tier_of）。
     assert (item["stem"], item["tier"], item["kp_names"]) == (
         "解方程 $5x-2=8$",
-        3,
+        2,
         ["一元一次方程"],
     )
     assert item["review"] == {
@@ -179,7 +181,7 @@ async def test_a_review_session_gives_the_child_a_variant_of_the_mistake(contain
     # 教练知道这是复习：看得到原题和当时的错因，开场白按复习来说。
     coach = text_of(rig.seen[2][-1])
     assert "## 这是一道错题复习" in coach and ORIGINAL in coach
-    assert "当时的错因：运算失误，第 2 步出错。" in coach and "他当时的作答：x=5" in coach
+    assert "当时的错因：概念不清，第 2 步出错。" in coach and "他当时的作答：x=5" in coach
     assert "这是一次错题复习的第一次说话" in coach
     assert rig.roles() == ["出题员", "验题员", "教练"]
     with container.db.session() as db:
@@ -497,11 +499,11 @@ def test_a_relapse_is_remembered_and_mastery_puts_the_old_notes_away(container, 
             origin="卷子《期中卷》第 5 题",
             stem="解方程 $3x+1=7$",
             kp_ids=[KP],
-            error_type="operation",
+            error_type="concept",
         )
         mistake_id = mistake.id
         name = kb.kp_name(db, KP)
-        why = load_subject_pack("math").error_type_name("operation")
+        why = load_subject_pack("math").error_type_name("concept")
         # 第二次复习（隔三天）没过。
         second = db.scalar(
             select(Review).where(Review.mistake_id == mistake_id, Review.sequence == 2)
@@ -753,7 +755,7 @@ def record(app: App, student_id: int, number: int = 1, *, ago: int = 1) -> int:
             stem="解方程 $3x+1=7$",
             kp_ids=[REAL_KP],
             tier=3,
-            error_type="operation",
+            error_type="concept",
             first_error_step=2,
             student_answer="x=5",
             solution_steps=SOLUTION,
@@ -795,7 +797,7 @@ def test_the_mistake_book_shows_each_review_and_lets_the_parent_retire_and_resto
     assert (row["kp_names"], row["tier_name"], row["error_name"]) == (
         ["一元一次方程及其解法"],
         "综合应用",
-        "运算失误",
+        "概念不清",
     )
     assert (row["student_answer"], row["first_error_step"]) == ("x=5", 2)
     assert (row["solution_steps"], row["final_answer"]) == (SOLUTION, "$x=2$")
@@ -862,3 +864,79 @@ def test_todays_suggestions_come_over_http(app: App):
     assert plan["entries"][0]["kind"] == "review" and plan["entries"][0]["count"] == 1
     assert "学校讲到哪了" in plan["note"] and plan["needs_progress"] is True
     assert app.client.get("/api/students/9999/today").status_code == 404
+
+
+# ---------- 按错因分流：手误的轻量复核，没学会的专项拆解 ----------
+
+
+def test_a_slip_gets_two_light_reviews_and_a_real_gap_gets_five(container, children):
+    elder, _ = children
+    with container.db.session() as db:
+        slip = mistakes.add(
+            db,
+            student_id=elder,
+            source="session_item",
+            source_id=1,
+            origin="练习第 1 题",
+            stem=ORIGINAL,
+            kp_ids=[KP],
+            error_type="operation",
+            tier=3,
+        )
+        gap = mistakes.add(
+            db,
+            student_id=elder,
+            source="session_item",
+            source_id=2,
+            origin="练习第 2 题",
+            stem=ORIGINAL,
+            kp_ids=[KP],
+            error_type="concept",
+            tier=3,
+        )
+        # 没写错因的按没学会算：宁可多排几轮。
+        blank = mistakes.add(
+            db,
+            student_id=elder,
+            source="session_item",
+            source_id=3,
+            origin="练习第 3 题",
+            stem=ORIGINAL,
+            kp_ids=[KP],
+            tier=3,
+        )
+        assert (slip.lane, gap.lane, blank.lane) == ("slip", "gap", "gap")
+        assert [row.due_day for row in mistakes.pending_of(db, slip.id)] == [
+            in_days(1),
+            in_days(10),
+        ]
+        assert [row.interval_days for row in mistakes.pending_of(db, gap.id)] == [1, 3, 7, 15, 30]
+        # 没学会一类的第一轮先退一档拆解，后面回到原来的档位；手误的照原档位，要验的是细心。
+        assert (mistakes.tier_of(slip, 1), mistakes.tier_of(gap, 1), mistakes.tier_of(gap, 2)) == (
+            3,
+            2,
+            3,
+        )
+        assert mistakes.entry(db, slip, load_subject_pack("math"))["lane_word"] == "轻量复核"
+        assert mistakes.entry(db, gap, load_subject_pack("math"))["lane_word"] == "专项拆解"
+    # 历史课没有“手误”一类的错因：同一句话在历史里也算没学会。
+    assert mistakes.lane_of("operation", "history") == "gap"
+
+
+async def test_a_gap_is_restructured_one_tier_down_and_a_slip_just_changes_the_numbers(
+    container, children
+):
+    elder, younger = children
+    mistake_due(container, elder, error_type="concept")
+    mistake_due(container, younger, error_type="operation")  # 运算失误：手误
+    rig = Rig(container, [VARIANT, verify(), HELLO])
+    session_id = await rig.engine.start(student_id=elder, review=True)
+    assert rig.engine.view(session_id)["item"]["tier"] == 2  # 先退一档
+    setter = text_of(rig.seen[0][-1])
+    assert "换一个情境外壳" in setter and "只换数字、只换名字不算换外壳" in setter
+
+    rig = Rig(container, [VARIANT, verify(), HELLO])
+    session_id = await rig.engine.start(student_id=younger, review=True)
+    assert rig.engine.view(session_id)["item"]["tier"] == 3
+    setter = text_of(rig.seen[0][-1])
+    assert "换个数值或者换个说法" in setter and "换一个情境外壳" not in setter

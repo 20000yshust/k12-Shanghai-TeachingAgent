@@ -240,6 +240,32 @@ def _v18_add_item_figures(engine: Engine) -> None:
             connection.execute(text("ALTER TABLE session_items ADD COLUMN figures JSON"))
 
 
+def _v19_add_weights_and_lanes(engine: Engine) -> None:
+    """v19：拔高这一轮加的列。
+
+    - 学生档案多了一栏“主攻学科的份数”；
+    - 会话里的题多了一栏“热身题”，题库里的题多了一栏“思想方法”；
+    - 错题多了一栏“走哪条复习路线”；
+    - 卷子多了两栏：自己出的卷子回填进来的记来源、记用时；
+    - 周计划多了一栏“谁定的”。
+    缺了才补，重复跑不会加两遍。
+    """
+    inspector = inspect(engine)
+    for table, column, definition in (
+        ("students", "subject_weights", "JSON NOT NULL DEFAULT '{}'"),
+        ("session_items", "role", "VARCHAR NOT NULL DEFAULT ''"),
+        ("questions", "methods", "JSON NOT NULL DEFAULT '[]'"),
+        ("mistakes", "lane", "VARCHAR NOT NULL DEFAULT ''"),
+        ("papers", "worksheet_id", "INTEGER REFERENCES worksheets(id)"),
+        ("papers", "minutes_taken", "INTEGER"),
+        ("weekly_plans", "confirmed_by", "VARCHAR NOT NULL DEFAULT ''"),
+    ):
+        if column in {item["name"] for item in inspector.get_columns(table)}:
+            continue
+        with engine.begin() as connection:
+            connection.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {definition}"))
+
+
 UPGRADES: dict[int, Callable[[Engine], None]] = {
     2: _v2_add_reasoning_tokens,
     3: _v3_add_key_idea,
@@ -258,9 +284,10 @@ UPGRADES: dict[int, Callable[[Engine], None]] = {
     16: _v16_add_active_time,
     17: _v17_add_memory_life,
     18: _v18_add_item_figures,
+    19: _v19_add_weights_and_lanes,
 }
 
-LATEST_VERSION = 18
+LATEST_VERSION = 19
 
 
 def _read_version(engine: Engine) -> int:

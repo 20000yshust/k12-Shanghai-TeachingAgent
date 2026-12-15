@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.container import get_db
+from app.container import get_container, get_db
 from app.db.models import MemoryItem, Mistake, Student, StudentKpState
-from app.harness import memory, mistakes, reports, student_model
+from app.harness import memory, mistakes, monthly, reports, student_model
 from app.harness import subjects as subject_book
 from app.kb import store as kb
 from app.packs import load_subject_pack
@@ -227,13 +227,23 @@ reports_router = APIRouter(prefix="/api/reports", tags=["reports"])
 
 
 @reports_router.get("")
-def list_them(db: Session = Depends(get_db), student_id: int = Query(gt=0)) -> list[dict]:
-    """一个孩子的报告，新的在前。列表里只带概要。"""
+async def list_them(
+    request: Request, db: Session = Depends(get_db), student_id: int = Query(gt=0)
+) -> list[dict]:
+    """一个孩子的报告，新的在前。列表里只带概要。
+
+    刚过完的月、信还没写的，放后台去写；刷新一下就看得到（见 monthly.close_month）。
+    """
     rows = []
     for report in reports.reports_of(db, student_id):
         view = reports.view(db, report, full=False)
         view["created_at"] = iso_z(report.created_at)
         rows.append(view)
+    pending = monthly.pending_months(db, student_id)
+    if pending:
+        engine = get_container(request).get_engine()
+        for owner, start in pending:
+            engine.launch(monthly.close_month(engine.runtime, owner, start))
     return rows
 
 

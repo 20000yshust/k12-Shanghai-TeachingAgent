@@ -25,7 +25,7 @@ from app.harness import papers
 from app.harness.sessions import EngineError
 from app.harness.store import add_artifact
 from app.routers.practice import perform
-from app.schemas import PaperCreateIn, PaperUpdateIn, SolutionIn
+from app.schemas import PaperCreateIn, PaperUpdateIn, ReviseIn, SolutionIn
 from app.uploads import UploadError, is_pdf, save, save_pages
 
 # ---------- 卷子 ----------
@@ -132,6 +132,16 @@ async def solve_item(paper_id: int, item_id: int, request: Request) -> dict:
     engine = _engine(get_container(request))
     try:
         return await engine.solve_paper_item(paper_id, item_id)
+    except EngineError as error:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
+
+
+@papers_router.post("/{paper_id}/items/{item_id}/revise")
+async def revise(paper_id: int, item_id: int, payload: ReviseIn, request: Request) -> dict:
+    """按采分点批过的主观题，学生改了第二稿：再批一遍，两稿都留着（升格）。"""
+    engine = _engine(get_container(request))
+    try:
+        return await engine.revise_paper_item(paper_id, item_id, payload.text)
     except EngineError as error:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
 

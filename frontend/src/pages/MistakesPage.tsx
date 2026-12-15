@@ -23,7 +23,7 @@ const EMPTY: MistakeBook = {
 const EMPTY_WORDS: Record<MistakeStatus, string> = {
   open: "错题本还是空的。练习里没做出来的题、卷子上做错的题，会自己收进来。",
   mastered:
-    "还没有连过五次的错题。每道错题按 1、3、7、15、30 天各重做一次，五次都过关就在这里。",
+    "还没有过关收起来的错题。手误一类的换个数再做两回、没学会一类的五次都过关，就收在这里。",
   retired: "没有收起的错题。",
 };
 
@@ -126,8 +126,11 @@ export default function MistakesPage() {
         {name}的错题本 <span className="badge">{subjectName(subject)}</span>
       </h1>
       <p className="muted">
-        做错的题按 1、3、7、15、30
-        天各重做一次变式题。一次做对才算过关；没过关的从第一天再来一轮。错题本是按科分开的，要看别的科，在左侧栏
+        做错的题过几天换个样子再考一次，走哪条路看错因：手误一类的（轻量复核）同一档换个数，第
+        1、10
+        天各做一回；没学会一类的（专项拆解）头一回先降一档、把题拆开一点，第
+        1、3、7、15、30
+        天各做一回，后面换成结构不一样的题。一次做对才算过关；没过关的从第一天再来一轮。错题本是按科分开的，要看别的科，在左侧栏
         “练哪一科”里换一科。
       </p>
       {error && (
@@ -245,6 +248,19 @@ function MistakeCard({
           {entry.error_name && (
             <span className="chip static">{entry.error_name}</span>
           )}
+          {/* 按错因分两条路：手误一类的只是轻量复核，没学会一类的专项拆解（见 Schedule）。 */}
+          {entry.lane_word && (
+            <span
+              className="chip static"
+              title={
+                entry.lane === "slip"
+                  ? "看样子是手误：同一档换个数再做两回就行"
+                  : "看样子是没学会：先降一档拆开练，再换结构不一样的题做"
+              }
+            >
+              {entry.lane_word}
+            </span>
+          )}
         </div>
       </div>
 
@@ -351,6 +367,12 @@ function sourceLink(entry: MistakeEntry) {
   return null;
 }
 
+/** 这条路线一共几次：一次、两次……说给人听。 */
+function passedWord(count: number): string {
+  const words = ["一", "两", "三", "四", "五", "六", "七", "八", "九", "十"];
+  return `${words[count - 1] ?? count}次`;
+}
+
 function Schedule({ entry }: { entry: MistakeEntry }) {
   const open = entry.status === "open";
   return (
@@ -360,7 +382,9 @@ function Schedule({ entry }: { entry: MistakeEntry }) {
           {open &&
             entry.next &&
             `${dueWord(entry.next.due_day)}做第 ${entry.next.sequence} 次`}
-          {!open && entry.status === "mastered" && "五次都过了"}
+          {!open &&
+            entry.status === "mastered" &&
+            `${passedWord(entry.schedule.length)}都过了`}
           {entry.status === "retired" && "收起了，不再排复习"}
           {entry.cycle > 1 && ` · 这是第 ${entry.cycle} 轮`}
         </span>

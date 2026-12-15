@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Container, Sequence
+from collections.abc import Container, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -27,11 +27,14 @@ from app.agents.schemas import (
     FactVerdict,
     GradingResult,
     MemoryMerge,
+    MonthlyLetter,
     PaperPage,
     QuestionTag,
     Recommendation,
     RecommendedItem,
     ReviewOrder,
+    RubricGrade,
+    RubricPoint,
     SessionSummary,
     SummaryError,
     SummaryNote,
@@ -82,6 +85,10 @@ ASK_THOUGHT = "这道题你当时是怎么想的？说说你的思路，做到�
 WRONG_ANSWER = "刚才那段我讲得不对，先别记。这道题以核对过的参考解答为准，我把它贴出来。"
 # 讲评试卷时学生说懂了、想跳过，教练还想接着讲：照学生的来。
 SKIP_OK = "好，这一题过。"
+# 他自己做对了较难的一题：先回顾一步再换题（见 check_coach_turn 的 reflect）。教练急着换题，题留着。
+REFLECT_HOLD = "先别急着换题：回顾一下，刚才是哪个条件让你想到这样做的？"
+# 盲测：题卡上不写考哪个知识点，教练也不许说。说了就换成这句。
+BLIND_REPLY = "先自己做：看看条件，想想该用学过的哪一样。"
 
 NUMBER_CLAIM = re.compile(r"\d+\s*%|百分之|掌握度|正确率")
 
@@ -141,6 +148,8 @@ def check_coach_turn(
     stated_answer: str = "",
     recent: str = "",
     helping: bool = False,
+    reflect: str = "",
+    secrets: Sequence[str] = (),
 ) -> CoachVerdict:
     """教练的一轮提议。
 
@@ -157,6 +166,10 @@ def check_coach_turn(
     helping 是解题辅导（题是学生自己带来的）：学生刚说过的那一步，教练可以确认一句，不算漏答案。
     recent 是学生刚说的话：解题辅导里、学生给你看做到一半的过程时才给。
     给了，他写过的答案教练可以确认。
+
+    reflect 是做对了较难的一题之后的回顾：ask 是刚做对、还没回顾——教练急着换题的，题留着
+    （学生自己点“换一题”照样换，那是引擎的事）；wrap 是回顾过了，换下一题。
+    secrets 是这一轮教练不许说出口的名字（盲测里的知识点）：说了，那句不放出来。
     """
     changes: list[Change] = []
     turn = proposal
@@ -282,6 +295,26 @@ def check_coach_turn(
         )
         turn = turn.model_copy(update={"next_action": CoachAction.CONTINUE_PROBLEM, "target": ""})
 
+    if (
+        reflect == "ask"
+        and not (skip_allowed and student_skips)  # 他自己说要下一题：照他，不留
+        and (
+            turn.next_action is CoachAction.NEXT_PROBLEM
+            or (turn.next_action is CoachAction.CHANGE_DIFFICULTY and turn.target == "harder")
+        )
+    ):
+        # 做对了较难的一题，最涨能力的是回头看一眼；教练夸一句就换题（或者说“下一题更难”），
+        # 这一步就跳过去了。教练说要退一档的照它：那是它看着孩子累了，另有打算。
+        changes.append(
+            Change("reflect_hold", "学生独立做出了较难的一题，教练急着换题；题留着，先回顾一步")
+        )
+        turn = turn.model_copy(update={"next_action": CoachAction.CONTINUE_PROBLEM, "target": ""})
+
+    said_secret = next((name for name in secrets if name and name in turn.reply), "")
+    if said_secret:
+        changes.append(Change("blind_leak", f"盲测里教练说出了“{said_secret}”；那句话没放出来"))
+        turn = turn.model_copy(update={"reply": BLIND_REPLY, "hint_level": None})
+
     if not turn.reply.strip():
         changes.append(Change("empty_reply", "模型回了一句空话，换上固定的话"))
         turn = turn.model_copy(update={"reply": TRY_AGAIN[turn_index % len(TRY_AGAIN)]})
@@ -373,13 +406,38 @@ def check_review_order(
     return order, reasons, changes
 
 
-def check_grading(proposal: GradingResult, pack: SubjectPack) -> GradingVerdict:
+def check_grading(
+    proposal: GradingResult, pack: SubjectPack, *, kps: Sequence[str] = ()
+) -> GradingVerdict:
     """批改员的提议。步骤序号、全对的判定、第一个错步都由代码理顺。
 
+    kps 是这道题挂的几个知识点：批改员给每一步标的“用到哪一个”，只能从这里头选；
+    选了别的、或者这道题只挂一个知识点的，那一栏抹掉（综合题按错步归因要用它，
+    见 pipelines._attempts）。
     有看不清的字迹，或者一个步骤都没读出来，就不猜，转人工确认。
     """
     changes: list[Change] = []
     result = normalise_grading(proposal, pack)
+    if len(kps) > 1:
+        stray = [step.index for step in result.steps if step.kp_id and step.kp_id not in kps]
+        if stray:
+            changes.append(
+                Change(
+                    "step_kp", f"第 {'、'.join(map(str, stray))} 步标了这道题没挂的知识点，已去掉"
+                )
+            )
+            result = result.model_copy(
+                update={
+                    "steps": [
+                        step.model_copy(update={"kp_id": ""}) if step.index in stray else step
+                        for step in result.steps
+                    ]
+                }
+            )
+    elif any(step.kp_id for step in result.steps):
+        result = result.model_copy(
+            update={"steps": [step.model_copy(update={"kp_id": ""}) for step in result.steps]}
+        )
     # 全对的作答没有错因可言，模型随手填的不算越线。
     if result.error_type != proposal.error_type and not result.final_correct:
         changes.append(Change("error_type", "模型给的错因不在学科包的分类里，已归为其他"))
@@ -838,6 +896,91 @@ def check_consolidation(
     return proposal.model_copy(update={"conclusions": kept, "settled": gone, "note": note}), changes
 
 
+# 月报的信里，每一段最多几条、一条最多多长（见 check_letter）。
+LETTER_MOST = {"proud": 4, "grew": 5, "still": 4, "curious": 3, "next_month": 3}
+LETTER_WORDS = {
+    "proud": "最值得说的",
+    "grew": "长进的地方",
+    "still": "还没拿下的",
+    "curious": "问过的事",
+    "next_month": "下个月想试的",
+}
+LETTER_LINE = 90
+LETTER_SAYING = 160
+
+
+def _own_number(text: str, known: Sequence[str]) -> bool:
+    """这句话里的数字是不是它自己报的：知识点、问过的事原样去掉以后还剩数字，就是。"""
+    rest = text
+    for word in sorted(known, key=len, reverse=True):
+        if word:
+            rest = rest.replace(word, "")
+    return bool(re.search(r"\d", rest))
+
+
+def check_letter(
+    proposal: MonthlyLetter,
+    *,
+    names: Mapping[str, str],
+    wondered: Sequence[str] = (),
+) -> tuple[MonthlyLetter, list[Change]]:
+    """教练写的月报，一条一条地过。
+
+    空的不留，评判孩子的不留，报数字的不留（数字在信前面的账里，由系统数）。每一条都得对得回
+    账上的一件事：说得出账上哪个知识点、哪一次问过的事；对不上的不留，信里就不会出现账上没有
+    的东西。开头、结尾照同样的规矩，留不下来的交给程序补一句（见 monthly.close_month）。
+    """
+    ledger: list[str] = [name for name in names.values() if name]
+    ledger += wondered
+    # 问过的事，前一半、后一半对上了也算：教练多半会照着问法引，不一定一字不差。
+    ledger += [question[:8] for question in wondered if len(question) > 8]
+    ledger += [question[-8:] for question in wondered if len(question) > 8]
+    changes: list[Change] = []
+    fields: dict[str, list[str]] = {}
+
+    def taken(raw: str, where: str) -> str:
+        text, change = safe_sentence(raw, where)
+        if change is not None:
+            changes.append(change)
+            return ""
+        if len(text) > LETTER_LINE:
+            changes.append(Change("letter_long", f"{where}里有一条太长，截短了：{text}"))
+            text = text[:LETTER_LINE] + "…"
+        if _own_number(text, ledger):
+            changes.append(Change("letter_number", f"{where}里有一条报了数字，没有用：{text}"))
+            return ""
+        return text
+
+    for part, most in LETTER_MOST.items():
+        kept: list[str] = []
+        for raw in getattr(proposal, part):
+            text = taken(raw, LETTER_WORDS[part])
+            if not text or text in kept:
+                continue
+            if not any(word and word in text for word in ledger):
+                changes.append(
+                    Change(
+                        "letter_unfounded", f"{LETTER_WORDS[part]}里有一条对不上账，没有用：{text}"
+                    )
+                )
+                continue
+            if len(kept) < most:
+                kept.append(text)
+            else:
+                changes.append(
+                    Change(
+                        "letter_too_many", f"{LETTER_WORDS[part]}写多了，只留前 {most} 条：{text}"
+                    )
+                )
+        fields[part] = kept
+    sayings = {}
+    for part in ("opening", "closing"):
+        text = taken(getattr(proposal, part), "开头" if part == "opening" else "结尾")
+        sayings[part] = text[:LETTER_SAYING]
+    final = proposal.model_copy(update={**fields, **sayings})
+    return (final, []) if not changes else (final, changes)
+
+
 def valid_box(box: object) -> bool:
     """题目框是不是四个 0 到 1000 的整数，左上在右下之前。"""
     return (
@@ -1057,6 +1200,88 @@ def check_explore_note(proposal: ExploreNote) -> tuple[ExploreNote, list[Change]
 COACH_FALLBACK_REPLY = "我这边卡了一下。你先按自己的思路往下做一步，做完告诉我。"
 READ_FAILED = "模型没能读出这张图"
 GRADE_FAILED = "模型没能完成批改"
+RUBRIC_FAILED = "模型没能按采分点批出来"
+
+
+@dataclass(frozen=True)
+class RubricVerdict:
+    """采分点批改过关后的结果。"""
+
+    result: RubricGrade
+    changes: list[Change] = field(default_factory=list)
+
+
+def check_rubric(proposal: RubricGrade, full_score: float) -> RubricVerdict:
+    """按采分点批改的提议。
+
+    采分点的文字空的、重复的去掉。每条值几分是批改员分的，可加起来得是满分：没给、加起来不对的，
+    程序折算成满分。总分不采信它报的那个数，照拿到的采分点加出来——两条都对不上时记一笔。
+    """
+    changes: list[Change] = []
+    result = proposal
+    points = [point for point in result.points if point.point.strip()]
+    seen: set[str] = set()
+    kept = []
+    for point in points:
+        words = point.point.strip()
+        if words in seen:
+            continue
+        seen.add(words)
+        kept.append(point.model_copy(update={"point": words, "note": point.note.strip()}))
+    if len(kept) != len(result.points):
+        changes.append(Change("rubric_points", "有空白的、重复的采分点，已去掉"))
+        result = result.model_copy(update={"points": kept})
+    if not kept:
+        # 一个采分点都没列出来：这次批改不算数，交回去请人给分。
+        return RubricVerdict(
+            result.model_copy(
+                update={
+                    "points": [RubricPoint(point="没有列出采分点", got=False)],
+                    "score_got": 0.0,
+                }
+            ),
+            changes,
+        )
+    values = [point.value for point in kept]
+    total = sum(values)
+    if total <= 0:
+        # 没给分值：每条一样重。
+        values = [full_score / len(kept)] * len(kept)
+    elif abs(total - full_score) > 0.01:
+        values = [value * full_score / total for value in values]
+        changes.append(Change("rubric_values", "采分点的分值加起来不是满分，已按比例折算"))
+    fresh = [
+        point.model_copy(update={"value": round(value, 1)})
+        for point, value in zip(kept, values, strict=True)
+    ]
+    changed = any(
+        abs(after.value - before.value) > 0.05 for before, after in zip(kept, fresh, strict=True)
+    )
+    if changed:
+        kept = fresh
+        result = result.model_copy(update={"points": kept})
+    score = min(
+        max(round(sum(point.value for point in kept if point.got) * 2) / 2, 0.0), full_score
+    )
+    if abs(score - result.score_got) > 0.01:
+        changes.append(
+            Change(
+                "rubric_score",
+                f"报的分和采分点对不上（报了 {result.score_got:g}），照拿到的采分点重算",
+            )
+        )
+        result = result.model_copy(update={"score_got": score})
+    return RubricVerdict(result, changes)
+
+
+def rubric_fallback() -> Fallback[RubricGrade]:
+    """没能按采分点批：不给分，标成没批出来，请家长给个分。"""
+    return Fallback(
+        RubricGrade(points=[RubricPoint(point="没能按采分点批改", got=False)], score_got=0.0),
+        RUBRIC_FAILED,
+    )
+
+
 VERIFY_FAILED = "验题员没能解出这道题"
 # 出题员连着失败两次后对学生说的话。没有哪道题能适合所有知识点，所以不硬塞。
 SETTER_GAVE_UP = "我一时想不出合适的题。你可以拍一道自己想练的题，我们来练它。"

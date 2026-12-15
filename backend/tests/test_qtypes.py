@@ -183,7 +183,7 @@ def test_a_version_11_database_gets_the_sheet_columns_and_keeps_its_sheets(tmp_p
         )
         connection.execute(text("INSERT INTO worksheet_items (worksheet_id) VALUES (1)"))
 
-    assert apply(engine) == LATEST_VERSION == 18
+    assert apply(engine) == LATEST_VERSION == 19
 
     inspector = inspect(engine)
     assert {"kp_ids", "qtypes"} <= {c["name"] for c in inspector.get_columns("worksheets")}
@@ -195,5 +195,5 @@ def test_a_version_11_database_gets_the_sheet_columns_and_keeps_its_sheets(tmp_p
             "{}",
         )
         assert session.execute(text("SELECT qtype FROM worksheet_items")).scalar() == ""
-    assert apply(engine) == LATEST_VERSION == 18  # 再跑一次不会重复加列
+    assert apply(engine) == LATEST_VERSION == 19  # 再跑一次不会重复加列
     assert [c["name"] for c in inspector.get_columns("worksheets")].count("qtypes") == 1

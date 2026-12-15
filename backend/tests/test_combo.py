@@ -288,15 +288,34 @@ async def test_the_combination_starts_where_the_weakest_kp_is_and_climbs_to_the_
     practised(container, trio, LIN, (3, 4))
     rig = Rig(
         container,
-        [DRAFT, SUMS, HELLO, CORRECT, NEXT, DRAFT, SUMS, HELLO, CORRECT, NEXT, DRAFT, SUMS, HELLO],
+        [
+            DRAFT,
+            SUMS,
+            HELLO,
+            CORRECT,
+            NEXT,
+            NEXT,
+            DRAFT,
+            SUMS,
+            HELLO,
+            CORRECT,
+            NEXT,
+            NEXT,
+            DRAFT,
+            SUMS,
+            HELLO,
+        ],
     )
     session_id = await rig.engine.start(student_id=trio, kp_ids=[FRAC, LIN])
     view = rig.engine.view(session_id)
     assert view["item"]["tier"] == 4
     # 独立做对了，下一题升到第 5 档：超过了分数运算自己的最高档。组合题的上限看要求最高的那一个。
+    # 第 4 档以上独立做对了，教练想换题会被留住：孩子回顾一句才换（见 test_engine）。
     await rig.engine.submit(session_id, text="做完了")
+    await rig.engine.say(session_id, "先通分，再消元")
     assert rig.engine.view(session_id)["item"]["tier"] == 5
     await rig.engine.submit(session_id, text="做完了")
+    await rig.engine.say(session_id, "和上一题一样的路子")
     assert rig.engine.view(session_id)["item"]["tier"] == 6
     with container.db.session() as db:
         assert (

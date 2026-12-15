@@ -10,7 +10,9 @@ from app.container import get_container, get_db
 from app.db.models import KnowledgePoint, Question, Student
 from app.harness import bank, drawing, qtypes, worksheets
 from app.harness import subjects as subject_book
-from app.schemas import RetireIn, TagsIn, WorksheetIn, iso_z
+from app.harness.sessions import EngineError
+from app.routers.practice import perform
+from app.schemas import RetireIn, SheetFillIn, TagsIn, WorksheetIn, iso_z
 
 # ---------- 题库 ----------
 # 题库：给家长抽检用，改标签、下架。
@@ -232,6 +234,27 @@ async def create(payload: WorksheetIn, request: Request, db: Session = Depends(g
     except (worksheets.SheetError, qtypes.QTypeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from None
     return _start(request, db, sheet)
+
+
+@worksheets_router.post("/worksheets/{sheet_id}/fill", status_code=202)
+async def fill(
+    sheet_id: int, payload: SheetFillIn, request: Request, db: Session = Depends(get_db)
+) -> dict:
+    """练习卷做完了，一键回填：录成一份卷子入库（错题本、学生模型、报告都照卷子走）。
+    主观题带了作答的按采分点批。回卷子的全貌。"""
+    engine = get_container(request).get_engine()
+    try:
+        paper_id = engine.start_fill(sheet_id, payload.model_dump())
+    except EngineError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    return await perform(
+        get_container(request),
+        paper_id,
+        "intake",
+        lambda: engine.fill_sheet(sheet_id, payload.model_dump()),
+        check=engine.check_paper,
+        view=engine.paper_view,
+    )
 
 
 @worksheets_router.get("/worksheets/{sheet_id}")

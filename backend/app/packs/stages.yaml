@@ -8,6 +8,7 @@ stages:
     grades: [6, 7]
     session_minutes: { min: 15, max: 20 }
     daily_limit_minutes: 30
+    vacation_daily_limit_minutes: 60
     parent_involvement: high
     report_cadence: weekly
     student_autonomy: guided
@@ -26,6 +27,7 @@ stages:
     grades: [8, 9]
     session_minutes: { min: 20, max: 30 }
     daily_limit_minutes: 45
+    vacation_daily_limit_minutes: 90
     parent_involvement: medium
     report_cadence: weekly
     student_autonomy: semi
@@ -44,6 +46,7 @@ stages:
     grades: [10]
     session_minutes: { min: 30, max: 40 }
     daily_limit_minutes: 60
+    vacation_daily_limit_minutes: 120
     parent_involvement: low
     report_cadence: monthly
     student_autonomy: self
@@ -61,6 +64,7 @@ stages:
     grades: [11]
     session_minutes: { min: 30, max: 40 }
     daily_limit_minutes: 60
+    vacation_daily_limit_minutes: 120
     parent_involvement: low
     report_cadence: monthly
     student_autonomy: self
@@ -78,6 +82,7 @@ stages:
     grades: [12]
     session_minutes: { min: 40, max: 60 }
     daily_limit_minutes: 90
+    vacation_daily_limit_minutes: 150
     parent_involvement: low
     report_cadence: monthly
     student_autonomy: self

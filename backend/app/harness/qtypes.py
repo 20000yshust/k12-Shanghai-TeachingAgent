@@ -689,6 +689,14 @@ def get(code: str, subject: str, stage: str) -> QType | None:
     return next((item for item in types_of(subject, stage) if item.code == code), None)
 
 
+def subjective_names(subject: str, stage: str) -> frozenset[str]:
+    """这一科、这个学段里答案不唯一的题型叫什么（作文、阅读、简答）。
+
+    录卷时标注员报的是题型的名字，照它判断卷面上哪道题按采分点批（见 papers.open_ended）。
+    """
+    return frozenset(item.name for item in types_of(subject, stage) if item.check == REVIEW)
+
+
 def suits(item: QType, kp_name: str) -> bool:
     """这个题型配不配这个知识点：名字以题型说的那几个开头的就是配的；题型没说的，配所有的。"""
     return not item.fits or kp_name.startswith(item.fits)

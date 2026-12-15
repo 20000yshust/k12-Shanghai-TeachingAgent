@@ -26,6 +26,14 @@ error_types:
   - { id: logic, name: 分析推理, description: 因果关系推理不通，看问题片面、不会辩证地分析 }
   - { id: strategy, name: 思路不会, description: 不知道从哪里下手，没有思路 }
   - { id: other, name: 其他, description: 以上都不是 }
+# 政治的错因没有“手误”一类的：都按五轮排。
+slip_types: []
+# 思想方法的目录：跨章节的“怎么想”。出题员给每道题挑一两种，学生模型按它另记一笔（思想方法练得怎么样）。
+methods:
+  - { id: material, name: 材料解读, note: "从材料里抓关键词，弄清设问指向", words: [材料, 解读, 获取信息, 关键词, 设问, 指向] }
+  - { id: logic, name: 逻辑推理, note: "演绎、归纳、辨析、评析，一步步论证", words: [推理, 论证, 演绎, 归纳, 因果, 辨析, 评析] }
+  - { id: link, name: 联系实际, note: "原理联系时政、案例和自己的生活", words: [联系实际, 实际, 案例, 时政, 热点, 情境, 生活] }
+
 grading:
   method: handwritten_steps     # 拍手写作答，逐步批改
 interaction: [handwritten_photo]

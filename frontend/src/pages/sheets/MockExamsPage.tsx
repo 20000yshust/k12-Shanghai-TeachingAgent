@@ -225,7 +225,12 @@ export default function MockExamsPage() {
                       checked={picked.includes(chapter.key)}
                       onChange={() => toggle(chapter.key)}
                     />
-                    <span className="sheet-pick-name">{chapter.name}</span>
+                    <span className="sheet-pick-name">
+                      {chapter.name}
+                      {chapter.grade && (
+                        <span className="badge">{chapter.grade}</span>
+                      )}
+                    </span>
                     <span className="muted small">
                       {form.known
                         ? `学过 ${chapter.taught} / ${chapter.kps} 个知识点`

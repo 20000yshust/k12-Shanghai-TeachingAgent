@@ -51,6 +51,9 @@ class StepAssessment(BaseModel):
     student_text: str
     is_correct: bool
     issue: str = ""
+    # 题目挂了几个知识点时（组合题），这一步用到的是哪一个的编号；只能从题目列的里面选，
+    # 看不出来留空。
+    kp_id: str = ""
 
 
 class GradingResult(BaseModel):
@@ -61,6 +64,26 @@ class GradingResult(BaseModel):
     error_type: str
     steps: list[StepAssessment]
     comment: str = ""
+
+
+class RubricPoint(BaseModel):
+    """一个采分点：写到没有。"""
+
+    point: str = Field(description="采分点，一句话：写到什么算拿到这一分", max_length=120)
+    # 这一条值几分：各条加起来等于满分。总分由程序照拿到的那些加出来（见 guards.check_rubric）。
+    value: float = Field(default=0, ge=0, le=1000, description="这一条值几分")
+    got: bool
+    note: str = Field(
+        default="", max_length=200, description="学生这一处怎么写的、缺什么；拿到了留空"
+    )
+
+
+class RubricGrade(BaseModel):
+    """按采分点批改一道答案不唯一的题（作文、阅读、简答）。"""
+
+    points: list[RubricPoint] = Field(min_length=1, max_length=10)
+    score_got: float = Field(ge=0, description="学生拿到的分")
+    advice: str = Field(default="", max_length=300, description="先改哪一处最涨分")
 
 
 class QuestionTag(BaseModel):
@@ -156,6 +179,8 @@ class DraftQuestion(BaseModel):
     solution_steps: list[str] = Field(description="参考解答，每一步一条")
     final_answer: str = Field(description="只写最终答案")
     key_idea: str = Field(default="", description="一句话写关键想法：从哪里下手，为什么要这样做")
+    # 这道题主要用到的思想方法：从输入里给的目录（编号：名字）里挑一两种，填编号；用不上的留空。
+    methods: list[str] = Field(default_factory=list)
     notes: str = Field(default="", description="出题时的说明，比如考查了哪些先修知识")
     figure: Literal["none", "question", "solution", "both"] = Field(
         default="none",
@@ -407,6 +432,28 @@ class ConsolidationProposal(BaseModel):
         default_factory=list, description="哪几条旧的长期结论被这一周的记录推翻或取代了，写编号"
     )
     note: str = Field(default="", description="给家长看的一两句：这一周对他的了解多了什么")
+
+
+class MonthlyLetter(BaseModel):
+    """教练一个月写给孩子自己的一封信。
+
+    数字在信前面的账里，信里不报；每一条都对得回账上的一件事。
+    """
+
+    opening: str = Field(
+        default="", max_length=200, description="开头一两句：这个月你看到他做了什么"
+    )
+    # 每一段最多几条由关卡来裁（见 guards.check_letter）：写多了裁掉，比整封作废好。
+    proud: list[str] = Field(default_factory=list, description="这个月最值得说的几件事，一句一条")
+    grew: list[str] = Field(default_factory=list, description="哪里长进了")
+    still: list[str] = Field(default_factory=list, description="还没拿下、下个月接着来的")
+    curious: list[str] = Field(
+        default_factory=list, description="他这个月想知道过的东西，挑一两件说说"
+    )
+    next_month: list[str] = Field(
+        default_factory=list, description="下个月想请他试试的，都是做得到的"
+    )
+    closing: str = Field(default="", max_length=200, description="结尾一两句")
 
 
 class RecommendedItem(BaseModel):

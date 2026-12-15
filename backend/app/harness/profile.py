@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta
 
 from sqlalchemy import func, select
@@ -841,6 +841,37 @@ def _growth(points: Sequence[dict], today: date) -> dict:
     }
 
 
+def aspects(
+    ratings: Mapping[str, float],
+    count: Mapping[str, int],
+    scope: set[str],
+    states: Mapping[str, StudentKpState],
+) -> dict:
+    """画像分的三个来历：覆盖率、掌握深度、保鲜度，和把它们乘起来的那个数。"""
+    practised = list(ratings)
+    coverage = round(100.0 * len(set(practised) & scope) / len(scope)) if scope else 0
+    fresh = sum(1 for kp_id in practised if kp_id in states and student_model.fresh(states[kp_id]))
+    freshness = round(100.0 * fresh / len(practised)) if practised else 0
+    depths = []
+    for kp_id in practised:
+        row = states.get(kp_id)
+        # 隔久了的按收回一截以后的掌握度算（见 student_model.effective）。
+        rating = student_model.effective(row) if row is not None else ratings[kp_id]
+        depths.append(
+            level_score(held(rating, count[kp_id])) if count.get(kp_id) else level_score(rating)
+        )
+    depth = round(sum(depths) / len(depths), 1) if depths else 0.0
+    return {
+        "coverage": coverage,
+        "depth": depth,
+        "freshness": freshness,
+        # 乘起来：学过的只练了两成，深度再高也只算两成。
+        "overall": round(coverage * depth / 100, 1),
+        "practised": len(practised),
+        "fresh": fresh,
+    }
+
+
 def view(
     db: Session,
     student: Student,
@@ -937,6 +968,7 @@ def view(
     pack = subject_book.pack(subject)
     since = min(piece.at for piece in pieces) if pieces else None
     until = max(piece.at for piece in pieces) if pieces else None
+    stories = student_model.method_stats(db, student_id=student.id, subject=subject)
     return {
         "student_id": student.id,
         "subject": subject,
@@ -960,6 +992,22 @@ def view(
             "inside": inside,
             "percent": round(100.0 * inside / len(scope)) if scope else 0,
         },
+        # 画像分拆成三件事，免得只练过的那几个知识点把分撑高（分母的幸存者偏差）：
+        # 覆盖率是学过的里练过的占几成，深度是练过的现在还站得住多高（隔久了往回收），
+        # 保鲜是练过的里隔得不久的占几成。
+        "aspects": aspects(ratings, count, scope, states),
+        # 思想方法练得怎么样（分类讨论、数形结合……）：哪几种要留意。
+        "methods": {
+            "stories": [
+                {**asdict(story), "name": pack.method_name(story.method_id)} for story in stories
+            ],
+            "weak": [
+                {**asdict(story), "name": pack.method_name(story.method_id)}
+                for story in student_model.weak_methods(stories)
+            ],
+        },
+        # 平时单题用多久：考场配速看得出来个大概。
+        "pacing": pacing_of(db, student.id, subject),
         "facts": {
             "sessions": len(sessions),
             "minutes": sum(round((session.elapsed_seconds or 0) / 60) for session in sessions),
@@ -1026,3 +1074,11 @@ def overview(db: Session, student: Student, *, record: Record | None = None) -> 
             }
         )
     return {"student_id": student.id, "subjects": rows}
+
+
+def pacing_of(db: Session, student_id: int, subject: str) -> dict:
+    """平时单题用多久（见 student_model.pacing），带上“不到多久算秒看”的那条线。"""
+    return {
+        **student_model.pacing(db, student_id=student_id, subject=subject),
+        "quick_seconds": student_model.QUICK_SECONDS,
+    }

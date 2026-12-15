@@ -25,12 +25,14 @@ from app.agents.schemas import (
     FactCheck,
     GradingResult,
     GuideAnswer,
+    MonthlyLetter,
     PaperBox,
     PaperPage,
     PlanTalk,
     QuestionTag,
     Recommendation,
     ReviewOrder,
+    RubricGrade,
     SessionSummary,
     TopicTag,
     TranscribedQuestion,
@@ -192,6 +194,10 @@ ANSWER_CHECK = ROLES["answer_check"]
 EXPLORE_NOTE = RoleSpec("explore_note", MEMORY_KEEPER, "explore_note", ExploreNote, "summarising")
 # 标注员的另一种事：给一个探索的话题挂知识点，不评难度。
 TOPIC_TAG = RoleSpec("topic_tag", TAGGER, "topic_tag", TopicTag, "tagging")
+# 批改员的另一种事：作文、阅读、简答这类答案不唯一的题，按采分点批（见 rubric.md）。
+RUBRIC = RoleSpec("rubric", GRADER, "rubric", RubricGrade, "grading")
+# 教练的另一种事：一个月过完了，写给孩子自己的一封长信（见 harness/monthly.py）。
+LETTER = RoleSpec("letter", TUTOR, "letter", MonthlyLetter, "lettering", temperature=0.5)
 
 
 @dataclass(frozen=True)
@@ -243,6 +249,8 @@ __all__ = [
     "REVIEW_ORDER",
     "coach_request",
     "consolidation_request",
+    "monthly_letter_request",
+    "LETTER",
     "digest_request",
     "explore_note_request",
     "fact_check_request",
@@ -265,6 +273,9 @@ __all__ = [
     "tagging_request",
     "text_grading_request",
     "thinking_for",
+    "VARIANT_SAME",
+    "VARIANT_RESTRUCTURE",
+    "VARIANT_RESTRUCTURE_ID",
     "tutor_system_prompt",
     "verification_request",
     "work_reading_request",
@@ -375,12 +386,31 @@ def normalise_grading(result: GradingResult, pack: SubjectPack) -> GradingResult
     return result.model_copy(update={"error_type": fallback, "comment": f"{result.comment}{note}"})
 
 
+# 组合题：批改员给每一步标上用到的是哪个知识点，综合题错在哪一个头上才归得清
+# （见 pipelines._attempts）。
+_KPS_ASK = (
+    "## 这道题挂了几个知识点\n"
+    "这道题要把下面几个知识点串起来才做得出（编号：名称）。转写学生步骤的时候，"
+    "给每一步标上它用到的是哪一个的编号（kp_id）；一步用到好几个，填最要紧的那个；看不出来的留空。\n"
+)
+
+
+def _kps_text(kps: Sequence[tuple[str, str]]) -> str:
+    return _KPS_ASK + "\n".join(f"{kp_id}：{name}" for kp_id, name in kps)
+
+
 def grading_request(
-    pack: SubjectPack, *, question: str, reference_solution: str, images: list[ContentPart]
+    pack: SubjectPack,
+    *,
+    question: str,
+    reference_solution: str,
+    images: list[ContentPart],
+    kps: Sequence[tuple[str, str]] = (),
 ) -> RoleRequest[GradingResult]:
     """批改一份手写解答。
 
     批改员故意不看学生档案，只对照参考解答，避免"这个学生一向粗心"之类的偏见。
+    kps 是组合题挂的几个知识点（编号，名称）：给了，批改员给每一步标上用到哪一个。
     """
     if not images:
         raise ValueError("批改手写解答至少要有一张图")
@@ -389,24 +419,55 @@ def grading_request(
         error_types=_error_types(pack),
         image_note=f"共 {len(images)} 张图，按先后顺序排列。",
     )
-    content = [text_part(f"## 题目\n{question}\n\n## 参考解答\n{reference_solution}"), *images]
+    text = f"## 题目\n{question}\n\n## 参考解答\n{reference_solution}"
+    if kps:
+        text += "\n\n" + _kps_text(kps)
+    content = [text_part(text), *images]
     return _request(ROLES["grader"], system, content)
 
 
 def text_grading_request(
-    pack: SubjectPack, *, question: str, reference_solution: str, steps_text: str
+    pack: SubjectPack,
+    *,
+    question: str,
+    reference_solution: str,
+    steps_text: str,
+    kps: Sequence[tuple[str, str]] = (),
 ) -> RoleRequest[GradingResult]:
-    """批改已经转写成文字的作答：学生打字提交的，或者确认过的读图结果。"""
+    """批改已经转写成文字的作答：学生打字提交的，或者确认过的读图结果。
+
+    kps 是组合题挂的几个知识点（编号，名称）：给了，批改员给每一步标上用到哪一个。
+    """
     system = pack.render(
         "grader",
         error_types=_error_types(pack),
         image_note="学生作答已经转写成文字，直接按文字逐步批改，不要描述笔迹。",
     )
-    content = (
-        f"## 题目\n{question}\n\n## 参考解答\n{reference_solution}\n\n"
-        f"## 学生作答（文字）\n{steps_text}"
-    )
+    text = f"## 题目\n{question}\n\n## 参考解答\n{reference_solution}"
+    if kps:
+        text += "\n\n" + _kps_text(kps)
+    content = f"{text}\n\n## 学生作答（文字）\n{steps_text}"
     return _request(ROLES["grader"], system, content)
+
+
+def rubric_request(
+    pack: SubjectPack,
+    *,
+    question: str,
+    reference_solution: str,
+    answer: str,
+    full_score: float,
+) -> RoleRequest[RubricGrade]:
+    """按采分点批一道答案不唯一的题：批改员自己先列采分点，再逐条对照学生作答。"""
+    system = pack.render(
+        "rubric",
+        image_note="学生作答已经是文字，直接按文字批，不要描述笔迹。",
+    )
+    content = (
+        f"## 题目\n{question}\n\n## 参考解答\n{reference_solution}\n\n## 满分\n{full_score:g} 分"
+        f"\n\n## 学生作答（文字）\n{answer}"
+    )
+    return _request(RUBRIC, system, content)
 
 
 def tagging_request(
@@ -497,6 +558,24 @@ COMBINATION = (
 )
 
 
+# 错题变式题怎么个变法。手误一类的错题，同构换数就能验出是不是又粗心；
+# 没学会一类的，同构换数练五道只会练成“认题型背套路”，一换陌生外壳照样错：要换外壳。
+VARIANT_SAME = "换个数值或者换个说法，考查同样的知识点、同样的档位："
+VARIANT_RESTRUCTURE = (
+    "换一个情境外壳：换实际背景、换题目结构（给出的条件、叙述的顺序、问法都换），"
+    "考的还是同一个知识点、同一种方法，档位也一样。只换数字、只换名字不算换外壳："
+    "看不出来是同一道题的，才算。"
+)
+VARIANT_RESTRUCTURE_ID = "restructure"
+# 最近连着受挫的时候，难题先垫一脚：拆成两问，第一问顺着一小步就做得出。
+SCAFFOLD = (
+    "## 这一道先垫一脚\n"
+    "这个学生最近连着几道没做出来。这道题分成 (1)(2) 两问：(1) 是顺着条件一小步就能做出来的"
+    "（设出未知量、画出图、算出第一个量），(2) 才是完整的那一问，要用到 (1) 的结果。"
+    "总的难度不降，只是先给他一个够得着的开头。"
+)
+
+
 # 练习卷：这一题比这个知识点在这个年级的课本要求难。
 # 按拔高定位出，不因为课本只要求到理解、掌握就收着。
 STRETCH = (
@@ -535,6 +614,8 @@ def draft_request(
     stretch: bool = False,
     form: Form | None = None,
     flavour: str = "",
+    variant: str = VARIANT_SAME,
+    scaffold: bool = False,
 ) -> RoleRequest[DraftQuestion]:
     """出题员围绕一个知识点出一道题。variant_of 给了就出它的变式。
 
@@ -544,9 +625,18 @@ def draft_request(
     stretch 是给学有余力的孩子出练习卷：这道题的档位可以高出课本对这个年级的要求。
     form 是练习卷上勾的题型，连同这一篇围绕什么选材（见 harness.qtypes.Form）。
     feedback 是上一道题被打回的原因（比如验题员觉得太简单），出题员要改掉它。
+
+    variant 是变式题怎么个变法（见 VARIANT_SAME、VARIANT_RESTRUCTURE）。
+    scaffold 是垫脚：孩子最近连着受挫，这道难题拆成两问，第一问是一小步就能做出来的。
     """
     system = pack.render("setter")
     sections: list[str] = []
+    if pack.methods:
+        sections.append(
+            "## 思想方法的目录（编号：名字——一句话）\n"
+            + pack.method_lines()
+            + "\n这道题主要用到哪一两种，把编号填进 methods；用不上的留空。"
+        )
     if form is not None and not form.tied:
         # 成套的题型（阅读、完形、作文）不绑某一个知识点：挑好的薄弱点只当选材的范围。
         if form.focus:
@@ -580,9 +670,12 @@ def draft_request(
         )
     if variant_of:
         sections.append(
-            "## 出一道变式题\n学生已经做过下面这道题。换一个情境或换数值，"
-            f"考查同样的知识点、同样的档位：\n{variant_of}"
+            "## 出一道变式题\n学生已经做过下面这道题。"
+            + (VARIANT_RESTRUCTURE if variant == VARIANT_RESTRUCTURE_ID else VARIANT_SAME)
+            + f"\n{variant_of}"
         )
+    if scaffold:
+        sections.append(SCAFFOLD)
     if avoid:
         earlier = "## 不要和这些题重复\n" + "\n".join(f"- {stem}" for stem in avoid)
         if combination:
@@ -998,6 +1091,24 @@ def fact_check_request(
     system = pack.render("fact_check")
     content = f"## 聊天的话题\n{topic}\n\n## 老师这一轮说的话\n{reply}\n\n## 要核对的几条\n{listed}"
     return _request(FACT_CHECK, system, content)
+
+
+def monthly_letter_request(
+    pack: SubjectPack,
+    *,
+    coach_name: str,
+    student_name: str,
+    grade_label: str,
+    account: str,
+) -> RoleRequest[MonthlyLetter]:
+    """教练写月报：这个月的账（数字由系统数）和叫谁、写给谁。"""
+    system = pack.render(
+        "letter",
+        coach_name=coach_name,
+        student_name=student_name,
+        grade_label=grade_label,
+    )
+    return _request(LETTER, system, f"## 这个月的账\n{account}")
 
 
 def explore_note_request(

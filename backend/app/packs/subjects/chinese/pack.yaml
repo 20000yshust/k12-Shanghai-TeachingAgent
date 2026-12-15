@@ -29,6 +29,15 @@ error_types:
   - { id: reading, name: 阅读理解, description: 没读懂文意，或者审题偏了、要点找不全 }
   - { id: strategy, name: 方法不会, description: 不知道从哪里下手，没有思路 }
   - { id: other, name: 其他, description: 以上都不是 }
+# 错因里算“手误一类的”：写错别字、笔顺。这样的错题只排两轮轻量复核，别的排五轮。
+slip_types: [character]
+# 思想方法的目录：跨章节的“怎么想”。出题员给每道题挑一两种，学生模型按它另记一笔（思想方法练得怎么样）。
+methods:
+  - { id: idea, name: 审题立意, note: "先弄清题目要什么、文章 or 答案往哪儿立", words: [立意, 审题, 中心, 主旨, 主题, 观点, 题目要求] }
+  - { id: evidence, name: 文本依据, note: "答案从原文里找依据，筛选、概括、整合信息", words: [依据, 原文, 筛选, 概括, 信息, 整合, 扣文本, 文本] }
+  - { id: structure, name: 结构思路, note: "看段落层次、线索脉络、先说什么后说什么", words: [结构, 思路, 层次, 段落, 线索, 脉络, 章法, 顺序] }
+  - { id: compare, name: 比较鉴赏, note: "比较着读、赏析语言和写法", words: [比较, 鉴赏, 赏析, 对比, 品味, 赏析语言, 写法, 手法] }
+
 grading:
   method: handwritten_steps     # 拍手写作答，逐步批改；也可以打字
 interaction: [handwritten_photo]
@@ -42,7 +51,7 @@ notes:
   # 末尾一句是给出题员看的：只出答案唯一的题，阅读理解、赏析、比较情感这类答案不唯一的不要出。
   writing: '汉字照原文写，不写拼音代替（题目考拼音时除外）；引用原文照抄，标点也照抄；只出答案唯一的题（默写，字词的选择、填空），阅读理解、赏析、比较情感、谈感受这类答案不唯一的小问不要出'
   beyond: "（比如用对仗和平仄推断诗句里缺的字）"
-  question_types: "选择题、填空题、默写题"
+  question_types: "选择题、填空题、默写题、文言文阅读、古诗词鉴赏、现代文阅读、名著阅读、综合运用、作文"
   easy: "一步就能做出来的题（认得这个字、记得这句诗）"
   reply_style: "，引用的原文照原文写"
   plain_type: "填空题"

@@ -106,6 +106,10 @@ FOCUS: dict[str, tuple[str, ...]] = {
 }
 
 
+# 毕业班：模拟卷就是中考、高考卷，范围是整个学段。
+GRADUATION_GRADES = (9, 12)
+
+
 class MockError(Exception):
     """这场模拟考试开不了、交不了。话是给家长听的。"""
 
@@ -678,6 +682,9 @@ SCOPE_NOTE = (
     "知识地图里这一科的内容记到{grade}为止，这里能勾的章、出的题都照{grade}的；"
     "后面年级的内容要补的话进“知识地图”。"
 )
+SCOPE_NOTE_STAGE = (
+    "毕业班了：中考、高考卷的范围是整个学段（{span}），能勾的章、出的题都照这个范围。"
+)
 
 
 def _scoping_grade(db: Session, student: Student, subject: str) -> int:
@@ -697,10 +704,38 @@ def _scoping_grade(db: Session, student: Student, subject: str) -> int:
     return student.grade
 
 
+def scope_grades(db: Session, student: Student, subject: str) -> list[int]:
+    """模拟卷照哪几个年级的章出。平时就照这个年级；初三、高三的模拟卷是中考、高考卷，
+    范围是整个学段（预备班到初三、高一到高三），只看本年级就漏了前几年学的。"""
+    top = _scoping_grade(db, student, subject)
+    if student.grade not in GRADUATION_GRADES:
+        return [top]
+    stage = qtypes.stage_of(top)
+    lowest = min(grade for grade in range(6, 13) if qtypes.stage_of(grade) == stage)
+    return [
+        grade
+        for grade in range(lowest, top + 1)
+        if kb.chapters_for_grade(db, grade, subject=subject)
+    ] or [top]
+
+
+def _span(grades: Sequence[int]) -> str:
+    return (
+        grade_label(grades[0]) + "到" + grade_label(grades[-1])
+        if len(grades) > 1
+        else grade_label(grades[0])
+    )
+
+
 def form(db: Session, student: Student, subject: str) -> dict:
     """开一场模拟考试之前给家长看的：这一科有没有、卷子长什么样、能考哪些章、大概多久多少钱。"""
-    grade = _scoping_grade(db, student, subject)
-    chapters = kb.chapters_for_grade(db, grade, subject=subject)
+    grades = scope_grades(db, student, subject)
+    grade = grades[-1]
+    chapters = [
+        {**chapter, "grade": at}
+        for at in grades
+        for chapter in kb.chapters_for_grade(db, at, subject=subject)
+    ]
     taught = progress.taught_kps(db, student, subject=subject)
     listed = [
         {
@@ -708,6 +743,7 @@ def form(db: Session, student: Student, subject: str) -> dict:
             "name": chapter["name"],
             "kps": len(chapter["kps"]),
             "taught": sum(1 for kp in chapter["kps"] if taught is None or kp.id in taught),
+            **({"grade": grade_label(chapter["grade"])} if len(grades) > 1 else {}),
         }
         for chapter in chapters
     ]
@@ -760,8 +796,14 @@ def form(db: Session, student: Student, subject: str) -> dict:
         "basis": paper.basis,
         "chapters": listed,
         "known": taught is not None,
-        # 这一科的内容在知识地图里记到低年级为止时，说一声照哪个年级的出；别的时候是空。
-        "scope": SCOPE_NOTE.format(grade=grade_label(grade)) if grade != student.grade else "",
+        # 这一科的内容在知识地图里记到低年级为止时，说一声照哪个年级的出；
+        # 毕业班说一声照整个学段出；别的时候是空。
+        "scope": SCOPE_NOTE_STAGE.format(span=_span(grades))
+        if len(grades) > 1
+        else SCOPE_NOTE.format(grade=grade_label(grade))
+        if grade != student.grade
+        else "",
+        "scope_grades": grades,
         "predict": can_predict(subject, stage),
         "predict_basis": predict_basis(subject, stage) if can_predict(subject, stage) else "",
         "minutes_est": MINUTES_EST_SETS if sets else MINUTES_EST,
@@ -782,11 +824,13 @@ def _scope(
     薄弱的排前面（一张卷子里先保证考到），别的照课本顺序。
     """
     weak = {row["kp_id"] for row in worksheets.weak_points(db, student, subject)}
-    grade = _scoping_grade(db, student, subject)
+    # 平时照这个年级的章；初三、高三照整个学段（中考、高考的范围，见 scope_grades）。
+    grades = scope_grades(db, student, subject)
 
     def take(only_taught: bool) -> list[str]:
         return [
             kp.id
+            for grade in grades
             for chapter in kb.chapters_for_grade(db, grade, subject=subject)
             if not chapters or chapter["key"] in chapters
             for kp in chapter["kps"]

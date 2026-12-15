@@ -50,6 +50,19 @@ class ExploreStyle(BaseModel):
     playstyle: str = ""
 
 
+class MethodTag(BaseModel):
+    """一种思想方法：跨章节的“怎么想”，不是课本上的哪一节。
+
+    id 是编号；words 是对得上的词：知识点名字、题目的关键思路里出现这些词，这道题就算用到它
+    （见 methods_of）。
+    """
+
+    id: str
+    name: str
+    note: str = ""
+    words: list[str] = Field(default_factory=list)
+
+
 class SubjectNotes(BaseModel):
     """这一科的题和作答怎么写、怎么读。填进各科共用的提示词，提示词本身不用每个学科抄一遍。"""
 
@@ -74,6 +87,11 @@ class SubjectPack(BaseModel):
     mastery_model: MasteryModel
     difficulty_tiers: list[DifficultyTier] = Field(min_length=1)
     error_types: list[ErrorType] = Field(min_length=1)
+    # 错因里哪些是“手误一类的”（算错、抄错、拼错）：这样的错题只排两轮轻量复核；
+    # 别的（概念、策略、分类……）是没学会，排五轮、变式换外壳。见 harness/mistakes.py。
+    slip_types: list[str] = []
+    # 思想方法的目录：分类讨论、数形结合、守恒法这些跨章节的“怎么想”。学生模型按它另记一笔。
+    methods: list[MethodTag] = []
     grading: GradingConfig
     interaction: list[str] = []
     # 写小结时值得多看一眼的地方（各科不一样），填进记忆管理员的提示词。
@@ -89,6 +107,21 @@ class SubjectPack(BaseModel):
 
     def error_type_ids(self) -> list[str]:
         return [item.id for item in self.error_types]
+
+    def is_slip(self, error_type: str) -> bool:
+        """这个错因算不算手误一类的（见 slip_types）。"""
+        return error_type in self.slip_types
+
+    def method_lines(self) -> str:
+        """全部思想方法，一行一种：编号、名字、一句话。给出题员挑。"""
+        return "\n".join(f"{item.id}：{item.name}——{item.note}" for item in self.methods)
+
+    def method(self, method_id: str) -> MethodTag | None:
+        return next((item for item in self.methods if item.id == method_id), None)
+
+    def method_name(self, method_id: str) -> str:
+        found = self.method(method_id)
+        return found.name if found is not None else method_id
 
     def error_type_name(self, error_type_id: str) -> str:
         for item in self.error_types:
@@ -157,6 +190,24 @@ def load_subject_pack(subject_id: str) -> SubjectPack:
     return pack
 
 
+def known_methods(pack: SubjectPack) -> set[str]:
+    return {item.id for item in pack.methods}
+
+
+def methods_of(pack: SubjectPack, texts: list[str], proposed: list[str] | None = None) -> list[str]:
+    """一道题用到哪几种思想方法，最多两种：出题员提议的在目录里才留；没提议（或者没对上）的，
+    按知识点名字和关键思路里的词对出来。全是代码，不问模型。"""
+    found = [
+        method_id for method_id in dict.fromkeys(proposed or []) if method_id in known_methods(pack)
+    ]
+    if found:
+        return found[:2]
+    text = "\n".join(part for part in texts if part)
+    return [item.id for item in pack.methods if any(word and word in text for word in item.words)][
+        :2
+    ]
+
+
 def prompt_keys() -> list[str]:
     """各科共用的提示词有哪些。"""
     return sorted(path.stem for path in files_in(SHARED_PROMPTS, "*.md"))
@@ -182,6 +233,8 @@ class StageConfig(BaseModel):
     # 排计划用的量：一次练习按多久排题、一天按多久排。不是时长上限，练超了不拦。
     session_minutes: MinutesRange
     daily_limit_minutes: int
+    # 寒暑假一天按多少分钟排（不上学，一天还能排两项）。没写（0）就和平时一样。
+    vacation_daily_limit_minutes: int = 0
     parent_involvement: str
     report_cadence: str
     student_autonomy: str

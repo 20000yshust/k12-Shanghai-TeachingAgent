@@ -24,6 +24,7 @@ from app.agents.roles import (
     paper_insight_request,
     paper_locating_request,
     paper_reading_request,
+    rubric_request,
     solving_request,
     tagging_request,
     text_grading_request,
@@ -52,20 +53,23 @@ from app.db.models import (
     RunStatus,
     StepStatus,
     Student,
+    WorksheetItem,
 )
 from app.db.models import Diagnosis as DiagnosisRow
 from app.grades import grade_label
-from app.harness import bank, crops, memory, mistakes, student_model
+from app.harness import bank, crops, memory, mistakes, qtypes, student_model
 from app.harness import progress as progress_book
 from app.harness.guards import (
     UNCLEAR_MARK,
     check_diagnosis,
     check_grading,
+    check_rubric,
     check_summary,
     check_tagging,
     choice_verdict,
     grading_fallback,
     paper_reading_fallback,
+    rubric_fallback,
     tagging_fallback,
     teacher_mark,
     valid_box,
@@ -92,6 +96,11 @@ from app.uploads import save as save_upload
 log = logging.getLogger(__name__)
 
 INTAKE_STEPS = ("read", "prepare", "confirm", "store", "diagnose", "insight")
+# 自己出的练习卷做完、一键回填：按采分点批主观题、入库、写报告。不用读卷面、不用核对。
+FILL_STEPS = ("grade", "store", "diagnose", "insight")
+# 回填时没说满分的：主观题按这个算，别的按 5 分。
+SUBJECTIVE_FULL = 10
+OBJECTIVE_FULL = 5
 # 一份卷子同时备几道题。验题员每道题要想一会儿，并发着来整份卷子才不用等太久。
 PREPARE_CONCURRENCY = 6
 # 家长一次最多传几页。
@@ -717,7 +726,8 @@ async def _judge(runtime: Runtime, paper: Paper, item: dict, pack) -> None:
     """这道题的对错。
 
     老师批改过的以卷面为准，等人核对（记号读不准）。没有老师记号的：选择题的字母、一行就写完的答案
-    由代码直接比；其余交给批改员按文字判。判不了的标成"没能判断"，不猜。
+    由代码直接比；答案不唯一的题（作文、阅读、简答）按采分点批；其余交给批改员按文字判。
+    判不了的标成"没能判断"，不猜。
     """
     answer = item["student_answer"]
     final = item.get("final_answer", "")
@@ -727,6 +737,9 @@ async def _judge(runtime: Runtime, paper: Paper, item: dict, pack) -> None:
             item["teacher_mark"], score_full=item["score_full"], score_got=item["score_got"]
         )
         item["mark_source"] = "teacher"
+        # 老师扣了分的：答案不唯一的题再按采分点说一遍分丢在哪、先改哪一处。分照老师给的记。
+        if item["mark"] != "correct" and open_ended(item, paper):
+            await _rubric(runtime, paper, item, pack)
         return
     if not answer:
         item["mark"], item["mark_source"] = "blank", "code"
@@ -745,6 +758,10 @@ async def _judge(runtime: Runtime, paper: Paper, item: dict, pack) -> None:
     if not item.get("solution_steps"):
         item["mark"], item["mark_source"] = "none", "none"
         item["mark_note"] = "没有参考解答，没能判断对错"
+        return
+    if open_ended(item, paper):
+        # 老师没给分的答案不唯一的题：分和对错都由采分点来。
+        await _rubric(runtime, paper, item, pack)
         return
     graded = await invoke(
         runtime.provider,
@@ -772,6 +789,89 @@ async def _judge(runtime: Runtime, paper: Paper, item: dict, pack) -> None:
     if not result.final_correct:
         item["error_type"] = result.error_type
         item["first_error_step"] = result.first_error_step
+
+
+def open_ended(item: dict, paper: Paper) -> bool:
+    """卷子上这道题要不要按采分点批：题型是答案不唯一的那一种（标注员照学科包的名单挑的，
+    见 qtypes.subjective_names），写了一句能批的作答，又有参考解答。老师判了全对的用不着。"""
+    return (
+        item.get("student_answer", "").strip() not in ("", UNCLEAR_MARK)
+        and bool(item.get("solution_steps"))
+        and item.get("question_type", "")
+        in qtypes.subjective_names(paper.subject, qtypes.stage_of(paper.grade or 9))
+    )
+
+
+RUBRIC_UNDONE_NOTE = "按采分点没能批出来，请家长看着给分"
+
+
+async def _rubric(runtime: Runtime, paper: Paper, item: dict, pack) -> None:
+    """拍来的卷子上答案不唯一的题，按采分点批一遍（和回填的练习卷同一种批法，见 _grade_fill）。
+
+    老师给了分的：分照老师给的记，采分点只说分丢在哪、先改哪一处，升格也不动卷面上的分。
+    老师没给的：分和对错由采分点来。批不出来的，老师给过分的照旧；没给过的记成“没能判断”，
+    请家长给分。
+    """
+    scored = bool(item["teacher_mark"]) or item["score_got"] is not None
+    printed = item["score_full"]
+    # 卷面上没印满分：按 10 分算，只用来定对错，这个分不往卷子上记。
+    full = printed if printed is not None else SUBJECTIVE_FULL
+    answer = item["student_answer"]
+    outcome = await invoke(
+        runtime.provider,
+        rubric_request(
+            pack,
+            question=question_text(item),
+            reference_solution=reference_text(item),
+            answer=answer,
+            full_score=full,
+        ),
+        student_id=paper.student_id,
+        log=runtime.log,
+        fallback=rubric_fallback(),
+        sleep=runtime.sleep,
+    )
+    if outcome.used_fallback:
+        if not scored:
+            item["mark"], item["mark_source"] = "none", "none"
+            item["mark_note"] = RUBRIC_UNDONE_NOTE
+        return
+    verdict = check_rubric(outcome.value, full)
+    final = outcome.finalise(verdict.result, verdict.changes)
+    points = [point.model_dump() for point in final.points]
+    item["grading"] = {
+        **(item.get("grading") or {}),
+        "rubric": {
+            "score_full": full,
+            "points": points,
+            "score_got": final.score_got,
+            "advice": final.advice,
+            # 升格：以后每改一稿都接在后面（见 revise_item）。
+            "drafts": [
+                {
+                    "text": answer,
+                    "points": points,
+                    "score_got": final.score_got,
+                    "advice": final.advice,
+                }
+            ],
+            # 分是谁给的：老师给过的，升格也不动卷面上的分。
+            "score_source": "teacher" if scored else "rubric",
+            # 卷面上没印满分：满分是按 10 分假设的。
+            "full_assumed": printed is None,
+        },
+    }
+    if not scored:
+        item["mark"] = (
+            "correct"
+            if final.score_got >= full * 0.85
+            else "partial"
+            if final.score_got > 0
+            else "wrong"
+        )
+        item["mark_source"] = "system"
+        if printed is not None:
+            item["score_got"] = final.score_got
 
 
 def question_text(item: dict) -> str:
@@ -854,6 +954,7 @@ def clean_items(entries: object, known: set[str]) -> list[dict]:
             raise ValueError(f"{BAD_ITEM.format(number=number)}：{error}") from error
         first_error = entry.get("first_error_step")
         steps = [str(step).strip() for step in (entry.get("solution_steps") or [])][:40]
+        grading = _kept_grading(entry, answer)
         cleaned.append(
             {
                 "number": number,
@@ -882,7 +983,7 @@ def clean_items(entries: object, known: set[str]) -> list[dict]:
                 "solution_steps": [step for step in steps if step],
                 "final_answer": str(entry.get("final_answer") or "").strip()[:500],
                 "key_idea": str(entry.get("key_idea") or "").strip()[:500],
-                "grading": entry.get("grading") if isinstance(entry.get("grading"), dict) else None,
+                "grading": grading,
                 "error_type": str(entry.get("error_type") or ""),
                 "first_error_step": first_error
                 if isinstance(first_error, int) and first_error > 0
@@ -895,6 +996,18 @@ def clean_items(entries: object, known: set[str]) -> list[dict]:
             }
         )
     return cleaned
+
+
+def _kept_grading(entry: dict, answer: str) -> dict | None:
+    """这道题的批改结果。家长核对时改了作答的，按采分点批的是原来那一份，不跟着入库。"""
+    grading = entry.get("grading") if isinstance(entry.get("grading"), dict) else None
+    if grading is None:
+        return None
+    rubric = grading.get("rubric")
+    drafts = rubric.get("drafts") if isinstance(rubric, dict) else None
+    if drafts and str((drafts[0] or {}).get("text") or "").strip() != answer:
+        return {key: value for key, value in grading.items() if key != "rubric"} or None
+    return grading
 
 
 def unchecked(draft: list[dict], submitted: object) -> list[str]:
@@ -938,6 +1051,13 @@ def store_paper(db: Session, paper: Paper, resolution: dict, *, data_dir: Path) 
     paper.total_score = _number(resolution.get("total_score"))
     paper.score = _number(resolution.get("score"))
     paper.note = ""
+    return _store_entries(db, paper, student, entries, data_dir=data_dir)
+
+
+def _store_entries(
+    db: Session, paper: Paper, student: Student, entries: list[dict], *, data_dir: Path
+) -> dict:
+    """核过的题入库（拍来的卷子和回填的练习卷走的都是这一段）：记题、记错题、记进学生模型。"""
     pages = {index: artifact for index, artifact in enumerate(pages_of(db, paper), 1)}
     images: dict[int, crops.Page] = {}
     shared = mistake_count = 0
@@ -1049,6 +1169,291 @@ def store_paper(db: Session, paper: Paper, resolution: dict, *, data_dir: Path) 
     )
     db.commit()
     return {"stored": True, "items": len(entries), "mistakes": mistake_count, "shared": shared}
+
+
+# ---------- 自己出的卷子：一键回填、按采分点批、升格 ----------
+
+
+def sheet_items(db: Session, sheet_id: int) -> list[WorksheetItem]:
+    return list(
+        db.scalars(
+            select(WorksheetItem)
+            .where(WorksheetItem.worksheet_id == sheet_id)
+            .order_by(WorksheetItem.at)
+        ).all()
+    )
+
+
+def is_subjective(subject: str, stage: str, qtype: str) -> bool:
+    """这个题型的答案不唯一（作文、阅读、简答）：对不上最终答案，按采分点批。"""
+    spec = qtypes.get(qtype, subject, stage)
+    return spec is not None and spec.check == qtypes.REVIEW
+
+
+def _fill_rows(payload: dict) -> dict[int, dict]:
+    rows: dict[int, dict] = {}
+    for row in payload.get("items") or []:
+        if isinstance(row, dict) and isinstance(row.get("at"), int):
+            rows[row["at"]] = row
+    return rows
+
+
+def create_fill_paper(db: Session, *, sheet, payload: dict) -> Paper:
+    """给一张做完的练习卷立一份卷子的档：来源记着这张练习卷，用时、考试日期记家长给的。"""
+    student = db.get(Student, sheet.student_id)
+    paper = Paper(
+        student_id=sheet.student_id,
+        subject=sheet.subject,
+        title=sheet.title,
+        exam_date=str(payload.get("exam_date") or "").strip()[:20],
+        grade=student.grade if student is not None else 0,
+        pages=[],
+        status=PaperStatus.IMPORTING,
+        worksheet_id=sheet.id,
+        minutes_taken=_number(payload.get("minutes")),
+    )
+    db.add(paper)
+    db.commit()
+    db.refresh(paper)
+    return paper
+
+
+async def _grade_fill(runtime: Runtime, db: Session, paper: Paper, payload: dict) -> dict:
+    """回填里带了作答、没给分的主观题：批改员按采分点批。批不出来的记成 None，请家长给分。"""
+    student = db.get(Student, paper.student_id)
+    stage = qtypes.stage_of(student.grade if student is not None else 12)
+    pack = load_subject_pack(paper.subject)
+    rows = _fill_rows(payload)
+    graded: dict[str, dict | None] = {}
+    for row in sheet_items(db, paper.worksheet_id or 0):
+        given = rows.get(row.at)
+        if given is None or given.get("score_got") is not None or row.question_id is None:
+            continue
+        answer = str(given.get("answer_text") or "").strip()
+        question = db.get(Question, row.question_id)
+        if not answer or question is None or not is_subjective(paper.subject, stage, row.qtype):
+            continue
+        full = _number(given.get("score_full")) or SUBJECTIVE_FULL
+        outcome = await invoke(
+            runtime.provider,
+            rubric_request(
+                pack,
+                question=question.stem,
+                reference_solution=reference_text(
+                    {
+                        "solution_steps": list(question.solution_steps),
+                        "final_answer": question.final_answer,
+                    }
+                ),
+                answer=answer,
+                full_score=full,
+            ),
+            student_id=paper.student_id,
+            log=runtime.log,
+            fallback=rubric_fallback(),
+            sleep=runtime.sleep,
+        )
+        if outcome.used_fallback:
+            graded[str(row.at)] = None
+            continue
+        verdict = check_rubric(outcome.value, full)
+        final = outcome.finalise(verdict.result, verdict.changes)
+        graded[str(row.at)] = {
+            "score_full": full,
+            "points": [point.model_dump() for point in final.points],
+            "score_got": final.score_got,
+            "advice": final.advice,
+            # 升格：以后每改一稿都接在后面（见 revise_item）。
+            "drafts": [
+                {
+                    "text": answer,
+                    "points": [point.model_dump() for point in final.points],
+                    "score_got": final.score_got,
+                    "advice": final.advice,
+                }
+            ],
+        }
+    return {"graded": graded}
+
+
+def fill_entries(db: Session, paper: Paper, payload: dict, graded: dict) -> list[dict]:
+    """回填的内容变成入库要的题：题干、参考解答来自练习卷出好的那道题；对错、得分、作答来自家长
+    （主观题没给分的，来自按采分点批的结果）。"""
+    student = db.get(Student, paper.student_id)
+    stage = qtypes.stage_of(student.grade if student is not None else 12)
+    rows = _fill_rows(payload)
+    entries: list[dict] = []
+    printed = 0
+    for row in sheet_items(db, paper.worksheet_id or 0):
+        given = rows.get(row.at) or {}
+        if row.status != "ok" or row.question_id is None:
+            continue
+        question = db.get(Question, row.question_id)
+        if question is None:
+            continue
+        # 卷面上的题号：没出出来的不印、后面的往前排，和印出来的卷子对得上。
+        printed += 1
+        answer = str(given.get("answer_text") or "").strip()
+        rubric = graded.get(str(row.at)) or None
+        subjective = is_subjective(paper.subject, stage, row.qtype)
+        full = (
+            _number(given.get("score_full"))
+            or (rubric or {}).get("score_full")
+            or (SUBJECTIVE_FULL if subjective else OBJECTIVE_FULL)
+        )
+        got = _number(given.get("score_got"))
+        if got is None and rubric is not None:
+            got = rubric["score_got"]
+        mark = str(given.get("mark") or "")
+        if mark not in MARK_WORDS:
+            if got is None:
+                # 没作答也没给分：没做；作了答可批不出来（多半是主观题没批出来）：没能判断。
+                mark = "blank" if not answer else "none"
+            else:
+                mark = "correct" if got >= full * 0.85 else "partial" if got > 0 else "wrong"
+        entries.append(
+            {
+                "number": str(printed),
+                "key": "",
+                "boxes": [],
+                "stem": question.stem,
+                "options": [],
+                "kind": "solve",
+                "figure_note": "",
+                "student_answer": answer,
+                "teacher_mark": "",
+                "score_full": full,
+                "score_got": got,
+                "mark": mark,
+                "kp_ids": list(question.kp_ids or ([row.kp_id] if row.kp_id else [])),
+                "tier": row.tier,
+                "question_type": row.qtype,
+                "solution_steps": list(question.solution_steps),
+                "final_answer": question.final_answer,
+                "key_idea": question.key_idea,
+                "grading": {"rubric": rubric} if rubric is not None else None,
+                "error_type": str(given.get("error_type") or ""),
+                "first_error_step": None,
+                "verification": question.verification,
+            }
+        )
+    return entries
+
+
+async def fill_paper(runtime: Runtime, db: Session, paper: Paper, run: PipelineRun) -> None:
+    """练习卷回填的流水线：批主观题、入库、写报告。每一步做完记一笔，续跑时从没做完的接着来。"""
+    done = step_outputs(db, run)
+    student = db.get(Student, paper.student_id)
+    pack = load_subject_pack(paper.subject)
+    payload = dict(run.context.get("fill") or {})
+    if "grade" not in done:
+        finish_step(db, run, "grade", await _grade_fill(runtime, db, paper, payload))
+        done = step_outputs(db, run)
+    stored = done.get("store")
+    if stored is None:
+        known = {
+            kp_id
+            for kp_id, _ in kb.catalogue_upto(
+                db, paper.grade or student.grade, subject=paper.subject
+            )
+        }
+        entries = clean_items(
+            fill_entries(db, paper, payload, done["grade"].get("graded") or {}), known
+        )
+        if not entries:
+            raise ValueError(NEED_ITEMS)
+        scored = [entry for entry in entries if entry["score_full"] is not None]
+        paper.total_score = _number(payload.get("total_score")) or (
+            sum(entry["score_full"] for entry in scored) if scored else None
+        )
+        got = [entry for entry in entries if entry["score_got"] is not None]
+        paper.score = _number(payload.get("score")) or (
+            sum(entry["score_got"] for entry in got) if got else None
+        )
+        stored = _store_entries(db, paper, student, entries, data_dir=Path(runtime.data_dir))
+        finish_step(db, run, "store", stored)
+    if "diagnose" not in done:
+        if stored.get("blank"):
+            finish_step(db, run, "diagnose", {"skipped": True}, status=StepStatus.SKIPPED)
+        else:
+            finish_step(db, run, "diagnose", await _diagnose(runtime, db, paper, student, pack))
+    if "insight" not in done:
+        finish_step(db, run, "insight", await _insight(runtime, db, paper, pack, stored))
+
+
+async def revise_item(
+    runtime: Runtime, db: Session, paper: Paper, item: PaperItem, text: str
+) -> dict:
+    """升格：第二稿按采分点再批一遍，两稿都留着；卷面上记的分取高的那次。
+
+    只有按采分点批过的题（回填时带了作答的主观题，或者拍来的卷子上答案不唯一的题）才改得了。
+    老师给过分的（拍来的卷子）：分是卷面上的事实，升格只记每一稿得了几分，不动卷面。
+    批不出来就明说，不动原来那份。
+    """
+    rubric = (item.grading or {}).get("rubric") if item.grading else None
+    if not rubric:
+        raise ValueError("这道题不是按采分点批的，做不了升格")
+    text = text.strip()
+    if not text:
+        raise ValueError("改过的稿子是空的")
+    pack = load_subject_pack(paper.subject)
+    full = float(rubric.get("score_full") or item.score_full or SUBJECTIVE_FULL)
+    outcome = await invoke(
+        runtime.provider,
+        rubric_request(
+            pack,
+            question=question_text({"stem": item.stem, "options": list(item.options)}),
+            reference_solution=reference_text(
+                {
+                    "solution_steps": list(item.solution_steps),
+                    "final_answer": item.final_answer,
+                }
+            ),
+            answer=text,
+            full_score=full,
+        ),
+        student_id=paper.student_id,
+        log=runtime.log,
+        fallback=rubric_fallback(),
+        sleep=runtime.sleep,
+    )
+    if outcome.used_fallback:
+        return {"ok": False, "reason": RUBRIC_FAILED_NOTE, "rubric": rubric}
+    verdict = check_rubric(outcome.value, full)
+    final = outcome.finalise(verdict.result, verdict.changes)
+    points = [point.model_dump() for point in final.points]
+    drafts = [
+        *(rubric.get("drafts") or []),
+        {"text": text, "points": points, "score_got": final.score_got, "advice": final.advice},
+    ]
+    best = max(draft["score_got"] for draft in drafts)
+    before = item.score_got if item.score_got is not None else 0.0
+    # 老师给的分不因为改了一稿就变：那是学校卷面上的分数，报告、曲线都照它算。
+    lifts = rubric.get("score_source") != "teacher" and best > before
+    item.grading = {
+        **(item.grading or {}),
+        "rubric": {
+            **rubric,
+            "points": points,
+            "score_got": final.score_got,
+            "advice": final.advice,
+            "drafts": drafts,
+            "best": best,
+        },
+    }
+    item.student_answer = text
+    if lifts:
+        # 卷面上的分记高的那次；总分跟着涨。
+        item.score_got = best
+        if paper.score is not None:
+            paper.score = round(paper.score + best - before, 1)
+        if item.mark in ("partial", "wrong") and best >= full * 0.85:
+            item.mark = "correct"
+    db.commit()
+    return {"ok": True, "rubric": item.grading["rubric"], "score_got": item.score_got}
+
+
+RUBRIC_FAILED_NOTE = "这一稿没能按采分点批出来，原来那份没动"
 
 
 def _crop(
@@ -1460,6 +1865,8 @@ def item_view(item: PaperItem, db: Session, pack) -> dict:
         "error_name": pack.error_type_name(item.error_type) if item.error_type else "",
         "first_error_step": item.first_error_step,
         "graded_correct": (item.grading or {}).get("final_correct"),
+        # 按采分点批过的（作文、阅读、简答）：采分点、每一稿、先改哪一处。
+        "rubric": (item.grading or {}).get("rubric") if item.grading else None,
     }
 
 
@@ -1502,6 +1909,8 @@ def summary(db: Session, paper: Paper) -> dict:
         "exam_date": paper.exam_date,
         "total_score": paper.total_score,
         "score": paper.score,
+        "worksheet_id": paper.worksheet_id,
+        "minutes_taken": paper.minutes_taken,
         "pages": len(pages),
         "first_page_url": f"/api/files/{pages[0].id}" if pages else "",
         "items": len(items),

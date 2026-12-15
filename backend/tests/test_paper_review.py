@@ -343,12 +343,10 @@ async def test_a_paper_is_reviewed_one_question_at_a_time(container, house):
             .order_by(Review.sequence)
         ).all()
         today = dates.today()
+        # 第 2 题错因是运算失误（手误一类的）：一共两轮，第一轮刚做过，第二轮 10 天后。
         assert [(row.status, row.due_day) for row in reviews] == [
             (ReviewStatus.DONE, dates.add_days(today, 1).isoformat()),
-            *[
-                (ReviewStatus.PENDING, dates.add_days(today, days).isoformat())
-                for days in (3, 7, 15, 30)
-            ],
+            *[(ReviewStatus.PENDING, dates.add_days(today, days).isoformat()) for days in (10,)],
         ]
         # 他当时怎么想的，记在这道错题上；有效讲法记进了记忆；卷子上的题不重复记进学生模型。
         assert mistakes.of_paper_item(db, second.id).note == "讲评时他说：我不记得当时怎么想的了"

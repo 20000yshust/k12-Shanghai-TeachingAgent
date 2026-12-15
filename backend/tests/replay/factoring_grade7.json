@@ -1,5 +1,5 @@
 {
- "about": "真实模型在一次练习里的原始输出，按调用顺序。由 export-replay 生成，给回归测试回放。",
+ "about": "真实模型在一次练习里的原始输出，按调用顺序。由 export-replay 生成，给回归测试回放。\n标成 rewritten／reflect_hold 的那几次是教练：学生独立做出了第 4 档以上的题，它夸一句（顺口问一句）就想换题，现在被关卡留下，题不换（见 guards 的 reflect_hold）。模型说的话没动，动的只是把关的结论；回放里的学生不答那句追问，点“换一题”往下走，和录的时候走的是同一条路。",
  "recorded_at": "2026-12-11T16:35:35.531466",
  "kp_id": "M7-0301",
  "grade": 7,
@@ -218,9 +218,11 @@
   {
    "role": "教练",
    "purpose": "coaching",
-   "status": "accepted",
+   "status": "rewritten",
    "failed": false,
-   "rules": [],
+   "rules": [
+    "reflect_hold"
+   ],
    "reply": "{\"reply\":\"连续两题都自己啃下来了，尤其丢掉负根那步很稳。下一题再上一个难度，走。\",\"next_action\":\"next_problem\",\"hint_level\":null,\"target\":\"\",\"student_state\":\"excited\",\"reason\":\"学生独立全对，按计划换下一题并自动升档\"}"
   },
   {
@@ -278,9 +280,11 @@
   {
    "role": "教练",
    "purpose": "coaching",
-   "status": "accepted",
+   "status": "rewritten",
    "failed": false,
-   "rules": [],
+   "rules": [
+    "reflect_hold"
+   ],
    "reply": "{\"reply\":\"这道压轴题三问全对，尤其用平方夹逼那一段，思路很顺。下一题再难一档，接着来。\",\"next_action\":\"next_problem\",\"hint_level\":null,\"target\":\"\",\"student_state\":\"excited\",\"reason\":\"学生独立做对压轴题，系统将难度上调一档，简短肯定后换题。\"}"
   },
   {

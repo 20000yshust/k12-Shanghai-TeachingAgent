@@ -79,6 +79,7 @@ const PURPOSES: Record<string, string> = {
   planning: "商量周计划",
   review_order: "排讲评次序",
   consolidating: "整理长期记忆",
+  lettering: "写月报",
   // 推荐员给拓展库里的材料写摘要、挂知识点。
   digesting: "写摘要",
 };

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from datetime import date, datetime, timedelta
 
 import pytest
@@ -976,3 +977,23 @@ def test_the_week_plan_is_discussed_adjusted_and_confirmed_over_http(app: App):
     assert past.status_code == 404
     bad = app.client.get("/api/weeks", params={"student_id": child["id"], "week_start": "x"})
     assert bad.status_code == 422
+
+
+def test_a_past_week_whose_report_is_not_written_is_closed_in_the_background(app: App):
+    """这个接口要往后台放任务，得跑在事件循环上：写成同步接口的话，那一页会直接打不开。"""
+    child = app.child("陈舟")
+    last = last_monday()
+    with app.container.db.session() as db:
+        planning.ensure_week(db, db.get(Student, child["id"]), last)  # 那一周排过计划
+    page = app.client.get(
+        "/api/weeks", params={"student_id": child["id"], "week_start": last.isoformat()}
+    )
+    assert page.status_code == 200, page.text
+    report = None
+    until = time.monotonic() + 6
+    while time.monotonic() < until and report is None:
+        with app.container.db.session() as db:
+            report = planning.week_report(db, child["id"], last)
+        if report is None:
+            time.sleep(0.02)
+    assert report is not None and report.kind == "weekly"

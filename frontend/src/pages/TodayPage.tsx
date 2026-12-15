@@ -296,6 +296,16 @@ export default function TodayPage() {
       </p>
       {error && <p className="banner danger">{error}</p>}
 
+      {/* 刚过完的那个月，教练写了封信：最上面给个入口。 */}
+      {plan?.letter && (
+        <p className="banner info">
+          {coach}给上个月的你写了一封信。{" "}
+          <Link className="link" to={`/reports/${plan.letter.id}`}>
+            看这封信
+          </Link>
+        </p>
+      )}
+
       {/* 初始化：还没开始过的请他做一遍；做过一半的，只请他把还不知道讲到哪的那几科标一下。同一件事只说一次。 */}
       {current.onboarding_state === "created" && (
         <p className="banner info onboarding-hint">

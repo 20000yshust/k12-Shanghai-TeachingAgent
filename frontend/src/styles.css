@@ -2359,6 +2359,13 @@ a.button.primary {
   margin-top: 8px;
 }
 
+/* 档案卡片上“主攻哪科”的那几个小选择框。 */
+.field.inline.weight select {
+  width: 6.5em;
+  min-width: 0;
+  padding: 5px 8px;
+}
+
 .field.inline.number input {
   width: 5.5em;
   min-width: 0;
@@ -2461,6 +2468,17 @@ a.button.primary {
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 10px 14px;
+}
+
+/* 按采分点批的主观题：采分点逐条摆着，下面是改一稿再交的地方。 */
+.rubric {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+}
+
+.rubric textarea {
+  margin: 6px 0;
 }
 
 .paper-item > summary {
@@ -2733,6 +2751,24 @@ button.page-cell {
 
 .report-card:hover {
   border-color: var(--primary);
+}
+
+/* 月报：一封信。开头、结尾是一段，中间几节各带一个小标题、一条一行。 */
+.letter-part {
+  margin-top: 16px;
+}
+
+.letter-part h3 {
+  margin: 0 0 6px;
+  font-size: 1.0667rem;
+}
+
+.letter ul.plain > li {
+  margin-bottom: 6px;
+}
+
+.letter-note {
+  margin-top: 12px;
 }
 
 .findings {
@@ -3671,6 +3707,19 @@ button.page-cell {
   gap: 22px;
 }
 
+/* 画像分的三个来历：覆盖率、深度、保鲜度并排。窄屏上叠起来。 */
+.profile-aspects {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+}
+
+@media (max-width: 760px) {
+  .profile-aspects {
+    grid-template-columns: 1fr;
+  }
+}
+
 .profile-bar {
   margin-bottom: 10px;
 }
@@ -4517,6 +4566,42 @@ button.page-cell {
 .sheet-predict li {
   margin-bottom: 4px;
   font-size: 0.9333rem;
+}
+
+/* 练习卷回填：一道题一块，对错、得分、作答。只在屏幕上，不印。 */
+.sheet-fill {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px 16px;
+  background: var(--surface);
+}
+
+.sheet-fill-list {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 520px;
+  overflow: auto;
+}
+
+.sheet-fill-list li {
+  border-top: 1px dashed var(--border);
+  padding-top: 10px;
+}
+
+.sheet-fill-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.sheet-fill-list textarea {
+  margin-top: 6px;
 }
 
 @media (max-width: 860px) {

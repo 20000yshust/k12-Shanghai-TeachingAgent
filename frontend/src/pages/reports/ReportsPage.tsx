@@ -38,6 +38,7 @@ export default function ReportsPage() {
       <h1 className="page-title">报告</h1>
       <p className="muted">
         数字由系统从记录里算出来，结论由诊断员写。每一条结论都带着证据，能点回原题。
+        每个月过完，教练还照这个月的记录给孩子写一封信。
       </p>
       {error && <p className="banner danger">{error}</p>}
       {!current ? (
@@ -74,7 +75,12 @@ export default function ReportsPage() {
                 <span className="badge">{subjectName(report.subject)}</span>
               </span>
               <strong>{DAY.format(new Date(report.created_at))}</strong>
-              <span className="muted small">{report.narrative}</span>
+              {/* 月报是一封长信：卡片上只带开头那一句。 */}
+              <span className="muted small">
+                {report.kind === "monthly"
+                  ? `${(report.narrative.split("\n")[0] ?? "").trim()}…`
+                  : report.narrative}
+              </span>
             </button>
           ))}
         </section>

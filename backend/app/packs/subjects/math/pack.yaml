@@ -25,6 +25,17 @@ error_types:
   - { id: strategy, name: 策略不会, description: 不知道从哪里下手，没有思路 }
   - { id: standard, name: 书写规范, description: 思路对，但步骤、格式不规范被扣分 }
   - { id: other, name: 其他, description: 以上都不是 }
+# 错因里算“手误一类的”：这样的错题只排两轮轻量复核，别的（概念、策略、分类）排五轮、变式换外壳。
+slip_types: [operation]
+# 思想方法的目录：跨章节的“怎么想”。出题员给每道题挑一两种，学生模型按它另记一笔（思想方法练得怎么样）。
+methods:
+  - { id: cases, name: 分类讨论, note: "该分情况的地方想得到、分得全，边界不漏", words: [分类讨论, 分情况, 分几种情况, 讨论, 取值范围, 最值] }
+  - { id: shape, name: 数形结合, note: "把式子画成图、从图里读出式子：数轴、坐标、函数图像、几何图形", words: [图像, 图象, 数形结合, 数轴, 坐标系, 画图, 看图] }
+  - { id: substitute, name: 换元与设参, note: "设一个新元或参数，把复杂的化成简单的", words: [换元, 设参, 参数, 设未知数, 设元, 辅助未知数] }
+  - { id: construct, name: 构造与反证, note: "构造辅助线、辅助函数、反例，或者从结论倒着推", words: [构造, 反证, 辅助线, 倒推, 逆推, 反例] }
+  - { id: transform, name: 转化与化归, note: "把没见过的化成学过的：降次、消元、化归到基本图形", words: [转化, 化归, 降次, 消元, 化为, 化简, 基本图形] }
+  - { id: special, name: 特殊化与极端, note: "先代特殊值、看极端情形找规律或排除", words: [特殊值, 特殊化, 极端, 特例, 赋值, 代入检验] }
+
 grading:
   method: handwritten_steps     # 拍手写解答，逐步批改
   auto_check: sympy             # 答案能用 SymPy 验算

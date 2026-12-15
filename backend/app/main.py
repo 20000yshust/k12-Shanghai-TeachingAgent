@@ -14,8 +14,8 @@ from fastapi.responses import FileResponse, JSONResponse
 from app import APP_VERSION, plugins
 from app.config import REPO_ROOT, Settings
 from app.container import Container
+from app.harness import monthly, weekly
 from app.harness import subjects as subject_book
-from app.harness import weekly
 from app.harness import worksheets as sheet_book
 from app.harness.sessions import SWEEP_EVERY, idle_sessions, recover_interrupted
 from app.harness.store import sweep_orphan_uploads
@@ -108,9 +108,11 @@ def build_app(settings: Settings | None = None) -> FastAPI:
         if container.settings.autoload_kb:
             with container.db.session_factory() as db:
                 subject_book.sync_at_start(db)
-        # 漏掉的补上：过日子的每日计划收掉、今天的排好；前几周没写的周报和记忆巩固放后台做。
+        # 漏掉的补上：过日子的每日计划收掉、今天的排好；前几周没写的周报和记忆巩固、
+        # 过完的月还没写的月报，放后台做。
         with container.db.session_factory() as db:
             weekly.catch_up(db, container.get_engine)
+            monthly.catch_up(db, container.get_engine)
         # 孩子直接关了网页、没点结束的练习：离开超过两个小时的，后台替他收尾（写小结、记观察）。
         # 开着应用的时候也每十分钟看一回。
         with container.db.session_factory() as db:

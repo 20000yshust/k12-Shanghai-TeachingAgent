@@ -129,6 +129,7 @@ export const END_REASONS: Record<string, string> = {
   reviews_done: "到期的错题都复习完了",
   diagnosis_done: "要测的知识点都测完了",
   paper_done: "卷子上要讲的题都讲完了",
+  mix_done: "这次盲测做完了",
 };
 
 /** 把模型吐出来的一串字排成能读的样子：能解析成 JSON 就一行一个字段。 */

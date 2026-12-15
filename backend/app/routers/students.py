@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.container import get_container, get_db
 from app.db.models import Student
 from app.harness import combos as combo_book
-from app.harness import onboarding, parent, planning, progress, promotion, student_model
+from app.harness import monthly, onboarding, parent, planning, progress, promotion, student_model
 from app.harness import profile as profile_book
 from app.harness import subjects as subject_book
 from app.llm.usage import utcnow
@@ -76,10 +76,14 @@ def update_student(
     student_id: int, payload: StudentUpdate, db: Session = Depends(get_db)
 ) -> StudentRead:
     student = _get_student(db, student_id)
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    fields = payload.model_dump(exclude_unset=True)
+    for field, value in fields.items():
         setattr(student, field, value)
     db.commit()
     db.refresh(student)
+    if "subject_weights" in fields:
+        # 改了哪一科主攻：这两周还没定的周计划照新的份数重排（见 planning.redraft_open_weeks）。
+        planning.redraft_open_weeks(db, student)
     return _read(db, student)
 
 
@@ -204,7 +208,10 @@ def today(student_id: int, db: Session = Depends(get_db)) -> dict:
     上面记着做完了哪几件，所以练完回来还是同一张单子。
     """
     student = _get_student(db, student_id)
-    return planning.day_view(db, student, planning.ensure_day(db, student))
+    view = planning.day_view(db, student, planning.ensure_day(db, student))
+    # 刚过完的那个月，教练写了信：最上面给个入口（见 monthly.latest_letter）。
+    view["letter"] = monthly.latest_letter(db, student_id)
+    return view
 
 
 # ---------- 初始化 ----------

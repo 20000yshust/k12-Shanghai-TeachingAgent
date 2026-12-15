@@ -22,6 +22,8 @@ export interface Student {
   daily_limit_minutes: number | null;
   /** 这个孩子卷子上的题（家长核过的）要不要放进公共题库。作答不进。 */
   share_questions: boolean;
+  /** 主攻学科各几份（1 到 5）：排周计划时那一科多排。没写的是 1。 */
+  subject_weights?: Record<string, number>;
   created_at: string;
   /** 要不要提醒家长升年级。高三没有再高的年级，to_grade 就是空的。 */
   promotion: { to_grade: number | null; due: boolean };
@@ -168,6 +170,44 @@ export interface Profile {
     scope_word: string;
     inside: number;
     percent: number;
+  };
+  /** 画像分的三个来历：覆盖率（学过的里练过几成）、深度（练过的现在还站得多高，隔久了往回收）、
+   *  保鲜度（练过的里隔得不久的占几成）；overall 是覆盖率 × 深度。后端没重启时没有。 */
+  aspects?: {
+    coverage: number;
+    depth: number;
+    freshness: number;
+    overall: number;
+    practised: number;
+    fresh: number;
+  };
+  /** 思想方法（分类讨论、数形结合……）练得怎么样，哪几种要留意。 */
+  methods?: {
+    stories: {
+      method_id: string;
+      name?: string;
+      items: number;
+      clean: number;
+      streak: number;
+      top: number;
+      day: string;
+    }[];
+    weak: {
+      method_id: string;
+      name: string;
+      items: number;
+      clean: number;
+      streak: number;
+      top: number;
+      day: string;
+    }[];
+  };
+  /** 平时单题用多久：考场配速看得出来个大概。 */
+  pacing?: {
+    items: number;
+    median: number | null;
+    quick: number;
+    quick_seconds: number;
   };
   facts: {
     sessions: number;
@@ -532,6 +572,8 @@ export interface SessionHead {
   title: string;
   /** 错题复习：做到第几道，后面还有几道到期的。别的练习是 null。 */
   reviews: { index: number; left: number } | null;
+  /** 混合盲测：做到第几道，一共几道。别的练习是 null。 */
+  mix: { index: number; total: number } | null;
   /** 补漏诊断：做到第几个知识点，后面还有几个。别的练习是 null。 */
   diagnosis: { index: number; left: number } | null;
   /** 试卷讲评：清单和每道题讲到哪了。别的练习是 null。 */
@@ -593,6 +635,10 @@ export interface Item {
   tier: number;
   kp_ids: string[];
   kp_names: string[];
+  /** 盲测：没交之前不说这道考哪个知识点（kp_names 是空的），交了才说。 */
+  blind: boolean;
+  /** 热身题：不是今天的主菜，是隔太久没练的先修，先做一道。 */
+  warm: boolean;
   stem: string;
   figure_note: string;
   attempts: number;
@@ -736,6 +782,9 @@ export interface MistakeEntry {
   status: MistakeStatus;
   status_word: string;
   origin: string;
+  /** 走哪条复习路线：slip 手误（轻量复核，两轮）、gap 没学会（专项拆解，五轮、变式换外壳）。 */
+  lane?: "slip" | "gap" | "";
+  lane_word?: string;
   created_at: string;
   /** 哪一科的错题。 */
   subject: string;
@@ -781,10 +830,13 @@ export interface MistakeBook {
 }
 
 export interface PlanEntry {
-  kind: "review" | "practice" | "diagnose" | "help" | "paper" | "explore";
+  kind:
+    "review" | "practice" | "diagnose" | "help" | "paper" | "explore" | "mix";
   title: string;
   reason: string;
   minutes: number;
+  /** 盲测是章内混合还是跨章混合。 */
+  scope?: string;
   /** 试卷讲评：讲的是哪份卷子。 */
   paper_id?: number;
   kp_id?: string;
@@ -820,6 +872,8 @@ export interface TodayPlan {
   due_reviews: number;
   entries: PlanEntry[];
   note: string;
+  /** 刚过完的那个月，教练写了信（月报）：页面最上面给个入口。过了些日子就不再提。 */
+  letter?: { id: number; period_start: string; period_end: string } | null;
   /** 家长还没说过学校讲到哪了：界面给出“去标一下”的入口。 */
   needs_progress: boolean;
   /** 还没标“讲到哪了”的是哪几科。 */
@@ -835,7 +889,7 @@ export type WeekStatus = "draft" | "confirmed" | "closed";
 
 export interface WeekSession {
   day: string;
-  kind: "review" | "practice" | "diagnose";
+  kind: "review" | "practice" | "diagnose" | "mix";
   kind_word: string;
   kp_id: string;
   kp_ids: string[];
@@ -858,6 +912,8 @@ export interface WeekDay {
   minutes: number;
   /** 一天按多少分钟排计划。 */
   limit: number;
+  /** 一天最多排几项学习（寒暑假两项）。 */
+  slots?: number;
 }
 
 export interface WeekTalkEntry {
@@ -874,7 +930,7 @@ export interface WeekTalkEntry {
 export interface WeekChange {
   op: "move" | "skip" | "add";
   day?: string;
-  kind?: "practice" | "review" | "diagnose";
+  kind?: "practice" | "review" | "diagnose" | "mix";
   kp_id?: string;
   to?: string;
   /** 复习、诊断是哪一科的。 */
@@ -905,6 +961,11 @@ export interface WeekPlan {
   can_talk: boolean;
   can_adjust: boolean;
   can_confirm: boolean;
+  /** 这一周是谁定的；初中起学生自己也能定（can_confirm_self）。 */
+  confirmed_by?: "parent" | "student" | "";
+  can_confirm_self?: boolean;
+  /** 寒暑假：一天排两项。 */
+  vacation?: string;
   report: { id: number; title: string } | null;
 }
 
@@ -1112,6 +1173,8 @@ export interface DraftItem {
       is_correct: boolean;
       issue: string;
     }[];
+    /** 答案不唯一的题（作文、阅读、简答）按采分点批的结果。 */
+    rubric?: Rubric | null;
   } | null;
   error_type?: string;
   error_name?: string;
@@ -1152,6 +1215,8 @@ export interface PaperItemView {
   error_name: string;
   first_error_step: number | null;
   graded_correct: boolean | null;
+  /** 按采分点批过的主观题：采分点、每一稿、先改哪一处。 */
+  rubric?: Rubric | null;
 }
 
 /** 录入一份卷子的进度：走到哪一步、几页里读完了几页。讲评的进度是另一个 PaperProgress。 */
@@ -1173,6 +1238,9 @@ export interface PaperView {
     score: number | null;
     status: PaperStatus;
     note: string;
+    /** 自己出的练习卷回填进来的：来源是哪张卷子、做了多久。 */
+    worksheet_id?: number | null;
+    minutes_taken?: number | null;
     created_at: string;
     confirmed_at: string | null;
   };
@@ -1532,7 +1600,49 @@ export interface ReportView {
   created_at: string;
   /** 起点报告、考后复盘打开来看的时候带着：这张卷子按档、按章、按题型考得怎么样，
    * 和同一科上一张比怎么样。列表里和别的报告是 null。 */
-  exam: { shape: ExamShape; compare: ExamCompare | null } | null;
+  exam: {
+    shape: ExamShape;
+    compare: ExamCompare | null;
+    /** 失分结构账：丢的分落在底盘、中档还是上限，哪种错因，几分是书写规范丢的。 */
+    ledger: LossLedger | null;
+  } | null;
+}
+
+/** 一份卷子的失分结构账。 */
+export interface LossLedger {
+  lost: number;
+  by_points: boolean;
+  tiers: {
+    code: string;
+    name: string;
+    note: string;
+    lost: number;
+    share: number;
+  }[];
+  errors: { error_type: string; name: string; lost: number }[];
+  standard_lost: number;
+  advice: string;
+  minutes: number | null;
+}
+
+/** 按采分点批一道主观题（作文、阅读、简答）的结果；drafts 是每一稿。 */
+export interface Rubric {
+  score_full: number;
+  /** 分是谁给的：老师给过的（拍来的卷子），升格也不动卷面上的分；没给过的，分由采分点来。 */
+  score_source?: "teacher" | "rubric";
+  /** 卷面上没印满分：满分是按 10 分假设的，只用来定对错。 */
+  full_assumed?: boolean;
+  /** 每条采分点值几分（value，各条加起来是满分）、拿到没有；总分是拿到的那几条加出来的。 */
+  points: { point: string; got: boolean; note: string; value?: number }[];
+  score_got: number;
+  advice: string;
+  best?: number;
+  drafts: {
+    text: string;
+    points: { point: string; got: boolean; note: string; value?: number }[];
+    score_got: number;
+    advice: string;
+  }[];
 }
 
 export interface KpPoint {
@@ -2037,6 +2147,8 @@ export interface WorksheetItem {
   /** 照哪种题型出的；没勾题型的卷子是空的。 */
   qtype: string;
   qtype_name: string;
+  /** 答案不唯一的题（作文、阅读、简答）：回填时把作答打进来，按采分点批。 */
+  subjective?: boolean;
   /** 纸上留多大的作答地方：blank 一大块；short 两三行；lines 几行横线；essay 一篇作文的地方；none 不留。 */
   work: "blank" | "short" | "lines" | "grid" | "essay" | "none";
   lines: number;
@@ -2054,6 +2166,8 @@ export interface WorksheetView {
   subject: string;
   subject_name: string;
   title: string;
+  /** 做完回填过的：录成的那份卷子。回填过就不再给回填的表。 */
+  paper_id?: number | null;
   /** drafting 还在出；ready 出好了；interrupted 出到一半停了，可以接着出 */
   status: "drafting" | "ready" | "interrupted";
   /** now 现在练到第几档就出第几档；up 比现在高一档；"3" 到 "6" 是固定出第几档 */
@@ -2146,6 +2260,8 @@ export interface MockChapter {
   kps: number;
   /** 其中孩子学过的几个（家长没说过讲到哪就是全部）。 */
   taught: number;
+  /** 毕业班的模拟卷照整个学段出：这一章是几年级的。 */
+  grade?: string;
 }
 
 /** 开一场模拟考试之前给家长看的：卷子长什么样、能考哪些章、大概多久多少钱。 */
@@ -2176,6 +2292,8 @@ export interface MockForm {
   predict_basis?: string;
   /** 这一科的内容在知识地图里记到低年级为止时，说一声照哪个年级的出；别的时候是空。 */
   scope?: string;
+  /** 照哪几个年级的章出：平时一个（本年级），毕业班是整个学段。 */
+  scope_grades?: number[];
 }
 
 /** 题库里的一道真题。 */

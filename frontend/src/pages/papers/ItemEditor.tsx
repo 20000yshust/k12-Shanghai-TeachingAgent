@@ -26,6 +26,10 @@ const SOURCE: Record<EditableItem["mark_source"], string> = {
   none: "",
 };
 
+function shown(score: number): string {
+  return Number.isInteger(score) ? String(score) : score.toFixed(1);
+}
+
 const KINDS = [
   { value: "choice", label: "选择题" },
   { value: "fill", label: "填空题" },
@@ -175,7 +179,10 @@ export default function ItemEditor({
             </strong>
             <span className="muted small">
               {[
-                SOURCE[item.mark_source],
+                // 答案不唯一的题是按采分点批出来的对错，不是按对错判的。
+                item.mark_source === "system" && item.grading?.rubric
+                  ? "批改员按采分点批的"
+                  : SOURCE[item.mark_source],
                 item.mark_word === "没能判断"
                   ? ""
                   : `系统建议：${item.mark_word}`,
@@ -215,6 +222,18 @@ export default function ItemEditor({
             </label>
           )}
           {item.mark_note && <p className="note-line">{item.mark_note}</p>}
+          {item.grading?.rubric && (
+            <p className="note-line">
+              按采分点：拿到 {shown(item.grading.rubric.score_got)} /{" "}
+              {shown(item.grading.rubric.score_full)} 分
+              {item.grading.rubric.full_assumed &&
+                "（卷面上没印满分，按 10 分算）"}
+              {item.grading.rubric.advice &&
+                `。先改哪一处：${item.grading.rubric.advice}`}
+              {item.mark_source === "teacher" &&
+                "。卷面上的分照老师给的记，采分点只是说分丢在哪。"}
+            </p>
+          )}
           {item.error_name && (
             <p className="muted small">
               批改员说的：错因是{item.error_name}

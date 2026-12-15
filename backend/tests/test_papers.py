@@ -520,16 +520,17 @@ async def test_confirming_stores_the_paper_mistakes_and_a_baseline_report(contai
         assert all(
             "x=5" not in question.stem and "小舟" not in question.origin for question in bank
         )
-        # 做错的题进了错题本，排好五次复习：1、3、7、15、30 天。
+        # 做错的题进了错题本。错因是运算失误（手误一类的）：只排两轮轻量复核，1、10 天后
+        # （没学会一类的才排五轮，见 tests/test_reviews.py）。
         mistake = db.scalars(select(Mistake).where(Mistake.student_id == elder)).one()
         assert mistake.kp_ids == [KP] and mistake.error_type == "operation"
-        assert mistake.origin == "卷子《六年级数学期中卷》第 2 题"
+        assert mistake.lane == "slip" and mistake.origin == "卷子《六年级数学期中卷》第 2 题"
         reviews = db.scalars(
             select(Review).where(Review.mistake_id == mistake.id).order_by(Review.sequence)
         ).all()
         today = dates.today()
         assert [review.due_day for review in reviews] == [
-            dates.add_days(today, days).isoformat() for days in (1, 3, 7, 15, 30)
+            dates.add_days(today, days).isoformat() for days in (1, 10)
         ]
         # 学生模型：这个知识点做了两题，对了一题。
         state = db.scalars(select(StudentKpState).where(StudentKpState.kp_id == KP)).one()

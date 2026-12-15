@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, replace
 
@@ -17,13 +18,14 @@ from app.db.models import (
     PaperItem,
     PipelineRun,
     PracticeSession,
+    Question,
     SessionItem,
     Speaker,
     Student,
     TurnKind,
 )
 from app.grades import grade_label
-from app.harness import drawing, guards, memory, mistakes
+from app.harness import drawing, guards, memory, mistakes, student_model
 from app.harness.guards import check_coach_turn, coach_fallback, salvage_reply
 from app.harness.invoke import Change, Runtime, invoke
 from app.harness.papers import MARK_WORDS
@@ -41,6 +43,14 @@ from app.packs import load_subject_pack, stage_for_grade
 
 # 带多少轮最近的对话给教练。带多了贵，带少了接不上话。
 HISTORY_TURNS = 8
+# 独立做出第几档以上的题，先回顾一步再换题（见 REFLECTING）：
+# 第 1 到 3 档的题做出得再多，也没什么可回头的。
+REFLECT_TIER = 4
+# 混合盲测的会话（见 sessions.Engine.begin）：几个知识点各出一道题，不亮考点。
+MODE_MIX = "mix"
+# 热身题在会话里的角色（SessionItem.role）：今天要练的知识点，它要先会的里面有隔太久没练的，
+# 先各做一道。见 student_model.stale_prerequisites。
+WARM_ROLE = "warm"
 
 # 解题辅导：学生带一道自己不会做的题来。和练习不同，没有下一题，教练只顺着他的思路带。
 HELPING = (
@@ -106,6 +116,40 @@ COMBINING = (
 COMBO_START = (
     "## 提示\n这是今天的第一次说话，题目已经准备好了，是一道组合题。打个招呼，"
     "用一句话说这道题要把{names}串起来才做得出，请学生开始；不要讲该从哪一步下手。"
+)
+# 做对了较难的一题：先回顾一步再换题。解题四步（弄清题、拟计划、执行、回顾）里最后一步最涨能力，
+# 以前是夸一句就换题，把它跳过去了。
+REFLECTING = (
+    "## 他做对了：先回顾一步\n"
+    "这道题他独立做对了，而且有点难度。夸一句就换题，最涨能力的一步就跳过去了："
+    "追问一句，只问一个——他是注意到哪个条件，才想到这样做的？还有没有别的路？"
+    "他答了，点一句把方法说破（“对，看到中点就想到中位线，这是个破题信号”），然后换下一题。"
+    "这道题用到哪种思想方法，下面写着：说破的时候点出它的名字，他这一种做得不稳的就多问一句"
+    "“你是怎么想到用它的”。\n"
+    "这一轮不要换题：问他，等他答。他要是说不想说、要下一题，照他。"
+)
+# 回顾过了一轮：方法说破了，换下一题，不接着展开。
+REFLECTED = (
+    "## 回顾过了\n"
+    "这道题的回顾做过一轮了，他说了他的想法。他还有问题就接着答；没有就换下一题，不要接着展开。"
+)
+# 盲测：这一组题各考一个知识点，不告诉他考哪个。练的就是自己判断该用学过的哪一样。
+MIXING = (
+    "## 这是一次盲测\n"
+    "这一组题各考一个知识点，题卡上不写考哪个：练的就是他自己判断该用学过的哪一样。"
+    "他交了之后，系统会把这道题考的是什么摆出来。在那之前不要说出这道题考哪个知识点，"
+    "也不要预告下一道考什么；他卡住了，问“你注意到哪些条件？这让你想到学过的什么？”，不点破。\n"
+    "他交了之后：先请他说说他是怎么判断该用哪一样的，再说批改结果。"
+)
+MIX_START = (
+    "## 提示\n这是今天的第一次说话，题目已经准备好了。打个招呼，请学生开始；"
+    "不要说这道题考哪个知识点。"
+)
+# 热身题：不是今天的主菜，是隔太久没练的先修。说一句就换，不展开。
+WARMING = (
+    "## 这是一道热身题\n"
+    "这一道不是今天的主菜：学生隔了些日子没练这个知识点，先做一道热热身，接下来才练今天的。"
+    "一句话请他开始就好；做对了夸一句就换，做错了点一句让他自己改，不展开。"
 )
 # 讲评试卷时插进来的一道变式题：做完回到卷子上。
 IN_PAPER = "\n\n这是讲评试卷时插进来的一道变式题：做完就回到卷子上讲下一道。"
@@ -202,6 +246,35 @@ def _paper_brief(db: Session, item: SessionItem, pack) -> str:
     return "\n".join(lines)
 
 
+def _method_brief(db: Session, item: SessionItem, pack, *, student_id: int, subject: str) -> str:
+    """这道题用到哪一两种思想方法（出题的时候定下的，见 packs.methods_of），他在这一种上练得怎么样。
+
+    跨章的那一层：知识点是一道题的内容，思想方法（分类讨论、数形结合……）是跨章通用的打法。
+    他做得不稳的那几种点出来，教练在回顾那一步会问到它（见 REFLECTING）。题上没记方法的不说。
+    """
+    question = db.get(Question, item.question_id) if item.question_id else None
+    ids = list((question.methods if question is not None else None) or [])
+    if not ids:
+        return ""
+    stories = student_model.method_stats(db, student_id=student_id, subject=subject)
+    weak = {story.method_id for story in student_model.weak_methods(stories)}
+    lines = []
+    for method_id in ids:
+        name = pack.method_name(method_id)
+        watched = (
+            "：他这一种做得不稳，做对以后回顾那一步，问他怎么想到用它的"
+            if method_id in weak
+            else ""
+        )
+        lines.append(f"- {name}{watched}")
+    return (
+        "## 这道题用到的思想方法\n"
+        + "\n".join(lines)
+        + "\n知识点是这道题的内容，思想方法是跨章通用的打法。"
+        "他答了“哪个条件让你想到这样做”，点破的时候把方法的名字说出来。"
+    )
+
+
 def _review_brief(db: Session, item: SessionItem, pack, *, helping: bool = False) -> str:
     """教练在复习里额外知道的：学生上次做错的是哪道题、错在哪一步、当时怎么写的。
 
@@ -266,6 +339,14 @@ DEFAULT_NEXT = {
     "give_hint": "give_hint：学生点了提示，按他点的等级给。",
     "next_problem": "next_problem：这道题已经处理完，可以换下一题。",
     "step_up": "next_problem：学生独立做对了，系统会把下一题调难一档。夸一句就换题，不用多讲。",
+    # 做对了较难的一题：先回顾一步（见 REFLECTING）。这一轮留在题上，问一句。
+    "reflect": (
+        "continue_problem：学生独立做出了较难的一题。先别换题，追问一句他是怎么想到的"
+        "（见上面“先回顾一步”），等他答。"
+    ),
+    "reflect_wrap": (
+        "next_problem：回顾做过了，换下一题。把他的说法点一句，不多讲；系统会把下一题调难一档。"
+    ),
     # 错题复习里交过之后，这次算过关还是没过关系统已经告诉学生了。
     "explore": "continue_problem：接着聊这个话题，一次只追问一个问题。他说不聊了就 end_session。",
     "review_done": (
@@ -293,6 +374,8 @@ class CoachInput:
     unsolved: str = ""  # 验题员没能先解出这道题时，它说的原因
     draft: bool = False  # 学生这一轮是给你看做到一半的过程，或者问你一句：不是交作业
     unread: bool = False  # 他发来的是照片，可是没认出上面写的字
+    reflect: str = ""  # ask 刚独立做出较难的一题，先回顾一步；wrap 回顾过了，换下一题
+    blind: bool = False  # 盲测：这道题考哪个知识点，他交之前不说
 
 
 def finished(item: SessionItem) -> bool:
@@ -315,6 +398,8 @@ class CoachStep:
     hint_level: int
     used_fallback: bool
     changes: list[Change]
+    # 教练急着换题、被留着回顾一步了：引擎接着摆一句“回顾一下再走”的提示。
+    held: bool = False
 
 
 def context(
@@ -369,6 +454,12 @@ def context(
         sections.append(f"## 当前题目（{where}，{tier}{kps}）\n{stem}")
         if combining and len(names) > 1:
             sections.append(COMBINING.format(names=_quoted(names.values())))
+        if item.role == WARM_ROLE:
+            sections.append(WARMING)
+        # 盲测里没交之前不说：思想方法的名字会漏出这道题考什么。
+        if not (coaching.blind and item.attempts == 0):
+            if methods := _method_brief(db, item, pack, student_id=student_id, subject=subject):
+                sections.append(methods)
         if item.solution_steps:
             steps = "\n".join(
                 f"{number}. {step}" for number, step in enumerate(item.solution_steps, 1)
@@ -397,6 +488,10 @@ def context(
             )
     if coaching.draft:
         sections.append(DRAFT_UNREAD if coaching.unread else DRAFT_LOOK)
+    if coaching.reflect:
+        sections.append(REFLECTING if coaching.reflect == "ask" else REFLECTED)
+    if coaching.blind:
+        sections.append(MIXING)
     sections.append(
         "## 默认下一步\n"
         + DEFAULT_NEXT.get(coaching.default_next, DEFAULT_NEXT["continue_problem"])
@@ -416,6 +511,8 @@ def context(
             if item is not None and item.paper_item_id
             else COMBO_START.format(names=_quoted(names.values()))
             if combining and len(names) > 1
+            else MIX_START
+            if coaching.blind
             else "## 提示\n这是今天的第一次说话，题目已经准备好了。打个招呼，请学生开始。"
         )
     return "\n\n".join(sections)
@@ -469,6 +566,7 @@ def _quoted(names: Iterable[str]) -> str:
 
 
 def _progress(item: SessionItem, pack, db: Session, grade: int) -> str:
+    """学生现在的进展。"""
     lines = []
     if len(item.kp_ids) > 1:
         # 组合题：最高练到第几档，看这几个里年级要求最高的那一个（和引擎里算的一样）。
@@ -561,6 +659,14 @@ async def turn(
             default_next="helped_variant_done" if item.review_id is not None else "helped_done",
         )
     pack = load_subject_pack(practice.subject)
+    last = _last_student_words(db, item) if item is not None else ""
+    if item is not None and not over:
+        if practice.mode == MODE_MIX:
+            # 盲测：他交过之前不说考什么；交了以后，后面的话照常说。
+            coaching = replace(coaching, blind=item.attempts == 0)
+        if worth_reflecting(practice, item):
+            # 独立做出了较难的一题：回顾过一轮没有，看他做对以后开没开口。
+            coaching = replace(coaching, reflect="ask" if not _reflected(db, item) else "wrap")
     request = coach_request(
         pack,
         stage_for_grade(student.grade),
@@ -599,6 +705,9 @@ async def turn(
     if over and item.source == str(ItemSource.PHOTO):
         # 这道题问完了：学生说问完了就换。“再练一道类似的”只认学生在页面上点，教练提了也不做。
         rules.update(skip_allowed=True, student_skips=guards.wants_skip(rules["recent"]))
+    if coaching.reflect == "ask" and guards.wants_skip(last):
+        # 刚做对，他不想回顾、要下一题：照他。
+        rules.update(skip_allowed=True, student_skips=True)
     verdict = check_coach_turn(
         outcome.value,
         final_answer=item.final_answer if item else "",
@@ -613,6 +722,8 @@ async def turn(
         stay_text=(STAY_HELPING if helping else guards.STAY),
         exploring=exploring,
         helping=helping,
+        reflect=coaching.reflect,
+        secrets=_secrets(db, item) if coaching.blind else (),
         **rules,
     )
     final_turn, changes = verdict.turn, list(verdict.changes)
@@ -645,7 +756,48 @@ async def turn(
             text=_reference_solution(item),
             meta={"why": "answer_mismatch"},
         )
-    return CoachStep(final, verdict.hint_level, outcome.used_fallback, verdict.changes)
+    held = any(change.rule == "reflect_hold" for change in verdict.changes)
+    return CoachStep(final, verdict.hint_level, outcome.used_fallback, verdict.changes, held)
+
+
+def worth_reflecting(practice: PracticeSession, item: SessionItem) -> bool:
+    """这道题值不值得回顾一步：练习里（不是复习题、不是诊断）独立做出的较难的一题。"""
+    if practice.mode not in (str(ItemSource.COACH), MODE_MIX):
+        return False
+    if item.review_id is not None or item.paper_item_id is not None:
+        return False
+    return (
+        item.tier >= REFLECT_TIER
+        and bool(item.grading)
+        and item.grading.get("score", 0) >= CLEAN_WIN
+        and bool((item.grading.get("result") or {}).get("final_correct"))
+    )
+
+
+def _reflected(db: Session, item: SessionItem) -> bool:
+    """做对以后他开口说过话没有：说过，回顾就算做过一轮了。"""
+    turns = turns_of_item(db, item.id)
+    graded = next((at for at, turn in enumerate(turns) if turn.kind == TurnKind.GRADING), None)
+    if graded is None:
+        return False
+    return any(
+        turn.speaker == Speaker.STUDENT and turn.kind == TurnKind.MESSAGE
+        for turn in turns[graded + 1 :]
+    )
+
+
+def _secrets(db: Session, item: SessionItem | None) -> list[str]:
+    """盲测里这一轮教练不许说出口的名字：知识点的名字，和名字里拆得开的几截
+    （“相似三角形的判定”里的“相似三角形”）。"""
+    found: list[str] = []
+    for kp_id in item.kp_ids if item is not None else []:
+        name = kb.kp_name(db, kp_id)
+        for part in re.split(r"[的、与和及]", name):
+            if len(part) >= 3 and part not in found:
+                found.append(part)
+        if name not in found:
+            found.append(name)
+    return found
 
 
 def _review_rules(db: Session, item: SessionItem | None, *, stated: str) -> dict:

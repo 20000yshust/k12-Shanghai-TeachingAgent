@@ -1,5 +1,10 @@
 import { day } from "../../labels";
-import type { ExamCounts, ExamGroup, ReportView } from "../../types";
+import type {
+  ExamCounts,
+  ExamGroup,
+  LossLedger,
+  ReportView,
+} from "../../types";
 import ProofLink from "../papers/ProofLink";
 import {
   BASIS_NOTE,
@@ -299,7 +304,65 @@ function CompareSection({ compare }: { compare: Compare }) {
   );
 }
 
-/** 起点报告、考后复盘里，卷子本身的账：按档、按章、按题型考得怎么样，和上一张比怎么样。 */
+const scoreWord = (score: number) =>
+  Number.isInteger(score) ? String(score) : score.toFixed(1);
+
+/** 失分结构账：丢的分落在底盘、中档还是上限，哪种错因丢得多，有几分是书写规范丢的。
+ *  同样丢 20 分，丢在底盘和丢在压轴，接下来该练的正好相反。 */
+function LedgerSection({ ledger }: { ledger: LossLedger }) {
+  return (
+    <section className="card">
+      <h2>分丢在哪</h2>
+      <div className="row wrap stats">
+        <div className="stat">
+          <strong>{scoreWord(ledger.lost)}</strong> 分没拿到
+        </div>
+        {ledger.minutes !== null && ledger.minutes > 0 && (
+          <div className="stat">
+            <strong>{ledger.minutes}</strong> 分钟做完
+          </div>
+        )}
+        <div className="stat">
+          <strong>{scoreWord(ledger.standard_lost)}</strong> 分是书写规范丢的
+        </div>
+      </div>
+      <div className="profile-aspects">
+        {ledger.tiers.map((row) => (
+          <div key={row.code} className="profile-bar">
+            <div className="row between">
+              <span>{row.name}</span>
+              <span className="muted small">
+                {scoreWord(row.lost)} 分 · {percent(row.share)}
+              </span>
+            </div>
+            <div className="bar">
+              <span style={{ width: `${Math.round(row.share * 100)}%` }} />
+            </div>
+            <span className="muted small">{row.note}</span>
+          </div>
+        ))}
+      </div>
+      {ledger.errors.length > 0 && (
+        <div className="row wrap">
+          <span className="muted small">按错因：</span>
+          {ledger.errors.map((row) => (
+            <span key={row.error_type} className="chip static">
+              {row.name} {scoreWord(row.lost)} 分
+            </span>
+          ))}
+        </div>
+      )}
+      {!ledger.by_points && (
+        <p className="muted small">
+          这份卷子的题没写分值，按题数算：没做对一道算丢一道，半对算半道。
+        </p>
+      )}
+      <p>{ledger.advice}</p>
+    </section>
+  );
+}
+
+/** 起点报告、考后复盘里，卷子本身的账：分丢在哪、按档、按章、按题型考得怎么样，和上一张比怎么样。 */
 export default function ExamSections({
   exam,
   numbers,
@@ -314,6 +377,7 @@ export default function ExamSections({
   const rate = typeof numbers.rate === "number" ? numbers.rate : null;
   return (
     <>
+      {exam.ledger && <LedgerSection ledger={exam.ledger} />}
       {exam.compare ? (
         <CompareSection compare={exam.compare} />
       ) : (

@@ -70,6 +70,7 @@ DRAFT_ONLY = "这一周的计划家长已经定了。要改，请家长先点“
 WEEK_OVER = "这一周过完了，计划不用再改"
 NOT_CONFIRMED = "这份计划家长还没定，不用重新商量"
 DIAGNOSED_ALREADY = "补漏诊断这几天做过了，这一周不再排"
+NOT_SELF_YET = "这个学段的周计划还是请家长定；想改，先跟教练商量，或者请家长调整"
 
 # 同一份周计划一次只商量一件事；正在收账的那几周不重复收。
 _LOCKS: dict[int, asyncio.Lock] = {}
@@ -132,6 +133,8 @@ def _session_text(db: Session, session: dict, *, tagged: bool = False) -> str:
     kind = session.get("kind")
     if kind == "review":
         return f"{tag}错题复习 {session.get('count', 0)} 道，{session['minutes']} 分钟"
+    if kind == planning.MODE_MIX:
+        return f"{tag}混合盲测 {session.get('count', 0)} 个练稳的知识点，{session['minutes']} 分钟"
     if kind == "diagnose":
         return f"{tag}补漏诊断 {session.get('count', 0)} 个知识点，{session['minutes']} 分钟"
     reason = f"：{session.get('reason')}" if session.get("reason") else ""
@@ -279,10 +282,23 @@ def adjust(db: Session, row: WeeklyPlan, changes: list[dict], *, today: date | N
     return {"notes": applied.notes, "refused": applied.refused}
 
 
-def confirm(db: Session, row: WeeklyPlan, *, note: str = "", today: date | None = None) -> None:
-    """家长看了草案（或者改过之后），点头。从这天起，每日计划照它排。"""
+def confirm(
+    db: Session,
+    row: WeeklyPlan,
+    *,
+    note: str = "",
+    today: date | None = None,
+    by: str = "parent",
+) -> None:
+    """看了草案（或者改过之后），点头。从这天起，每日计划照它排。
+
+    by 是谁定的：家长（parent），或者学生自己（student）。学生自己定要到他那个学段家长已经放手
+    （见 stages.yaml 的 student_autonomy）；小学阶段还是家长定。
+    """
     _require_open_draft(db, row, today=today)
     student = _student(db, row)
+    if by == "student" and stage_for_grade(student.grade).student_autonomy == "guided":
+        raise WeekError(NOT_SELF_YET)
     draft = deepcopy(row.draft or {})
     sessions = draft.get("sessions") or []
     # 草案排了补漏诊断，可孩子这几天已经做过了（每日计划上排的）：定了也不再排。
@@ -301,6 +317,7 @@ def confirm(db: Session, row: WeeklyPlan, *, note: str = "", today: date | None 
             {"who": "parent", "notes": [DIAGNOSED_ALREADY], "refused": []},
         ]
     row.status = WeeklyPlanStatus.CONFIRMED
+    row.confirmed_by = "student" if by == "student" else "parent"
     row.parent_note = note.strip()[:300]
     row.confirmed_at = utcnow()
     db.commit()
@@ -315,6 +332,7 @@ def reopen(db: Session, row: WeeklyPlan, *, today: date | None = None) -> None:
         raise WeekError(WEEK_OVER)
     row.status = WeeklyPlanStatus.DRAFT
     row.confirmed_at = None
+    row.confirmed_by = ""
     db.commit()
 
 
@@ -407,14 +425,20 @@ def week_facts(db: Session, student: Student, week_start: date) -> dict | None:
     }
 
 
-def _session_label(session: PracticeSession | None, *, with_time: bool = False) -> str:
-    """一次练习在报告里叫什么：周几的什么练习。同一天有几次的时候带上几点。"""
+def _session_label(
+    session: PracticeSession | None, *, with_time: bool = False, dated: bool = False
+) -> str:
+    """一次练习在报告里叫什么：周几的什么练习。同一天有几次的时候带上几点。
+
+    dated：带上几月几日。一个月里有好几个周几，月报里要靠日子分清。
+    """
     if session is None:
         return "一次练习"
     moment = planning.local_moment(session.ended_at)
     when = moment.strftime("%H:%M") if with_time else ""
+    day = f"{moment.month}月{moment.day}日" if dated else ""
     return (
-        f"{planning.WEEKDAYS[moment.weekday()]}{when and f' {when}'}的"
+        f"{day}{planning.WEEKDAYS[moment.weekday()]}{when and f' {when}'}的"
         f"{planning.KIND_WORDS.get(session.mode, '练习')}"
     )
 
@@ -429,34 +453,15 @@ def build_week_report(db: Session, student: Student, week_start: date) -> Report
     if facts is None:
         return None
     sessions, items, moves = facts["sessions"], facts["items"], facts["moves"]
-    by_id = {session.id: session for session in sessions}
 
     def clean(item: SessionItem) -> bool:
         return (item.grading or {}).get("score", 0) >= student_model.CLEAN_WIN
 
-    verdict = {
-        row["kp_id"]: row["status"]
-        for session in sessions
-        if session.mode == "diagnose"
-        for row in reports.judged(items_of(db, session))
-    }
-    per_kp: dict[str, dict] = {}
-    for item in items:
-        # diagnosed：这个知识点这一周的题全都出自补漏诊断。
-        diagnosed = by_id[item.session_id].mode == "diagnose"
-        for kp_id in (item.grading or {}).get("kp_ids") or []:
-            entry = per_kp.setdefault(
-                kp_id, {"items": 0, "clean": 0, "sessions": [], "diagnosed": diagnosed}
-            )
-            entry["items"] += 1
-            entry["clean"] += int(clean(item))
-            entry["diagnosed"] = entry["diagnosed"] and diagnosed
-            if item.session_id not in entry["sessions"]:
-                entry["sessions"].append(item.session_id)
     ups = [move for move in moves if move["to"] > move["from"]]
     downs = [move for move in moves if move["to"] < move["from"]]
     minutes = facts["minutes"]
     planned = facts["planned"]
+    conclusions, weak = kp_conclusions(db, student, sessions, items, moves)
     numbers = {
         "sessions": len(sessions),
         "minutes": sum(minutes.values()),
@@ -478,56 +483,8 @@ def build_week_report(db: Session, student: Student, week_start: date) -> Report
         "planned_done": sum(bool(entry.get("done")) for entry in planned),
         "limit": planning.daily_limit(student) // 60,
         "longest": max(minutes.values(), default=0),
-        "topics": len(per_kp),
+        "topics": sum(1 for row in conclusions if row["kp_id"]),
     }
-    conclusions = []
-    weak: list[tuple[str, str]] = []  # 这一周没练稳的知识点（状态、编号），不会的排在不稳的前面
-    for kp_id, entry in sorted(per_kp.items(), key=lambda pair: (-pair[1]["items"], pair[0])):
-        name = kb.kp_name(db, kp_id)
-        if entry["diagnosed"]:
-            status = verdict.get(kp_id, "missing")
-            done = (
-                f"补漏诊断里做了一道题，{reports.DONE_WORDS[status]}，"
-                if kp_id in verdict
-                else f"这一周做了 {entry['items']} 道题，"
-            )
-        else:
-            if entry["clean"] == entry["items"] and entry["items"] >= 2:
-                status = "mastered"
-            elif entry["clean"]:
-                status = "shaky"
-            else:
-                status = "missing"
-            done = f"这一周做了 {entry['items']} 道题，独立做对 {entry['clean']} 道，"
-        state = student_model.load(
-            db, student_id=student.id, kp_id=kp_id, tier_cap=kb.tier_cap(db, kp_id, student.grade)
-        )
-        text = f"{name}：{reports.STATUS_WORDS[status]}。{done}现在练第 {state.tier} 档"
-        moved = next((move for move in reversed(moves) if move["kp_id"] == kp_id), None)
-        if moved is not None:
-            word = "升了上来" if moved["to"] > moved["from"] else "调了下来"
-            text += f"，从第 {moved['from']} 档{word}"
-        labels = [_session_label(by_id.get(session_id)) for session_id in entry["sessions"]]
-        if len(set(labels)) != len(labels):
-            # 同一天同一种练习有好几次：带上几点，才分得清点回去的是哪一次。
-            labels = [
-                _session_label(by_id.get(session_id), with_time=True)
-                for session_id in entry["sessions"]
-            ]
-        conclusions.append(
-            {
-                "text": text,
-                "kp_id": kp_id,
-                "status": status,
-                "focus": False,
-                "evidence": [
-                    {"kind": "session", "id": session_id, "label": label}
-                    for session_id, label in zip(entry["sessions"], labels, strict=True)
-                ],
-            }
-        )
-        if status != "mastered":
-            weak.append((status, kp_id))
     # 下周先练的：这一周没练稳的，不会的在前；一周排得下几个就点几个，和正文里说的是同一份。
     ordered = sorted(weak, key=lambda pair: pair[0] != "missing")
     focus = [kp_id for _, kp_id in ordered[: planning.WEEK_FOCUS]]
@@ -545,6 +502,99 @@ def build_week_report(db: Session, student: Student, week_start: date) -> Report
         conclusions=conclusions,
         narrative=_week_story(db, numbers, ups, downs, week_start, focus),
     )
+
+
+def kp_conclusions(
+    db: Session,
+    student: Student,
+    sessions: list[PracticeSession],
+    items: list[SessionItem],
+    moves: list[dict],
+    *,
+    period: str = "这一周",
+    dated: bool = False,
+) -> tuple[list[dict], list[tuple[str, str]]]:
+    """这一段里每个知识点练得怎么样：一条结论（指向那几次练习，能点回去），和没练稳的清单。
+
+    结论按“每个知识点独立做对了多少”来下。一个知识点在这一段里只在补漏诊断里见过，稳不稳跟着
+    补漏诊断报告走：那里是一道题定，两边说的是同一件事。周报、月报共用；月报里练习的名字带上
+    几月几日（dated），一个月里有好几个周几。
+    """
+    by_id = {session.id: session for session in sessions}
+
+    def clean(item: SessionItem) -> bool:
+        return (item.grading or {}).get("score", 0) >= student_model.CLEAN_WIN
+
+    verdict = {
+        row["kp_id"]: row["status"]
+        for session in sessions
+        if session.mode == "diagnose"
+        for row in reports.judged(items_of(db, session))
+    }
+    per_kp: dict[str, dict] = {}
+    for item in items:
+        # diagnosed：这个知识点这一段的题全都出自补漏诊断。
+        diagnosed = by_id[item.session_id].mode == "diagnose"
+        for kp_id in (item.grading or {}).get("kp_ids") or []:
+            entry = per_kp.setdefault(
+                kp_id, {"items": 0, "clean": 0, "sessions": [], "diagnosed": diagnosed}
+            )
+            entry["items"] += 1
+            entry["clean"] += int(clean(item))
+            entry["diagnosed"] = entry["diagnosed"] and diagnosed
+            if item.session_id not in entry["sessions"]:
+                entry["sessions"].append(item.session_id)
+    conclusions = []
+    weak: list[tuple[str, str]] = []  # 没练稳的知识点（状态、编号），不会的排在不稳的前面
+    for kp_id, entry in sorted(per_kp.items(), key=lambda pair: (-pair[1]["items"], pair[0])):
+        name = kb.kp_name(db, kp_id)
+        if entry["diagnosed"]:
+            status = verdict.get(kp_id, "missing")
+            done = (
+                f"补漏诊断里做了一道题，{reports.DONE_WORDS[status]}，"
+                if kp_id in verdict
+                else f"{period}做了 {entry['items']} 道题，"
+            )
+        else:
+            if entry["clean"] == entry["items"] and entry["items"] >= 2:
+                status = "mastered"
+            elif entry["clean"]:
+                status = "shaky"
+            else:
+                status = "missing"
+            done = f"{period}做了 {entry['items']} 道题，独立做对 {entry['clean']} 道，"
+        state = student_model.load(
+            db, student_id=student.id, kp_id=kp_id, tier_cap=kb.tier_cap(db, kp_id, student.grade)
+        )
+        text = f"{name}：{reports.STATUS_WORDS[status]}。{done}现在练第 {state.tier} 档"
+        moved = next((move for move in reversed(moves) if move["kp_id"] == kp_id), None)
+        if moved is not None:
+            word = "升了上来" if moved["to"] > moved["from"] else "调了下来"
+            text += f"，从第 {moved['from']} 档{word}"
+        labels = [
+            _session_label(by_id.get(session_id), dated=dated) for session_id in entry["sessions"]
+        ]
+        if len(set(labels)) != len(labels):
+            # 同一天同一种练习有好几次：带上几点，才分得清点回去的是哪一次。
+            labels = [
+                _session_label(by_id.get(session_id), with_time=True, dated=dated)
+                for session_id in entry["sessions"]
+            ]
+        conclusions.append(
+            {
+                "text": text,
+                "kp_id": kp_id,
+                "status": status,
+                "focus": False,
+                "evidence": [
+                    {"kind": "session", "id": session_id, "label": label}
+                    for session_id, label in zip(entry["sessions"], labels, strict=True)
+                ],
+            }
+        )
+        if status != "mastered":
+            weak.append((status, kp_id))
+    return conclusions, weak
 
 
 def _week_story(

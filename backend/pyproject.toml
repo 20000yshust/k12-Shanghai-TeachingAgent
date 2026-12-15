@@ -1,6 +1,6 @@
 [project]
 name = "tutor-agent-backend"
-version = "0.5.1"
+version = "0.6.0"
 description = "课外辅导 Agent 后端"
 requires-python = ">=3.11"
 dependencies = [

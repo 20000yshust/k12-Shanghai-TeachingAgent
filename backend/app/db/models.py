@@ -192,6 +192,9 @@ class Student(Base, TimestampMixin):
     # 这个孩子卷子上的题（家长在确认卡上核过的），要不要放进公共题库给另一个孩子练。作答不进公共库。
     share_questions: Mapped[bool] = mapped_column(default=True)
     archived_at: Mapped[datetime | None] = mapped_column(default=None)
+    # 本阶段的主攻学科：学科 → 排计划的份数（1 到 5），没写的算 1。优势科低频保鲜、弱科集中火力，
+    # 家长定（见 planning.weights_of）。
+    subject_weights: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
 class LlmCallLog(Base):
@@ -296,6 +299,10 @@ class Question(Base, TimestampMixin):
     figures: Mapped[dict | None] = mapped_column(
         JSON, default=None
     )  # 配图的画法，见 harness.drawing
+    # 这道题主要用到哪个思想方法（分类讨论、数形结合、守恒法……）：学科包里目录的编号，
+    # 出题员提议、代码按目录核过；没提议的按知识点名字和关键思路里的词对出来
+    # （见 packs.methods_of）。
+    methods: Mapped[list] = mapped_column(JSON, default=list)
     status: Mapped[str] = mapped_column(default="active", index=True)  # active / retired
     retired_reason: Mapped[str] = mapped_column(default="")
     times_used: Mapped[int] = mapped_column(default=0)
@@ -370,6 +377,9 @@ class SessionItem(Base, TimestampMixin, StudentScopedMixin):
     # 解题辅导的题（学生自己带来的）配的图：画法、要的哪种图、解答分几步、画得怎么样
     # （见 harness/drawing.py）。练习、练习卷的题图存在题库那道题上，这里空着。
     figures: Mapped[dict | None] = mapped_column(JSON, default=None)
+    # 这道题在这次练习里是干什么的：空的是正式的题；warm 是开头的热身题（练新课之前，
+    # 先把久没练的先修知识点唤醒，见 Engine.begin）。
+    role: Mapped[str] = mapped_column(default="")
 
 
 class SessionTurn(Base, StudentScopedMixin):
@@ -544,6 +554,10 @@ class Paper(Base, TimestampMixin, StudentScopedMixin):
     pages: Mapped[list] = mapped_column(JSON, default=list)  # 每一页照片的编号，按页序
     note: Mapped[str] = mapped_column(default="")
     confirmed_at: Mapped[datetime | None] = mapped_column(default=None)
+    # 自己出的练习卷、模拟卷做完回填进来的：是哪一张卷子。拍照录进来的卷子这里是空的。
+    worksheet_id: Mapped[int | None] = mapped_column(ForeignKey("worksheets.id"), default=None)
+    # 孩子做完这份卷子用了几分钟（回填时家长填的）。限时卷看配速用；拍照录的卷子不知道，是空的。
+    minutes_taken: Mapped[int | None] = mapped_column(default=None)
 
 
 class PaperItem(Base, TimestampMixin, StudentScopedMixin):
@@ -612,6 +626,9 @@ class Mistake(Base, TimestampMixin, StudentScopedMixin):
     last_reviewed_at: Mapped[datetime | None] = mapped_column(default=None)
     closed_at: Mapped[datetime | None] = mapped_column(default=None)
     note: Mapped[str] = mapped_column(default="")
+    # 这道错题走哪条复习路线（见 harness/mistakes.py）：slip 手误一类的，两轮轻量复核；
+    # gap 概念、策略一类的，五轮，变式题换外壳。记下的时候按错因定。
+    lane: Mapped[str] = mapped_column(default="")
 
 
 class Review(Base, TimestampMixin, StudentScopedMixin):
@@ -672,6 +689,9 @@ class WeeklyPlan(Base, TimestampMixin, StudentScopedMixin):
     parent_note: Mapped[str] = mapped_column(default="")
     confirmed_at: Mapped[datetime | None] = mapped_column(default=None)
     closed_at: Mapped[datetime | None] = mapped_column(default=None)
+    # 谁定的这一周：parent 家长；student 孩子自己（家长放手的学段才许，见 weekly.confirm）。
+    # 以前的都是家长定的，这里是空的。
+    confirmed_by: Mapped[str] = mapped_column(default="")
 
 
 class Report(Base, TimestampMixin, StudentScopedMixin):

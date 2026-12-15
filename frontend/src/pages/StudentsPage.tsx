@@ -195,6 +195,25 @@ export default function StudentsPage() {
     }
   }
 
+  /** 哪一科主攻：份数多的，排计划时多排几回（见后端 planning.weight_of）。
+   *  改了以后这两周还没定的周计划会照新的份数重排。 */
+  async function weigh(student: Student, subjectId: string, share: number) {
+    setBusy(true);
+    try {
+      await api.students.update(student.id, {
+        subject_weights: {
+          ...(student.subject_weights ?? {}),
+          [subjectId]: share,
+        },
+      });
+      await load();
+    } catch (reason) {
+      setError(describeError(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function archive(student: Student) {
     const message = `归档“${student.name}”的档案？它会从列表里消失，数据保留。`;
     if (!window.confirm(message)) return;
@@ -325,6 +344,31 @@ export default function StudentsPage() {
                     );
                   })}
                 </div>
+                {/* 学好几科的：哪一科主攻。各科照常是各一份，主攻的那科排计划时多排。 */}
+                {student.subjects.length > 1 && (
+                  <div className="row wrap">
+                    <span className="muted small">主攻哪科：</span>
+                    {student.subjects.map((id) => (
+                      <label key={id} className="field inline weight">
+                        <span>{subjectName(boot, id)}</span>
+                        <select
+                          aria-label={`${subjectName(boot, id)}排几份`}
+                          value={String(student.subject_weights?.[id] ?? 1)}
+                          disabled={busy}
+                          onChange={(event) =>
+                            void weigh(student, id, Number(event.target.value))
+                          }
+                        >
+                          {[1, 2, 3, 4, 5].map((share) => (
+                            <option key={share} value={share}>
+                              {share === 1 ? "照常" : `${share} 份`}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    ))}
+                  </div>
+                )}
                 <div className="row wrap">
                   <span className="muted small">学科画像：</span>
                   {subjectRows(student).map((row) => {

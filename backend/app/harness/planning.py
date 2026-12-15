@@ -36,7 +36,7 @@ from app.db.models import (
     WeeklyPlan,
     WeeklyPlanStatus,
 )
-from app.harness import combos, mistakes, paper_review, papers, progress, student_model
+from app.harness import combos, curiosity, mistakes, paper_review, papers, progress, student_model
 from app.harness import subjects as subject_book
 from app.harness.store import focus_kps
 from app.kb import store as kb
@@ -56,8 +56,14 @@ GAP_ITEMS = 5
 MAX_CHANGES = 12
 # 界面上给家长挑的、可以加进周计划的知识点。
 TOPIC_CHOICES = 10
-# 一周里的练习和诊断合称“学习”：一天最多排一项。复习不算，它看到期就做。
-STUDY = ("practice", "diagnose")
+# 一周里的练习、诊断、盲测合称“学习”：一天最多排一项（寒暑假两项，见 per_day）。
+# 复习不算，它看到期就做。
+STUDY = ("practice", "diagnose", "mix")
+# 混合盲测一道题大概几分钟（见 student_model.mix_groups）。
+MIX_MINUTES = 6
+MODE_MIX = "mix"
+# 寒暑假（按上海的校历）：这期间一天可以排两项，一天的量也放大（见 stages.yaml）。
+VACATIONS = (("winter", (1, 20), (2, 15)), ("summer", (7, 1), (8, 31)))
 
 WEEKDAYS = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 PLAN_WORDS = {
@@ -77,6 +83,7 @@ KIND_WORDS = {
     "help": "解题辅导",
     "paper": "试卷讲评",
     "explore": "课外探索",
+    "mix": "混合盲测",
 }
 # 模型或家长说“哪一天”：日期、周三、今天、明天都认。
 _DATE_WORD = re.compile(r"(\d{4})-(\d{1,2})-(\d{1,2})")
@@ -99,13 +106,34 @@ def local_day(value: datetime) -> date:
     return local_moment(value).date()
 
 
-def daily_limit(student: Student) -> int:
-    """一天按多少秒排计划。孩子档案上设了就按它，没设按学段。
+def daily_limit(student: Student, day: date | None = None) -> int:
+    """一天按多少秒排计划。孩子档案上设了就按它；没设，寒暑假按学段的假期量、平时按学段的量。
 
     只是排计划的量，不是硬上限：练超了、多开几次，代码都不拦。
     """
     stage = stage_for_grade(student.grade)
-    return (student.daily_limit_minutes or stage.daily_limit_minutes) * 60
+    on_vacation = bool(vacation(day or dates.today()))
+    unset = stage.vacation_daily_limit_minutes if on_vacation else 0
+    return (student.daily_limit_minutes or unset or stage.daily_limit_minutes) * 60
+
+
+def vacation(day: date) -> str:
+    """这一天在不在寒暑假里：winter、summer，不在是空串。"""
+    for name, start, end in VACATIONS:
+        if date(day.year, *start) <= day <= date(day.year, *end):
+            return name
+    return ""
+
+
+def per_day(student: Student, day: date) -> int:
+    """这一天最多排几项学习（练习、诊断、盲测合起来）。寒暑假不上学，排两项。"""
+    return 2 if vacation(day) else 1
+
+
+def weight_of(student: Student, subject: str) -> int:
+    """这一科在这个孩子身上是几份（主攻学科，1 到 5）。没写的是 1：各科平等。"""
+    value = (student.subject_weights or {}).get(subject, 1)
+    return value if isinstance(value, int) and 1 <= value <= 5 else 1
 
 
 def used_on(db: Session, student: Student, day: date) -> int:
@@ -205,7 +233,11 @@ def focus_of_report(db: Session, student: Student, *, subject: str) -> list[tupl
 
 
 def practice_order(db: Session, student: Student, *, subject: str) -> list[tuple[str, str]]:
-    """今天可以练的知识点，该先练谁的排在前面。每一条带着一句理由。"""
+    """今天可以练的知识点，该先练谁的排在前面。每一条带着一句理由。
+
+    课外探索里问过、问过以后还没练的（见 curiosity）排在正在学的、上次没做出来的后面，
+    别的学过了的前面：他是自己想知道才来练的，比“学过了”更该早点排到。
+    """
     states = {
         row.kp_id: row
         for row in db.scalars(
@@ -236,16 +268,31 @@ def practice_order(db: Session, student: Student, *, subject: str) -> list[tuple
         return f"{where}，有一阵没练了" if idle else where
 
     # 讲得越近的越靠前：先按年级，再按课本顺序，都是从后往前。
+    def rows_ids(rows: list[tuple[str, str]]) -> set[str]:
+        return {kp_id for kp_id, _ in rows}
+
     def recent_first(kp_id: str) -> tuple[int, str]:
         point = points[kp_id]
         return point.grade, kp_id
 
+    eager = {entry.kp_id: entry for entry in curiosity.asked(db, student.id, subject=subject)}
+
+    def curious(rows: list[tuple[str, str]], allowed: set[str]) -> list[tuple[str, str]]:
+        """rows 里他探索时问过的那几个（allowed 之内的），换成问过的理由，挪到最前面。"""
+        asked = [
+            (kp_id, curiosity.reason(eager[kp_id]))
+            for kp_id in eager
+            if kp_id in rows_ids(rows) & allowed
+        ]
+        asked_ids = {kp_id for kp_id, _ in asked}
+        return asked + [row for row in rows if row[0] not in asked_ids]
+
     taught = progress.taught_kps(db, student, subject=subject)
     if taught is None:
-        # 家长没说过讲到哪了：只排练过的知识点，没讲过的章不能乱推。
+        # 家长没说过讲到哪了：只排练过的知识点，没讲过的章不能乱推。问过的也只在练过的里面挑。
         tried = [kp_id for kp_id in states if attempts(kp_id) > 0 and kp_id in points]
         latest_first = sorted(tried, key=recent_first, reverse=True)
-        return [(kp_id, why(kp_id, "以前练过")) for kp_id in latest_first]
+        return curious([(kp_id, why(kp_id, "以前练过")) for kp_id in latest_first], set(tried))
 
     current = [
         kp_id for kp_id in progress.current_kps(db, student, subject=subject) if kp_id in taught
@@ -267,15 +314,15 @@ def practice_order(db: Session, student: Student, *, subject: str) -> list[tuple
     ordered = [(kp_id, why(kp_id, "正在学这一章")) for kp_id in current]
     # 上次没做出来的，掌握度最低的先来；其余的，最久没练的在前。
     ordered += sorted(weak, key=lambda pair: states[pair[0]].rating)
-    ordered += thin
-    ordered += sorted(
+    thin += sorted(
         rest,
         key=lambda pair: (
             states[pair[0]].last_practised_at is not None,
             states[pair[0]].last_practised_at,
         ),
     )
-    return ordered
+    # 学过了、还没怎么练的和练稳了的里面，他探索时问过的往前挪；正在学的、上次没做出来的照旧在前面。
+    return ordered + curious(thin, set(taught))
 
 
 def candidates(
@@ -292,12 +339,12 @@ def candidates(
     """
     if subject is not None:
         return _in_subject(db, student, subject)
-    lists = [
-        _in_subject(db, student, subject_id)
-        for subject_id in subjects or subject_book.of_student(db, student)
-    ]
+    chosen = subjects or subject_book.of_student(db, student)
+    lists = [_in_subject(db, student, subject_id) for subject_id in chosen]
     reasons = {kp_id: reason for rows in lists for kp_id, reason in rows}
-    order = interleave([[kp_id for kp_id, _ in rows] for rows in lists])
+    # 主攻的那一科一轮多取几个（见 weight_of）。
+    weights = [weight_of(student, subject_id) for subject_id in chosen]
+    order = interleave([[kp_id for kp_id, _ in rows] for rows in lists], weights)
     return [(kp_id, reasons[kp_id]) for kp_id in order]
 
 
@@ -313,16 +360,29 @@ def _in_subject(db: Session, student: Student, subject: str) -> list[tuple[str, 
     return ordered
 
 
-def interleave(lists: list[list[str]]) -> list[str]:
-    """几份名单轮着各取一个，合成一份，重复的只留第一次。哪一科都不会被挤到最后。"""
+def interleave(lists: list[list[str]], weights: list[int] | None = None) -> list[str]:
+    """几份名单轮着各取一个，合成一份，重复的只留第一次。哪一科都不会被挤到最后。
+
+    说了 weights 就按份数取：主攻的那一科一轮取几个（见 weight_of），别的照旧一个。
+    """
+    weights = weights or [1] * len(lists)
     merged: list[str] = []
     seen: set[str] = set()
-    for at in range(max((len(items) for items in lists), default=0)):
-        for items in lists:
-            if at < len(items) and items[at] not in seen:
-                seen.add(items[at])
-                merged.append(items[at])
-    return merged
+    at = [0] * len(lists)
+    while True:
+        moved = False
+        for index, items in enumerate(lists):
+            for _ in range(max(1, weights[index] if index < len(weights) else 1)):
+                while at[index] < len(items) and items[at[index]] in seen:
+                    at[index] += 1
+                if at[index] >= len(items):
+                    break
+                seen.add(items[at[index]])
+                merged.append(items[at[index]])
+                at[index] += 1
+                moved = True
+        if not moved:
+            return merged
 
 
 # ---------- 从这个知识点往下走 ----------
@@ -663,6 +723,21 @@ def layout(db: Session, student: Student, day: date) -> dict:
             # 周计划里写了这一天练多久，就按它，不按默认的十分钟。
             entry["minutes"] = session.get("minutes") or entry["minutes"]
             entries.append(entry)
+        elif session.get("kind") == MODE_MIX:
+            # 盲测：周计划上排的照搬，页面上给出去处。
+            entries.append(
+                {
+                    "kind": session["kind"],
+                    "kp_id": "",
+                    "kp_ids": list(session.get("kp_ids") or []),
+                    "count": session.get("count", 0),
+                    "title": session.get("title") or KIND_WORDS[session["kind"]],
+                    "reason": session.get("reason", ""),
+                    "minutes": session.get("minutes") or MIX_MINUTES,
+                    "subject": subject_of_session(db, session),
+                    **({"scope": session["scope"]} if session.get("scope") else {}),
+                }
+            )
     used = sum(entry["minutes"] for entry in entries)
     # 这一周周计划里已经排了哪几科的诊断：这一科今天不再另排一次。
     diagnosed = {
@@ -795,6 +870,20 @@ def _unplanned(db: Session, practice: PracticeSession, minutes: int) -> dict:
     """计划外的练习也记一笔：今天实际做了什么，回头看的时候对得上。"""
     kind = {"coach": "practice", "photo": "help"}.get(practice.mode, practice.mode)
     kps = focus_kps(practice)
+    if practice.mode == MODE_MIX:
+        return {
+            "kind": MODE_MIX,
+            "title": KIND_WORDS[MODE_MIX],
+            "reason": "计划外做的",
+            "minutes": minutes,
+            "kp_id": "",
+            "kp_ids": list(kps),
+            "count": len(kps),
+            "done": True,
+            "session_ids": [practice.id],
+            "subject": practice.subject,
+            "unplanned": True,
+        }
     if len(kps) > 1:
         # 组合题：围着几个知识点练的，计划上没有对应的哪一条，记成自己搭的一次练习。
         return {
@@ -872,7 +961,9 @@ def settle_session(db: Session, practice: PracticeSession) -> DailyPlan | None:
             entries.append(_unplanned(db, practice, minutes))
     else:
         # 组合题不对应计划上的哪一条“练某个知识点”：记成自己搭的一次，别把单练的那条打上勾。
-        combo = len(focus_kps(practice)) > 1
+        # 盲测对得上计划上的“混合盲测”：一科一条。
+        mix = practice.mode == MODE_MIX
+        combo = len(focus_kps(practice)) > 1 and not mix
         key = "diagnose" if practice.mode == "diagnose" else practice.focus_kp_id
         paper_id = practice.paper_id if practice.mode == paper_review.MODE else None
         for entry in entries:
@@ -887,6 +978,16 @@ def settle_session(db: Session, practice: PracticeSession) -> DailyPlan | None:
                 if not entry["done"]:
                     left = len(paper_review.targets(db, paper)) if paper is not None else 0
                     entry["title"] = f"讲评《{practice.title}》（还剩 {left} 道）"
+            elif (
+                mix
+                and entry["kind"] == MODE_MIX
+                and entry.get("subject", "")
+                in (
+                    "",
+                    practice.subject,
+                )
+            ):
+                entry["done"] = True
             elif (
                 entry["kind"] in ("practice", "diagnose")
                 and entry.get("subject", "") in ("", practice.subject)
@@ -1066,14 +1167,14 @@ def draft_week(
     db: Session, student: Student, week_start: date, *, today: date | None = None
 ) -> dict:
     """一周的草案，由代码排：错题哪天到期哪天复习（一科一条）；这个孩子学的每一科，
-    要练的知识点轮着来，均匀摊在放得下的日子里；哪一科学过没测过的知识点多，就给那一科
-    排一次补漏诊断。过去的日程不排。
+    要练的知识点轮着来（主攻的那一科多排，见 weight_of），均匀摊在放得下的日子里；
+    哪一科学过没测过的知识点多，就给那一科排一次补漏诊断；哪一科有练稳的知识点，
+    就排一次混合盲测（一周一科最多一次）。过去的日程不排。寒暑假一天可以排两项（见 per_day）。
     """
     today = today or dates.today()
     days = week_days(week_start)
     upcoming = [day for day in days if day >= today]
     stage = stage_for_grade(student.grade)
-    limit = daily_limit(student) // 60
     sessions: list[dict] = []
     # 复习按（哪一天，哪一科）归成一条。
     reviews: dict[tuple[date, str], dict] = {}
@@ -1082,10 +1183,10 @@ def draft_week(
         if due > days[-1]:
             continue
         day = max(due, today)  # 过了日子没做的，算在今天
-        if day not in upcoming:
-            continue
         mistake = db.get(Mistake, review.mistake_id)
         subject = mistake.subject if mistake is not None else ""
+        if day not in upcoming:
+            continue
         entry = reviews.setdefault((day, subject), {"count": 0, "kp_ids": []})
         entry["count"] += 1
         for kp_id in mistake.kp_ids if mistake is not None else []:
@@ -1110,25 +1211,51 @@ def draft_week(
         return sum(item["minutes"] for item in sessions if item["day"] == day.isoformat())
 
     def room(day: date) -> int:
-        return limit - load_on(day)
+        return daily_limit(student, day) // 60 - load_on(day)
 
-    targets = [kp_id for kp_id, _ in candidates(db, student)][:WEEK_FOCUS]
+    def slots(day: date) -> int:
+        """这一天还能排几项学习。"""
+        return max(0, per_day(student, day) - len(_study(sessions, day)))
+
+    targets = [kp_id for kp_id, _ in candidates(db, student)]
+    reasons = dict(candidates(db, student))
     for subject in subject_book.of_student(db, student):
         gap = gap_session(db, student, due=needs_gap(db, student, subject=subject), subject=subject)
-        if gap is None:
-            continue
-        roomy = [
-            day for day in upcoming if room(day) >= gap["minutes"] and not _study(sessions, day)
-        ]
-        if roomy:
-            sessions.append({"day": roomy[0].isoformat(), **gap})
-    # 诊断那天不再排练习：一天最多一项。
+        if gap is not None:
+            roomy = [day for day in upcoming if room(day) >= gap["minutes"] and slots(day) >= 1]
+            if roomy:
+                sessions.append({"day": roomy[0].isoformat(), **gap})
+        groups = student_model.mix_groups(db, student_id=student.id, subject=subject)
+        if groups:
+            # 一周章内混合、一周跨章混合，轮着来；没有要的那种就排另一种。
+            wanted = "chapter" if week_start.toordinal() % 2 == 0 else "cross"
+            group = next((entry for entry in groups if entry["scope"] == wanted), groups[0])
+            count = len(group["kp_ids"])
+            roomy = [
+                day for day in upcoming if room(day) >= MIX_MINUTES * count and slots(day) >= 1
+            ]
+            if roomy:
+                sessions.append(
+                    {
+                        "day": roomy[0].isoformat(),
+                        "kind": MODE_MIX,
+                        "kp_id": "",
+                        "kp_ids": list(group["kp_ids"]),
+                        "count": count,
+                        "minutes": MIX_MINUTES * count,
+                        "title": f"混合盲测：{count} 个练稳的知识点",
+                        "reason": group["why"],
+                        "subject": subject,
+                        "scope": group["scope"],
+                    }
+                )
+    # 诊断、盲测那天不再排练习：平时一天最多一项，假期两项。
     free = [
         day
         for day in upcoming
-        if room(day) >= stage.session_minutes.min and not _study(sessions, day)
+        if slots(day) >= 1 and room(day) >= stage.session_minutes.min
+        for _ in range(slots(day))
     ]
-    reasons = dict(candidates(db, student))
     # 放得下的日子不够，这一周就少练几个：排不上的不写进重点。
     focus = list(zip(targets, _spread(free, len(targets)), strict=False))
     for kp_id, day in focus:
@@ -1145,7 +1272,10 @@ def draft_week(
                 "subject": subject_book.of_kp(db, kp_id),
             }
         )
-    return summarise(db, sessions)
+    note = ""
+    if vacation(week_start) or vacation(days[-1]):
+        note = "寒暑假里一天可以排两项。"
+    return summarise(db, sessions, note=note)
 
 
 def summarise(db: Session, sessions: list[dict], *, note: str = "") -> dict:
@@ -1153,6 +1283,7 @@ def summarise(db: Session, sessions: list[dict], *, note: str = "") -> dict:
     ordered = sorted(sessions, key=lambda item: (item["day"], item["kind"] != "review"))
     reviews = sum(item.get("count", 0) for item in ordered if item["kind"] == "review")
     gaps = sum(item.get("count", 0) for item in ordered if item["kind"] == "diagnose")
+    mixes = sum(1 for item in ordered if item["kind"] == MODE_MIX)
     focus = list(dict.fromkeys(item["kp_id"] for item in ordered if item["kind"] == "practice"))
     # 这一周练的不止一科：重点前面写上是哪一科的。
     taught_by = {kp_id: subject_book.of_kp(db, kp_id) for kp_id in focus}
@@ -1170,6 +1301,8 @@ def summarise(db: Session, sessions: list[dict], *, note: str = "") -> dict:
         parts.append(f"{gaps} 个知识点补漏诊断")
     if focus:
         parts.append("、".join(names))
+    if mixes:
+        parts.append(f"混合盲测 {mixes} 次")
     return {
         "goal": "；".join(parts) or "这一周自由练习",
         "focus": focus,
@@ -1198,6 +1331,27 @@ def ensure_week(
     return row
 
 
+def redraft_open_weeks(db: Session, student: Student, *, today: date | None = None) -> list[str]:
+    """改了主攻学科：这一周、下一周还没定的草案照新的情况重排（见 draft_week）。
+
+    定了的、过完了的不动：定了的就是说好这一周这么练。商量过的话留着。
+    返回重排了哪几周（周一的日子）。
+    """
+    today = today or dates.today()
+    changed: list[str] = []
+    for offset in (0, 7):
+        week_start = dates.week_start(today) + timedelta(days=offset)
+        row = weekly_of(db, student.id, week_start)
+        if row is None or row.status != WeeklyPlanStatus.DRAFT:
+            continue
+        row.draft = draft_week(db, student, week_start, today=today)
+        attributes.flag_modified(row, "draft")
+        changed.append(week_start.isoformat())
+    if changed:
+        db.commit()
+    return changed
+
+
 def week_report(db: Session, student_id: int, week_start: date) -> Report | None:
     return db.scalars(
         select(Report).where(
@@ -1213,7 +1367,6 @@ def week_view(db: Session, student: Student, row: WeeklyPlan) -> dict:
     week_start = dates.parse(row.week_start)
     days = week_days(week_start)
     today = dates.today()
-    limit = daily_limit(student) // 60
     by_day: dict[str, list[dict]] = {day.isoformat(): [] for day in days}
     sessions = sessions_of(row)
     # 这一周还没过完，某一科的诊断却已经做过了（每日计划上排的）：那一项不给看，目标也照着重算。
@@ -1244,7 +1397,15 @@ def week_view(db: Session, student: Student, row: WeeklyPlan) -> dict:
         "week_start": row.week_start,
         "week_end": days[-1].isoformat(),
         "status": row.status,
-        "status_word": WEEK_WORDS.get(row.status, row.status),
+        "status_word": (
+            "学生自己定了"
+            if row.status == WeeklyPlanStatus.CONFIRMED and row.confirmed_by == "student"
+            else WEEK_WORDS.get(row.status, row.status)
+        ),
+        # 这一周是谁定的；初中生起（家长放手一半以上）学生自己也能定。
+        "confirmed_by": row.confirmed_by,
+        "can_confirm_self": stage_for_grade(student.grade).student_autonomy != "guided",
+        "vacation": vacation(week_start),
         "goal": shown.get("goal", ""),
         "focus": [
             {"kp_id": kp_id, "kp_name": kb.kp_name(db, kp_id)} for kp_id in shown.get("focus") or []
@@ -1258,7 +1419,8 @@ def week_view(db: Session, student: Student, row: WeeklyPlan) -> dict:
                 "past": day < today,
                 "sessions": by_day[day.isoformat()],
                 "minutes": sum(item["minutes"] for item in by_day[day.isoformat()]),
-                "limit": limit,
+                "limit": daily_limit(student, day) // 60,
+                "slots": per_day(student, day),
             }
             for index, day in enumerate(days)
         ],
@@ -1299,6 +1461,7 @@ class PlanRule:
     topics: dict[str, str]  # 能排的知识点：编号 → 名称。学校没讲过的不在里面
     reasons: dict[str, str]  # 每个能排的知识点为什么排得上：编号 → 一句话
     subject_of: dict[str, str] = field(default_factory=dict)  # 知识点 → 属于哪一科
+    per_day: int = 1  # 一天最多排几项学习（寒暑假两项，见 per_day）
 
 
 @dataclass
@@ -1318,7 +1481,8 @@ def plan_rule(
     return PlanRule(
         today=today or dates.today(),
         days=tuple(week_days(week_start)),
-        limit=daily_limit(student) // 60,
+        limit=daily_limit(student, today) // 60,
+        per_day=per_day(student, today or dates.today()),
         shortest=stage.session_minutes.min,
         longest=stage.session_minutes.max,
         topics={kp_id: kb.kp_name(db, kp_id) for kp_id, _ in picked},
@@ -1518,8 +1682,9 @@ def _room(sessions: list[dict], day: date, rule: PlanRule) -> int:
 
 def _crowded(sessions: list[dict], day: date, rule: PlanRule) -> str:
     """这一天还放不放得下一项练习或诊断。放得下返回空串。"""
-    if _study(sessions, day):
-        return f"{_label(day, rule)}已经排了一项练习"
+    if len(_study(sessions, day)) >= rule.per_day:
+        count = "一" if rule.per_day == 1 else str(rule.per_day)
+        return f"{_label(day, rule)}已经排了{count}项练习"
     if _room(sessions, day, rule) < rule.shortest:
         return f"{_label(day, rule)}排不下：一天只排 {rule.limit} 分钟"
     return ""

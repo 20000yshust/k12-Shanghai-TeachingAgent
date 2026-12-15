@@ -57,6 +57,7 @@ import type {
   ReportView,
   ResolveInput,
   Roadmap,
+  Rubric,
   SessionInfo,
   SessionView,
   SourceReading,
@@ -156,7 +157,11 @@ export const api = {
     create: (input: StudentInput) => send<Student>("POST", "/students", input),
     update: (
       id: number,
-      input: Partial<StudentInput> & { share_questions?: boolean },
+      input: Partial<StudentInput> & {
+        share_questions?: boolean;
+        /** 哪一科主攻：学科 → 份数（1 到 5）。 */
+        subject_weights?: Record<string, number>;
+      },
     ) => send<Student>("PATCH", `/students/${id}`, input),
     remove: (id: number) =>
       request<void>(`/students/${id}`, { method: "DELETE" }),
@@ -289,6 +294,8 @@ export const api = {
       text?: string;
       // 错题复习：把到期的错题一道一道做变式题。
       review?: boolean;
+      // 混合盲测：几节的内容混在一起出，题目不说是哪一节的。
+      mix?: boolean;
       // 补漏诊断：学过、可还没练过的知识点，每个做一道题。
       diagnose?: boolean;
       // 试卷讲评：卷面上没拿到分的题一道一道讲。
@@ -405,6 +412,14 @@ export const api = {
     ) => send<PaperView>("PATCH", `/papers/${id}/items/${itemId}`, input),
     intake: (id: number, fresh = false) =>
       send<PaperView>("POST", `/papers/${id}/intake`, { fresh }),
+    /** 按采分点批过的主观题，改了第二稿再交：再批一遍，两稿都留着（升格）。 */
+    revise: (id: number, itemId: number, text: string) =>
+      send<{
+        ok: boolean;
+        reason?: string;
+        rubric?: Rubric;
+        score_got?: number;
+      }>("POST", `/papers/${id}/items/${itemId}/revise`, { text }),
     /** 让验题员解一道题的参考解答（老师判对、录卷时先没解的）。 */
     solve: (id: number, itemId: number) =>
       send<PaperView>("POST", `/papers/${id}/items/${itemId}/solve`),
@@ -500,13 +515,19 @@ export const api = {
           changes,
         },
       ),
-    /** 家长定了这一周的计划。 */
-    confirm: (id: number, studentId: number, note = "") =>
+    /** 定了这一周的计划。初中起孩子自己也能定（by 是 "student"）。 */
+    confirm: (
+      id: number,
+      studentId: number,
+      note = "",
+      by: "parent" | "student" = "parent",
+    ) =>
       send<WeekPlan>(
         "POST",
         `/weeks/${id}/confirm${query({ student_id: studentId })}`,
         {
           note,
+          by,
         },
       ),
     /** 家长改主意了：定过的计划放回草案。 */
@@ -543,6 +564,22 @@ export const api = {
     /** 接着出：没出出来的、还没轮到的重新排队。 */
     resume: (id: number) =>
       send<WorksheetView>("POST", `/worksheets/${id}/resume`, {}),
+    /** 做完的练习卷一键回填：每一道题的对错或得分，录成一份卷子入库。 */
+    fill: (
+      id: number,
+      input: {
+        items: {
+          at: number;
+          mark?: "correct" | "partial" | "wrong" | "blank";
+          score_full?: number;
+          score_got?: number;
+          error_type?: string;
+          answer_text?: string;
+        }[];
+        minutes?: number;
+        exam_date?: string;
+      },
+    ) => send<PaperView>("POST", `/worksheets/${id}/fill`, input),
     remove: (id: number) => send<void>("DELETE", `/worksheets/${id}`),
   },
   mocks: {

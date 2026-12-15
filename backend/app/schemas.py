@@ -55,6 +55,22 @@ class StudentUpdate(BaseModel):
     avatar: str | None = Field(default=None, max_length=8)
     daily_limit_minutes: int | None = Field(default=None, ge=5, le=300)
     share_questions: bool | None = None
+    # 主攻学科各几份（1 到 5），没写的是 1。写的要是开着的学科。
+    subject_weights: dict[str, int] | None = None
+
+    @field_validator("subject_weights")
+    @classmethod
+    def _weights_ok(cls, weights: dict[str, int] | None) -> dict[str, int] | None:
+        """只留开着的学科、1 到 5 的份数；别的丢掉，不报错（家长改档案不该被一个数卡住）。"""
+        if weights is None:
+            return None
+        from app.harness import subjects as subject_book
+
+        return {
+            subject: value
+            for subject, value in weights.items()
+            if subject in subject_book.known() and isinstance(value, int) and 1 <= value <= 5
+        }
 
 
 class PromotionOut(BaseModel):
@@ -89,6 +105,8 @@ class StudentRead(BaseModel):
     daily_limit_minutes: int | None
     share_questions: bool
     created_at: str
+    # 主攻学科各几份（1 到 5）：排计划时那一科多排。
+    subject_weights: dict[str, int] = {}
     # 这个孩子学的每一科：档案里选了的；没选就按年级，开了课的都算。
     subjects: list[str] = []
     promotion: PromotionOut = PromotionOut()
@@ -119,6 +137,7 @@ class StudentRead(BaseModel):
             onboarding_state=student.onboarding_state,
             daily_limit_minutes=student.daily_limit_minutes,
             share_questions=student.share_questions,
+            subject_weights=dict(student.subject_weights or {}),
             created_at=iso_z(student.created_at),
         )
 
@@ -273,6 +292,8 @@ class StartIn(BaseModel):
     diagnose: bool = False  # 补漏诊断：学过、可还没练过的知识点，每个做一道题
     paper_id: int | None = None  # 讲评一份入库的卷子：卷面上没拿到分的题一道一道讲
     explore: bool = False  # 课外探索：带着 text 里的问题来聊，没有题目
+    # 混合盲测：kp_ids 是合起来测的几个知识点（都练稳过的），题卡上不写考哪个。
+    mix: bool = False
     subject: str = Field(
         default="", max_length=20
     )  # 解题辅导、探索、复习、诊断是哪一科的；不说就是他学的第一科
@@ -530,7 +551,7 @@ class WeekChangeIn(BaseModel):
 
     op: Literal["move", "skip", "add"] = "move"
     day: str = ""
-    kind: Literal["practice", "review", "diagnose"] = "practice"
+    kind: Literal["practice", "review", "diagnose", "mix"] = "practice"
     kp_id: str = ""
     to: str = ""
     # 复习、诊断是哪一科的。一科一条，不说是哪一科，同一天有两科的复习就对不上是哪一条。
@@ -541,8 +562,38 @@ class WeekAdjustIn(BaseModel):
     changes: list[WeekChangeIn] = Field(min_length=1, max_length=12)
 
 
+class FillItemIn(BaseModel):
+    """练习卷上的一道题回填：对错、得分、作答。至少给一样。
+
+    主观题（作文、阅读、简答）带了作答、没给分的，按采分点批，得分和对错由批改结果来。
+    """
+
+    at: int = Field(ge=1, le=200)
+    mark: Literal["correct", "partial", "wrong", "blank"] | None = None
+    score_full: float | None = Field(default=None, gt=0, le=1000)
+    score_got: float | None = Field(default=None, ge=0, le=1000)
+    error_type: str = Field(default="", max_length=20)
+    answer_text: str = Field(default="", max_length=4000)
+
+
+class SheetFillIn(BaseModel):
+    """练习卷做完了，一键回填：每一道题的对错或得分（或者只拍作答，打了字）。"""
+
+    items: list[FillItemIn] = Field(min_length=1, max_length=200)
+    minutes: int | None = Field(default=None, ge=1, le=600)
+    exam_date: str = Field(default="", max_length=20)
+
+
+class ReviseIn(BaseModel):
+    """主观题的第二稿（升格）：改过的全文。"""
+
+    text: str = Field(min_length=1, max_length=4000)
+
+
 class WeekConfirmIn(BaseModel):
     note: str = Field(default="", max_length=300)
+    # 谁定的：家长，还是学生自己（初中起才行，见 weekly.confirm）。
+    by: Literal["parent", "student"] = "parent"
 
 
 class WorksheetIn(BaseModel):

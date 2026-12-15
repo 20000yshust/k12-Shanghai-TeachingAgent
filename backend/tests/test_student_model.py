@@ -2,19 +2,26 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
+
 import pytest
 from sqlalchemy import select
 
+from app import dates
 from app.db.models import (
+    ArtifactKind,
     KnowledgePoint,
     KpPrerequisite,
     PracticeSession,
+    Question,
     Student,
     StudentKpState,
     TierChange,
 )
 from app.harness import student_model as model
-from app.packs import load_subject_pack
+from app.harness.store import add_artifact, add_item, add_turn, create_session
+from app.llm.usage import utcnow
+from app.packs import load_subject_pack, methods_of
 
 
 @pytest.mark.parametrize(
@@ -380,3 +387,288 @@ def test_a_first_paper_that_was_all_right_lifts_the_start_and_says_so(container)
         rows = changes(db, elder.id)
         assert [(row.kp_id, row.from_tier, row.to_tier) for row in rows] == [("M6-01", 3, 5)]
         assert rows[0].reason == "第一份卷子上这个知识点的题全对（做到第 4 档），从第 5 档练起"
+
+
+# ---------- 保鲜度：练到过的东西人会忘 ----------
+
+
+def days_ago(count: int) -> datetime:
+    return utcnow() - timedelta(days=count)
+
+
+def practised(db, student_id: int, kp_id: str, *, tier: int, ago: int | None = 0) -> StudentKpState:
+    """一个练过的知识点：练到第 tier 档，隔了 ago 天没练（None 是一次都没练过）。"""
+    model.apply_session(
+        db,
+        student_id=student_id,
+        attempts=[
+            model.Attempt(kp_ids=(kp_id,), tier=tier, score=1.0),
+            model.Attempt(kp_ids=(kp_id,), tier=tier, score=1.0),
+        ],
+    )
+    row = states(db, student_id)[kp_id]
+    row.tier = tier
+    row.last_practised_at = None if ago is None else days_ago(ago)
+    db.commit()
+    return row
+
+
+def test_a_kp_practised_lately_counts_in_full_and_one_left_for_months_fades(container):
+    with container.db.session() as db:
+        elder, _ = two_students(db)
+        row = practised(db, elder.id, "M6-01", tier=4)
+        assert model.idle_days(row) == 0
+        assert model.freshness(row) == 1.0 and model.fresh(row) and model.steady_now(row)
+        assert model.effective(row) == pytest.approx(row.rating, abs=1e-3)
+        # 隔了 20 天：出了新鲜期，开始往回退，可还远没生疏。
+        row.last_practised_at = days_ago(20)
+        assert model.freshness(row) == pytest.approx(0.5 ** (6 / 45), abs=1e-3)
+        assert model.fresh(row) and model.steady_now(row)
+        # 隔了半年：离起点的那一段几乎收光了，不能再算“现在还稳”。
+        row.last_practised_at = days_ago(180)
+        assert model.idle_days(row) == 180
+        assert model.freshness(row) == pytest.approx(0.5 ** ((180 - 14) / 45), abs=1e-3)
+        assert model.freshness(row) < 0.5
+        assert not model.fresh(row) and not model.steady_now(row)
+        assert model.PRIOR_RATING < model.effective(row) < row.rating
+        assert model.effective(row) == pytest.approx(
+            model.PRIOR_RATING + (row.rating - model.PRIOR_RATING) * model.freshness(row),
+            abs=1e-3,
+        )
+
+
+def test_a_kp_left_too_long_is_cooled_down_one_tier_before_it_is_practised_again(container):
+    with container.db.session() as db:
+        elder, _ = two_students(db)
+        row = practised(db, elder.id, "M6-01", tier=4, ago=20)
+        # 还新鲜：不退。
+        assert model.cool_down(db, student_id=elder.id, kp_ids=["M6-01"]) == []
+        # 隔了两个月：练之前先退一档、连对清零，档位变化里记一笔；掌握度本身不动。
+        row.last_practised_at = days_ago(60)
+        rating = row.rating
+        moves = model.cool_down(db, student_id=elder.id, kp_ids=["M6-01"])
+        assert moves == [
+            {"kp_id": "M6-01", "from": 4, "to": 3, "reason": "有 60 天没练，先退一档热身"}
+        ]
+        assert (row.tier, row.streak, row.rating) == (3, 0, rating)
+        assert changes(db, elder.id)[-1].reason == "有 60 天没练，先退一档热身"
+        # 同一段没练的日子里只退一回：练过一次以后才算再隔久了。
+        assert model.cool_down(db, student_id=elder.id, kp_ids=["M6-01"]) == []
+        # 第 1 档的没得退；一次都没练过的没有“上次”可言。
+        low = practised(db, elder.id, "M6-02", tier=1, ago=90)
+        fresh = model.load(db, student_id=elder.id, kp_id="M6-03")
+        assert model.cool_down(db, student_id=elder.id, kp_ids=["M6-02"]) == []
+        assert low.tier == 1 and fresh.tier == 3
+
+
+# ---------- 练稳了的几个知识点：合起来盲测 ----------
+
+
+def test_kps_that_are_steady_now_can_be_grouped_into_a_blind_test(container):
+    with container.db.session() as db:
+        chain(db)
+        elder, _ = two_students(db)
+        equations = db.get(KnowledgePoint, "M6-02")
+        equations.chapter = "第 2 章 一元一次方程"
+        db.commit()
+        assert model.mix_groups(db, student_id=elder.id, subject="math") == []
+        # 一章里练稳了两个（有理数在没写章名的那一章里，和方程不算一章）。
+        practised(db, elder.id, "M6-01", tier=3)
+        practised(db, elder.id, "M6-02", tier=3)
+        groups = model.mix_groups(db, student_id=elder.id, subject="math")
+        assert [(group["scope"], group["kp_ids"]) for group in groups] == [
+            ("cross", ["M6-01", "M6-02"])
+        ]
+        assert groups[0]["names"] == ["有理数", "一元一次方程"] and groups[0]["why"]
+        # 同一章里练稳了两个：章内混合排在跨章的前面。
+        db.get(KnowledgePoint, "M6-01").chapter = "第 2 章 一元一次方程"
+        db.commit()
+        groups = model.mix_groups(db, student_id=elder.id, subject="math")
+        assert [group["scope"] for group in groups] == ["chapter"]
+        assert "一元一次方程" in groups[0]["why"] and "2 个练稳了" in groups[0]["why"]
+        # 有一个隔得太久：不新鲜了，不算稳，凑不成一组。
+        states(db, elder.id)["M6-02"].last_practised_at = days_ago(120)
+        db.commit()
+        assert model.mix_groups(db, student_id=elder.id, subject="math") == []
+        # 别的科、别的孩子不受影响。
+        assert model.mix_groups(db, student_id=elder.id, subject="physics") == []
+
+
+# ---------- 思想方法 ----------
+
+
+def test_the_methods_a_question_uses_are_tagged_from_the_catalogue():
+    pack = load_subject_pack("math")
+    # 出题员挑了的：目录里有的才留，最多两种。
+    assert methods_of(pack, ["随便什么"], ["shape", "cases", "special"]) == ["shape", "cases"]
+    assert methods_of(pack, ["随便什么"], ["made-up"]) == []
+    # 没挑的：按知识点名字和关键思路里的词对。
+    assert methods_of(pack, ["一次函数的图像", "画出图来看"]) == ["shape"]
+    assert methods_of(pack, ["分类讨论 a 的取值范围", "数形结合"]) == ["cases", "shape"]
+    assert methods_of(pack, ["解方程"]) == []
+
+
+def test_each_method_is_counted_from_the_questions_that_used_it(container):
+    with container.db.session() as db:
+        elder, _ = two_students(db)
+        practice = create_session(db, student_id=elder.id, mode="coach", focus_kp_id="M6-01")
+        question = Question(
+            subject="math",
+            kp_ids=["M6-01"],
+            difficulty_tier=3,
+            stem="画图",
+            solution_steps=["画图"],
+            final_answer="1",
+            status="active",
+            methods=["shape"],
+        )
+        db.add(question)
+        db.commit()
+
+        def solved(*, score: float, tier: int, tagged: bool) -> None:
+            add_item(
+                db,
+                practice,
+                source="coach",
+                kp_ids=["M6-01"],
+                tier=tier,
+                status="graded",
+                question_id=question.id if tagged else None,
+                key_idea="",
+                grading={
+                    "kp_ids": ["M6-01"],
+                    "tier": tier,
+                    "score": score,
+                    "result": {"final_correct": score >= 1.0, "error_type": ""},
+                },
+            )
+
+        day = dates.local_day(practice.created_at).isoformat()
+        solved(score=1.0, tier=3, tagged=True)
+        stories = model.method_stats(db, student_id=elder.id, subject="math")
+        assert stories == [model.MethodStory("shape", items=1, clean=1, streak=1, top=3, day=day)]
+        assert model.weak_methods(stories) == []  # 才做了一道，说明不了什么
+        # 最近的一道没独立做对：连对从头数。题库里没记方法的那道按知识点名字对，对不上就不算。
+        solved(score=0.0, tier=4, tagged=True)
+        solved(score=1.0, tier=5, tagged=False)
+        stories = model.method_stats(db, student_id=elder.id, subject="math")
+        assert stories == [model.MethodStory("shape", items=2, clean=1, streak=0, top=3, day=day)]
+        assert model.weak_methods(stories) == stories
+        assert model.weak_methods(stories, limit=0) == []
+        # 别的科、别的孩子不算。
+        assert model.method_stats(db, student_id=elder.id, subject="physics") == []
+
+
+# ---------- 受挫的苗头、单题用时 ----------
+
+
+def handed_in(
+    db,
+    student_id: int,
+    *,
+    score: float,
+    hint: int = 0,
+    viewed: bool = False,
+    seconds: int | None = None,
+):
+    """一道做过的练习题：教练说过第一句话，隔了 seconds 秒他交了一份。"""
+    practice = create_session(db, student_id=student_id, mode="coach", focus_kp_id="M6-01")
+    item = add_item(
+        db,
+        practice,
+        source="coach",
+        kp_ids=["M6-01"],
+        tier=3,
+        status="ready",
+    )
+    said = add_turn(db, practice, speaker="coach", kind="message", text="来，先看题。")
+    if seconds is not None:
+        said.created_at = days_ago(0) - timedelta(seconds=seconds)
+    if viewed:
+        # 没交，直接看了解答：花了多久算到看解答那一刻。
+        item.viewed_solution = True
+        add_turn(db, practice, speaker="system", kind="solution", text="解答")
+    else:
+        add_artifact(
+            db, kind=ArtifactKind.ANSWER_TEXT, practice=practice, item_id=item.id, text="x=1"
+        )
+    item.max_hint_level = hint
+    item.attempts = 1
+    item.status = "graded"
+    item.grading = {
+        "kp_ids": ["M6-01"],
+        "tier": 3,
+        "score": score,
+        # 0.7 是第二次交才对的、0.6 是靠着二级提示做对的：都算做出来，不算独立做对。
+        "result": {"final_correct": score >= 0.6, "error_type": "concept" if score < 0.6 else ""},
+    }
+    db.commit()
+    return practice
+
+
+def test_struggling_in_silence_is_noticed_and_a_win_clears_it(container):
+    with container.db.session() as db:
+        elder, _ = two_students(db)
+        assert model.struggle(db, student_id=elder.id, subject="math") == ""
+        handed_in(db, elder.id, score=0.0)
+        handed_in(db, elder.id, score=0.0)
+        assert model.struggle(db, student_id=elder.id, subject="math") == ""
+        # 三道没做出来，提示也没点、解答也没看：受挫了。
+        handed_in(db, elder.id, score=0.0)
+        assert model.struggle(db, student_id=elder.id, subject="math") == (
+            "连着 3 道没做出来，也没点提示、没开口"
+        )
+        # 点了提示的：“不吭声”那一条断了，可连着没做出来还在数；别的科不相干。
+        handed_in(db, elder.id, score=0.0, hint=1)
+        assert model.struggle(db, student_id=elder.id, subject="math") == "连着 4 道没做出来"
+        assert model.struggle(db, student_id=elder.id, subject="physics") == ""
+        # 做出来一道（扶着做出来的也算）：连着的就断了。两道没做出来还不够。
+        handed_in(db, elder.id, score=0.7)
+        handed_in(db, elder.id, score=0.0)
+        handed_in(db, elder.id, score=0.0)
+        assert model.struggle(db, student_id=elder.id, subject="math") == ""
+        # 题一出来不到一分钟就看解答，两回就算。
+        handed_in(db, elder.id, score=0.0, viewed=True, seconds=20)
+        handed_in(db, elder.id, score=0.0, viewed=True, seconds=30)
+        assert model.struggle(db, student_id=elder.id, subject="math") == (
+            "最近 6 道里 2 次题一出来不到一分钟就看了解答"
+        )
+        # 受挫了，而且是压轴一类的难题：出题时垫一脚。
+        assert model.scaffold_on(db, student_id=elder.id, subject="math", kp_ids=["M6-01"], tier=5)
+        assert not model.scaffold_on(
+            db, student_id=elder.id, subject="math", kp_ids=["M6-01"], tier=4
+        )
+
+
+def test_the_time_a_question_takes_is_measured_from_the_coachs_first_word(container):
+    with container.db.session() as db:
+        elder, _ = two_students(db)
+        for seconds in (30, 120, 300):
+            handed_in(db, elder.id, score=1.0, seconds=seconds)
+        # 诊断里教练不出声：算不出来，不算。
+        assert model.pacing(db, student_id=elder.id, subject="math") == {
+            "items": 3,
+            "median": 120,
+            "quick": 1,
+        }
+
+
+# ---------- 久没练的先修 ----------
+
+
+def test_stale_prerequisites_are_found_before_a_new_kp_is_practised(container):
+    with container.db.session() as db:
+        chain(db)
+        elder, _ = two_students(db)
+        # 先修没练过：那是没学，不是忘了，不在热身里。
+        assert model.stale_prerequisites(db, student_id=elder.id, kp_id="M6-03") == []
+        practised(db, elder.id, "M6-02", tier=3, ago=10)
+        practised(db, elder.id, "M6-01", tier=3, ago=90)
+        # 「应用」要先会「方程」（还新鲜），「方程」要先会「有理数」（隔了三个月）：只热身有理数。
+        found = model.stale_prerequisites(db, student_id=elder.id, kp_id="M6-03")
+        assert [(name, row.kp_id) for name, row in found] == [("有理数", "M6-01")]
+        # 隔得最久的排在前面，最多两个。
+        states(db, elder.id)["M6-02"].last_practised_at = days_ago(70)
+        db.commit()
+        found = model.stale_prerequisites(db, student_id=elder.id, kp_id="M6-03")
+        assert [row.kp_id for _, row in found] == ["M6-01", "M6-02"]

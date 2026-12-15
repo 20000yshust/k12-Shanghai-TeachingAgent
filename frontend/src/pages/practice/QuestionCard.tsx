@@ -39,6 +39,8 @@ export default function QuestionCard({ view, act, acting, tiers }: TierProps) {
   const diagnosing = session.mode === "diagnose";
   // 试卷讲评：卷子上没拿到分的题一道一道讲，不用再交。
   const onPaper = session.mode === "paper";
+  // 混合盲测：几节的内容混着出，题卡上不说是哪一节，孩子自己看条件想。
+  const mixing = session.mode === "mix";
 
   if (confirmation) {
     return (
@@ -102,9 +104,11 @@ export default function QuestionCard({ view, act, acting, tiers }: TierProps) {
               ? "正在照着你以前做错的题出一道变式题，出好了还要请验题员先做一遍。难题要多想一会儿。"
               : diagnosing
                 ? "正在出这个知识点的题，出好了还要请验题员先做一遍。"
-                : session.kp_ids.length > 1
-                  ? "正在出组合题：要把几个知识点串在一起的题不好出，出好了还要请验题员先做一遍。通常一分钟上下。"
-                  : `正在出${tierLabel(tiers, item.tier)}的题，出好了还要请验题员先做一遍。${slow}`}
+                : mixing
+                  ? "正在出盲测的题，出好了还要请验题员先做一遍。"
+                  : session.kp_ids.length > 1
+                    ? "正在出组合题：要把几个知识点串在一起的题不好出，出好了还要请验题员先做一遍。通常一分钟上下。"
+                    : `正在出${tierLabel(tiers, item.tier)}的题，出好了还要请验题员先做一遍。${slow}`}
       </Waiting>
     );
   }
@@ -357,11 +361,25 @@ function ReadyCard({
     <>
       <section className="card question">
         <div className="row between wrap">
-          <span className="badge primary">{tierLabel(tiers, item.tier)}</span>
+          <div className="row">
+            <span className="badge primary">{tierLabel(tiers, item.tier)}</span>
+            {item.blind && <span className="badge">盲测</span>}
+            {item.warm && <span className="badge">热身题</span>}
+          </div>
           {item.attempts > 0 && (
             <span className="muted small">交过 {item.attempts} 次</span>
           )}
         </div>
+        {item.blind && (
+          <p className="muted small">
+            盲测：这道不说考哪一节。先看条件，想想该用学过的哪一样。
+          </p>
+        )}
+        {item.warm && (
+          <p className="muted small">
+            这是热身题：隔了好些天没练的旧知识，先做一道顺手的，再练今天的。
+          </p>
+        )}
         {photo && (
           <a href={photo} target="_blank" rel="noreferrer">
             <img className="photo-thumb" src={photo} alt="你拍的题目" />
@@ -437,7 +455,9 @@ function ReadyCard({
                   ? "提示一级一级来：先给方向，再给关键一步。自己做得出来，刚才讲的才算会了。"
                   : reviewing
                     ? "提示一级一级来：先给方向，再给关键一步。自己做出来才算这次复习过关；要了提示或者看了解答，这次不算，明天换个样子再来。"
-                    : "提示一级一级来：先给方向，再给关键一步。独立做对，下一题就升一档；觉得难就说一声，下一题降一档。"}
+                    : view.session.mode === "mix"
+                      ? "盲测考的是自己能不能想起来：先看条件想一会儿，实在想不出来再要提示、看解答。"
+                      : "提示一级一级来：先给方向，再给关键一步。独立做对，下一题就升一档；觉得难就说一声，下一题降一档。"}
             </p>
           </>
         )}
@@ -490,26 +510,37 @@ function ReadyCard({
                 >
                   换一题
                 </button>
-                <button
-                  type="button"
-                  className="button ghost"
-                  disabled={busy || item.tier <= 1}
-                  onClick={() =>
-                    void act({ action: "next_question", direction: "easier" })
-                  }
-                >
-                  太难了
-                </button>
-                <button
-                  type="button"
-                  className="button ghost"
-                  disabled={busy}
-                  onClick={() =>
-                    void act({ action: "next_question", direction: "harder" })
-                  }
-                >
-                  太简单了
-                </button>
+                {/* 盲测一题换一个知识点、热身题做完就是今天的主菜：这两个不说升降档。 */}
+                {!item.blind && !item.warm && (
+                  <>
+                    <button
+                      type="button"
+                      className="button ghost"
+                      disabled={busy || item.tier <= 1}
+                      onClick={() =>
+                        void act({
+                          action: "next_question",
+                          direction: "easier",
+                        })
+                      }
+                    >
+                      太难了
+                    </button>
+                    <button
+                      type="button"
+                      className="button ghost"
+                      disabled={busy}
+                      onClick={() =>
+                        void act({
+                          action: "next_question",
+                          direction: "harder",
+                        })
+                      }
+                    >
+                      太简单了
+                    </button>
+                  </>
+                )}
               </>
             )}
           </div>

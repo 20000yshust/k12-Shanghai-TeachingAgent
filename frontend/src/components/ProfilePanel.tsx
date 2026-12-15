@@ -445,6 +445,50 @@ export default function ProfilePanel({
             </ul>
           </div>
 
+          {/* 画像分拆成三样说：只练过的那几个知识点分再高，也撑不起整个学段（分母的幸存者偏差）。 */}
+          {data.aspects && (
+            <div>
+              <h3>这个分的三个来历</h3>
+              <div className="profile-aspects">
+                {[
+                  [
+                    "覆盖率",
+                    data.aspects.coverage,
+                    `学过的知识点里练过 ${data.aspects.practised} 个`,
+                  ],
+                  [
+                    "深度",
+                    data.aspects.depth,
+                    "练过的现在还站得多高；隔久了没练的往回收一点算",
+                  ],
+                  [
+                    "保鲜度",
+                    data.aspects.freshness,
+                    `练过的里最近练过的有 ${data.aspects.fresh} 个`,
+                  ],
+                ].map(([name, value, note]) => (
+                  <div key={String(name)} className="profile-bar">
+                    <div className="row between">
+                      <span>{name}</span>
+                      <span className="muted small">
+                        {scoreWord(Number(value))}
+                      </span>
+                    </div>
+                    <div className="bar">
+                      <span
+                        style={{ width: `${Math.min(100, Number(value))}%` }}
+                      />
+                    </div>
+                    <span className="muted small">{note}</span>
+                  </div>
+                ))}
+              </div>
+              <p className="muted small">
+                {`上面的 ${scoreWord(data.score)} 分是练过的知识点的平均；学过的里面只练了 ${data.aspects.coverage}%，按整个学段算就是 ${scoreWord(data.aspects.overall)} 分（覆盖率 × 深度）。保鲜度掉下来的，排计划时会先排一道热身题。`}
+              </p>
+            </div>
+          )}
+
           <div>
             <h3>增长曲线</h3>
             <p className="muted small">
@@ -505,6 +549,69 @@ export default function ProfilePanel({
             <div>
               <h3>里程碑</h3>
               <Milestones rows={data.milestones} />
+            </div>
+          </div>
+
+          {/* 跨章的那一层：思想方法（分类讨论、数形结合……）用得顺不顺；还有平时一道题用多久。 */}
+          <div className="profile-grid">
+            <div>
+              <h3>思想方法</h3>
+              {data.methods && data.methods.stories.length > 0 ? (
+                <>
+                  <ol className="profile-moves">
+                    {data.methods.stories.slice(0, 6).map((row) => (
+                      <li key={row.method_id}>
+                        <strong>{row.name ?? row.method_id}</strong>{" "}
+                        <span className="badge muted">
+                          {row.items} 道里自己做对 {row.clean} 道
+                        </span>
+                        <br />
+                        <span className="muted small">
+                          {[
+                            row.streak > 0
+                              ? `最近连着做对 ${row.streak} 道`
+                              : "最近一道没做出来",
+                            row.top > 0 ? `做对过第 ${row.top} 档的` : "",
+                            data.methods?.weak.some(
+                              (weak) => weak.method_id === row.method_id,
+                            )
+                              ? "要留意：练的时候多想想什么时候用它"
+                              : "",
+                          ]
+                            .filter(Boolean)
+                            .join("，")}
+                        </span>
+                      </li>
+                    ))}
+                  </ol>
+                  <p className="muted small">
+                    一道题用到哪种方法，是出题的时候定下的。要留意的那几种，练到时会多问一句
+                    “这道题为什么想到用它”。
+                  </p>
+                </>
+              ) : (
+                <p className="muted small">
+                  做过几道题，才看得出哪种思想方法（分类讨论、数形结合……）用得顺。
+                </p>
+              )}
+            </div>
+            <div>
+              <h3>做题的快慢</h3>
+              {data.pacing &&
+              data.pacing.items > 0 &&
+              data.pacing.median !== null ? (
+                <p className="muted small">
+                  {`在这里做的 ${data.pacing.items} 道题，一道从出来到交，通常 ${Math.round(data.pacing.median / 60)} 分钟上下；${
+                    data.pacing.quick > 0
+                      ? `有 ${data.pacing.quick} 道不到 ${data.pacing.quick_seconds} 秒就看了解答，是秒看的。`
+                      : "没有哪道是没想就看解答的。"
+                  } 考场上的配速，先照这个看个大概。`}
+                </p>
+              ) : (
+                <p className="muted small">
+                  做过的题还不够看出一道题通常用多久。
+                </p>
+              )}
             </div>
           </div>
 

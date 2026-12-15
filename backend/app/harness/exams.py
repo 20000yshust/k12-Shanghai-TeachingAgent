@@ -386,11 +386,103 @@ def compare(db: Session, paper: Paper) -> dict | None:
 
 
 def analysis(db: Session, paper: Paper) -> dict:
-    """一份卷子的报告旁边放的：这一张的样子，和上一张的对比。"""
+    """一份卷子的报告旁边放的：这一张的样子、失分的结构、和上一张的对比。"""
     pack = load_subject_pack(paper.subject)
+    items = papers.items_of_paper(db, paper)
     return {
-        "shape": shape(db, papers.items_of_paper(db, paper), pack),
+        "shape": shape(db, items, pack),
+        "ledger": loss_ledger(paper, items, pack),
         "compare": compare(db, paper),
+    }
+
+
+# 失分落在哪一层：底盘是第 1、2 档（基础题、直接应用），中档是第 3 档，上限是第 4 档以上。
+LEDGER_TIERS = (
+    ("base", "底盘", "第 1、2 档的基础题"),
+    ("middle", "中档", "第 3 档的综合题"),
+    ("top", "上限", "第 4 档以上的难题"),
+)
+STANDARD_ERROR = "standard"  # 错因分类里“书写规范”的编号：会和会写不是一回事
+
+
+def loss_ledger(paper: Paper, items: Iterable[PaperItem], pack) -> dict | None:
+    """一份卷子的失分结构账：丢的分落在哪一层、哪种错因、有几分是书写规范丢的。
+
+    同样丢 20 分，底盘丢的是“基础没稳”，该回去练基础；上限丢的是“够不着”，接着冲高；
+    规范丢的是“会做没拿到分”，练答题格式。只算判过、写了分值的题；一道都没有就是 None。
+    按分值算不出来时退一步按题数：每道没做对的算丢一道。
+    """
+    mine = [item for item in items if item.mark in papers.SCORES]
+    if not mine:
+        return None
+    by_points = all(item.score_full and item.score_got is not None for item in mine)
+    tiers = {code: 0.0 for code, _, _ in LEDGER_TIERS}
+    errors: dict[str, float] = {}
+    standard = total = 0.0
+    for item in mine:
+        if by_points:
+            lost = max(0.0, float(item.score_full or 0) - float(item.score_got or 0))
+        else:
+            lost = 1.0 - papers.SCORES[item.mark]
+        if lost <= 0:
+            continue
+        total += lost
+        tier = item.tier or student_model.START_TIER
+        tiers["base" if tier <= 2 else "middle" if tier == 3 else "top"] += lost
+        if item.error_type:
+            errors[item.error_type] = errors.get(item.error_type, 0.0) + lost
+        if item.error_type == STANDARD_ERROR:
+            standard += lost
+    if total <= 0:
+        return {
+            "lost": 0.0,
+            "by_points": by_points,
+            "tiers": [],
+            "errors": [],
+            "standard_lost": 0.0,
+            "advice": "一分没丢。",
+            "minutes": paper.minutes_taken,
+        }
+    rows = [
+        {
+            "code": code,
+            "name": name,
+            "note": note,
+            "lost": round(lost, 1),
+            "share": round(lost / total, 2),
+        }
+        for code, name, note in LEDGER_TIERS
+        if (lost := tiers[code]) > 0
+    ]
+    shares = {row["code"]: row["share"] for row in rows}
+    if shares.get("base", 0) >= 0.5:
+        advice = "丢的分多半在底盘：基础题还没站稳，先回去把基础练稳，别急着冲高。"
+    elif shares.get("middle", 0) >= 0.5:
+        advice = "中档题丢得最多：概念、分类还有漏洞，补漏诊断和错题清零先顾这一段。"
+    elif shares.get("top", 0) >= 0.5:
+        advice = "底盘是稳的，丢分在压轴：这是上限能力分，接着往上冲，别回头刷基础。"
+    else:
+        advice = "各层都丢了一点：先看错因，哪一种丢得多先补哪一种。"
+    if standard > 0:
+        advice += f" 有 {standard:g} 分是书写规范丢的：会做不等于拿到分，答题格式要专门练。"
+    return {
+        "lost": round(total, 1),
+        "by_points": by_points,
+        "tiers": rows,
+        "errors": sorted(
+            (
+                {
+                    "error_type": kind,
+                    "name": pack.error_type_name(kind),
+                    "lost": round(lost, 1),
+                }
+                for kind, lost in errors.items()
+            ),
+            key=lambda row: -row["lost"],
+        ),
+        "standard_lost": round(standard, 1),
+        "advice": advice,
+        "minutes": paper.minutes_taken,
     }
 
 

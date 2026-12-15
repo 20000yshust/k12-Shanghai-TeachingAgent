@@ -33,7 +33,7 @@ from app.db.models import (
     StudentKpState,
     TurnKind,
 )
-from app.harness import guards, student_model
+from app.harness import curiosity, guards, student_model
 from app.harness import subjects as subject_book
 from app.harness.text import alike, covering
 from app.kb import store as kb
@@ -573,6 +573,15 @@ def learning_card(
         lines += _asked_lines(
             db, student_id=student_id, names=names, pack=pack, subject=subject, skip=skip_item
         )
+        wondered = curiosity.asked(
+            db, student_id, subject=subject, kp_ids=list(names), fresh_only=False
+        )
+        if wondered:
+            lines.append("### 他在课外探索里问过的")
+            lines += [
+                f"- {names[entry.kp_id]}：他问过“{entry.question}”。想得起来就接着那件事说。"
+                for entry in wondered
+            ]
         shaky = student_model.shaky_prerequisites(db, student_id=student_id, kp_ids=list(names))
         if shaky:
             lines.append("### 要先会的里面还不稳的")

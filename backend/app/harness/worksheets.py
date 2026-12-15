@@ -454,6 +454,8 @@ def view(db: Session, sheet: Worksheet) -> dict:
                 "tier_word": pack.tier_name(item.tier),
                 "qtype": spec.code if spec is not None else (COMBO if group else ""),
                 "qtype_name": spec.name if spec is not None else ("组合题" if group else ""),
+                # 答案不唯一的题（作文、阅读、简答）：回填时把作答打进来，按采分点批。
+                "subjective": spec is not None and spec.check == qtypes.REVIEW,
                 "work": work,
                 "lines": lines,
                 "status": item.status,
@@ -461,12 +463,15 @@ def view(db: Session, sheet: Worksheet) -> dict:
                 "question": _question(questions.get(item.question_id)),
             }
         )
+    filled = db.scalars(select(Paper).where(Paper.worksheet_id == sheet.id)).first()
     return {
         "id": sheet.id,
         "student_id": sheet.student_id,
         "subject": sheet.subject,
         "subject_name": subject_book.name(sheet.subject),
         "title": sheet.title,
+        # 做完回填过的：录成的那份卷子（编号）。回填过就不再给回填的表，见 SheetPage。
+        "paper_id": filled.id if filled is not None else None,
         "status": sheet.status,
         "tier_mode": sheet.tier_mode,
         "created_at": iso_z(sheet.created_at),

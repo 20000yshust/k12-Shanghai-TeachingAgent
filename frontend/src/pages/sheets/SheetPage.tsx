@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, describeError } from "../../api";
 import RichText from "../../components/RichText";
 import Spinner from "../../components/Spinner";
+import { isoDay } from "../../labels";
 import { useStudent } from "../../student";
 import type {
   MockInfo,
@@ -383,11 +384,27 @@ export default function SheetPage({ mock = false }: { mock?: boolean }) {
         ) : (
           <p className="muted small">
             导出的办法：在弹出的打印窗口里选“另存为
-            PDF”。孩子在纸上做；做完想批改，进“解题辅导”，
-            把这一题拍进去，再点“拍我的作答”。作文、阅读这类答案不唯一的题，
-            参考答案是给家长对照用的。
+            PDF”。孩子在纸上做；做完了，在下面“回填”里把每道题的对错填进来，
+            一键录成一份卷子：做错的进错题本，画像和报告照卷子记。只想讲其中一道的，
+            进“解题辅导”，把这一题拍进去，再点“拍我的作答”。
           </p>
         )}
+        {/* 练习卷：做完了一键回填。回填过的指去那份卷子，不再给表（一张练习卷只录一份）。 */}
+        {!mock &&
+          "paper_id" in sheet &&
+          (sheet.paper_id != null ? (
+            <p className="banner info">
+              这张练习卷已经回填过了。
+              <Link className="button" to={`/papers/${sheet.paper_id}`}>
+                去看那份卷子
+              </Link>
+            </p>
+          ) : (
+            sheet.status !== "drafting" &&
+            ready.length > 0 && (
+              <SheetFill key={sheet.id} sheet={sheet} ready={ready} />
+            )
+          ))}
         {error && <p className="banner danger">{error}</p>}
       </div>
 
@@ -537,6 +554,201 @@ export default function SheetPage({ mock = false }: { mock?: boolean }) {
         )}
       </article>
     </div>
+  );
+}
+
+type FillMark = "correct" | "partial" | "wrong" | "blank";
+
+const FILL_MARKS: [FillMark, string][] = [
+  ["correct", "做对"],
+  ["partial", "半对"],
+  ["wrong", "做错"],
+  ["blank", "没做"],
+];
+
+/** 题干的开头一截：认出是哪道题就够了（公式记号去掉）。 */
+function head(stem: string): string {
+  return stem
+    .replace(/\$[^$]*\$/g, "（式子）")
+    .replace(/\\[a-zA-Z]+|[{}^_]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 36);
+}
+
+/** 练习卷做完了：把每道题的对错填进来，一键录成一份卷子（做错的进错题本、记进画像、写报告）。
+ *  作文、阅读这类答案不唯一的题，把孩子的作答打进来，按采分点逐条批；改一稿再交（升格）在卷子页上。 */
+function SheetFill({ sheet, ready }: { sheet: WorksheetView; ready: Ready[] }) {
+  const navigate = useNavigate();
+  // 按卷面上的题号记（从 0 数）：对错、得分、满分、作答。
+  const [marks, setMarks] = useState<Record<number, FillMark | "">>({});
+  const [scores, setScores] = useState<Record<number, string>>({});
+  const [fulls, setFulls] = useState<Record<number, string>>({});
+  const [answers, setAnswers] = useState<Record<number, string>>({});
+  const [minutes, setMinutes] = useState("");
+  const [examDate, setExamDate] = useState(isoDay());
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const filled = ready.filter(
+    (_, at) => marks[at] || scores[at]?.trim() || answers[at]?.trim(),
+  ).length;
+
+  async function fill() {
+    // 至少给一样的题才发；题号用卷面上的（没出出来的不印，后面的往前排，所以不是它自己的编号）。
+    const items = ready.flatMap((item, at) => {
+      const mark = marks[at];
+      const score = scores[at]?.trim() ?? "";
+      const answer = answers[at]?.trim() ?? "";
+      if (!mark && !score && !answer) return [];
+      return [
+        {
+          at: item.at,
+          ...(mark ? { mark } : {}),
+          ...(score ? { score_got: Number(score) } : {}),
+          ...(fulls[at]?.trim() ? { score_full: Number(fulls[at]) } : {}),
+          ...(answer ? { answer_text: answer } : {}),
+        },
+      ];
+    });
+    if (items.length === 0) {
+      setError("先填至少一道题的对错。");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const view = await api.worksheets.fill(sheet.id, {
+        items,
+        minutes: minutes ? Number(minutes) : undefined,
+        exam_date: examDate,
+      });
+      // 主观题要按采分点批，入库在后台走：到卷子页上等着看。
+      navigate(`/papers/${view.paper.id}`);
+    } catch (reason) {
+      setError(describeError(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <details className="sheet-predict sheet-fill">
+      <summary>孩子做完了？把对错填进来，一键录成卷子</summary>
+      <p className="muted small">
+        做错的会进错题本、记进画像，报告照卷子写。标着“按采分点批”的题（作文、阅读、简答），
+        把孩子的作答打进来、得分留空，就一条一条采分点地批；家长自己给过分的，直接填得分。
+      </p>
+      <div className="row wrap">
+        <label className="field inline">
+          <span>做了多久</span>
+          <input
+            type="number"
+            min={1}
+            max={600}
+            value={minutes}
+            placeholder="分钟"
+            onChange={(event) => setMinutes(event.target.value)}
+          />
+        </label>
+        <label className="field inline">
+          <span>哪天做的</span>
+          <input
+            type="date"
+            value={examDate}
+            onChange={(event) => setExamDate(event.target.value)}
+          />
+        </label>
+      </div>
+      <ol className="sheet-fill-list">
+        {ready.map((item, at) => (
+          <li key={item.at}>
+            <div className="sheet-fill-head">
+              <strong>第 {at + 1} 题</strong>
+              <span className="muted small">{head(item.question.stem)}</span>
+              {item.subjective && <span className="badge">按采分点批</span>}
+            </div>
+            <div className="row wrap">
+              {FILL_MARKS.map(([mark, word]) => (
+                <label key={mark} className="sheet-radio">
+                  <input
+                    type="radio"
+                    name={`fill-${at}`}
+                    checked={marks[at] === mark}
+                    onChange={() =>
+                      setMarks((previous) => ({ ...previous, [at]: mark }))
+                    }
+                  />
+                  {word}
+                </label>
+              ))}
+              {item.subjective && (
+                <>
+                  <label className="field inline number">
+                    <span>得分</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={1000}
+                      step={0.5}
+                      value={scores[at] ?? ""}
+                      placeholder="没给就留空"
+                      onChange={(event) =>
+                        setScores((previous) => ({
+                          ...previous,
+                          [at]: event.target.value,
+                        }))
+                      }
+                    />
+                  </label>
+                  <label className="field inline number">
+                    <span>满分</span>
+                    <input
+                      type="number"
+                      min={0.5}
+                      max={1000}
+                      step={0.5}
+                      value={fulls[at] ?? ""}
+                      placeholder="10"
+                      onChange={(event) =>
+                        setFulls((previous) => ({
+                          ...previous,
+                          [at]: event.target.value,
+                        }))
+                      }
+                    />
+                  </label>
+                </>
+              )}
+            </div>
+            {item.subjective && (
+              <textarea
+                rows={3}
+                value={answers[at] ?? ""}
+                placeholder="把孩子的作答打进来（照纸上的抄一遍）"
+                onChange={(event) =>
+                  setAnswers((previous) => ({
+                    ...previous,
+                    [at]: event.target.value,
+                  }))
+                }
+              />
+            )}
+          </li>
+        ))}
+      </ol>
+      <div className="row wrap sheet-start">
+        <button
+          type="button"
+          className="button primary"
+          disabled={busy || filled === 0}
+          onClick={() => void fill()}
+        >
+          {busy ? "正在录入…" : `回填入库（已填 ${filled} 道）`}
+        </button>
+        <span className="muted small">没填的题记成“没做”。</span>
+      </div>
+      {error && <p className="banner danger">{error}</p>}
+    </details>
   );
 }
 

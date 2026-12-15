@@ -1,6 +1,11 @@
 """错题和到期复习。
 
-一道错题按 1、3、7、15、30 天各重做一次变式题，共五次。
+一道错题按错因走两条路线中的一条（见 lane_of）：
+- 手误一类的（算错、抄错、拼错）：3 天、10 天后各重做一次，两轮轻量复核。一次偶然的算错，
+  不该绑着人做上一个月的变式题，把复习精力稀释了；
+- 没学会一类的（概念、策略、分类……）：1、3、7、15、30 天各重做一次，共五轮。第一轮先退一档，
+  把 basics 拆开练踏实；变式题换一个情境外壳，不只是换数字——五道同构换数题练出来的是“认题型背套路”。
+
 哪一次没做出来，这一轮后面几次作废，从第一天另起一轮。
 过了哪一次，这一轮后面几次从做完的这天起往后排，间隔照旧：晚了几天做，后面的不会挤到一起。
 错题是学生私有的：这里的每个函数都只认传进来的 student_id。
@@ -32,15 +37,20 @@ from app.llm.usage import utcnow
 from app.packs import load_subject_pack
 from app.schemas import iso_z
 
-# 每次复习隔几天（从记下这道错题的那天算）。
+# 每次复习隔几天（从记下这道错题的那天算）：没学会一类的，五轮。
 INTERVALS = (1, 3, 7, 15, 30)
+# 手误一类的，两轮轻量复核。
+SLIP_INTERVALS = (1, 10)
+# 两条路线：slip 手误，轻量复核；gap 没学会，降档拆解、异构变式。
+SLIP, GAP = "slip", "gap"
+LANE_WORDS = {SLIP: "轻量复核", GAP: "专项拆解"}
 # 一次复习会话最多做几道。到期的再多，也分几次做。
 REVIEW_BATCH = 5
 # 复习到多少分算过关：一次做对，最多要过一级提示。
 # 靠二级以上的提示做对、看了解答、第一次交错了再改对的，都不算。
 REVIEW_PASS = 0.75
-# 一道错题五轮都过了，挂着它的旧观察收起来时写的原因。
-OVERCOME_WHY = "这道错题复习连过五轮，看样子已经好了，收起来了"
+# 一道错题这一路线的复习都过了，挂着它的旧观察收起来时写的原因。
+OVERCOME_WHY = "这道错题的复习都过关了，看样子已经好了，收起来了"
 STATUS_WORDS = {
     MistakeStatus.OPEN: "在复习",
     MistakeStatus.MASTERED: "已掌握",
@@ -48,9 +58,30 @@ STATUS_WORDS = {
 }
 
 
-def gap(sequence: int) -> int:
+def lane_of(error_type: str, subject: str) -> str:
+    """这道错因走哪条复习路线：学科包里算手误的是 slip，别的（没写错因的也算）是 gap。"""
+    return SLIP if load_subject_pack(subject).is_slip(error_type) else GAP
+
+
+def plan_of(mistake: Mistake) -> tuple[int, ...]:
+    """这道错题排在哪几天各重做一次。以前记的没写路线，都按五轮走。"""
+    return SLIP_INTERVALS if mistake.lane == SLIP else INTERVALS
+
+
+def tier_of(mistake: Mistake, sequence: int = 1) -> int:
+    """这一次复习的变式题出第几档。
+
+    没学会一类的第一轮先退一档：把基础拆开练踏实了，后面几轮再回到原来的档位。
+    手误一类的照原档位：要验的就是细心，不是难度。
+    """
+    if mistake.lane == GAP and sequence <= 1:
+        return max(1, mistake.tier - 1)
+    return mistake.tier
+
+
+def gap(sequence: int, intervals: tuple[int, ...] = INTERVALS) -> int:
     """第 sequence 次复习和上一次隔几天。"""
-    return INTERVALS[sequence - 1] - (INTERVALS[sequence - 2] if sequence > 1 else 0)
+    return intervals[sequence - 1] - (intervals[sequence - 2] if sequence > 1 else 0)
 
 
 def passed(score: float) -> bool:
@@ -94,7 +125,7 @@ def add(
     photo_artifact_id: int | None = None,
     today: date | None = None,
 ) -> Mistake | None:
-    """记一道错题，并排好五次复习。同一道题（同一个来源）只记一次；题干是空的不记。"""
+    """记一道错题，并按错因排好复习。同一道题（同一个来源）只记一次；题干是空的不记。"""
     if not stem.strip():
         return None
     student = db.get(Student, student_id)
@@ -125,6 +156,7 @@ def add(
         solution_steps=list(solution_steps or []),
         final_answer=final_answer,
         photo_artifact_id=photo_artifact_id,
+        lane=lane_of(error_type, subject),
         status=MistakeStatus.OPEN,
     )
     db.add(mistake)
@@ -136,7 +168,7 @@ def add(
 def schedule(
     db: Session, mistake: Mistake, *, cycle: int, today: date | None = None
 ) -> list[Review]:
-    """给一道错题排一轮复习：从今天起 1、3、7、15、30 天后各一次。"""
+    """给一道错题排一轮复习：从今天起，按它的路线各在几天后一次。"""
     start = today or dates.today()
     student_id = mistake.student_id
     rows = [
@@ -149,7 +181,7 @@ def schedule(
             due_day=dates.add_days(start, days).isoformat(),
             status=ReviewStatus.PENDING,
         )
-        for sequence, days in enumerate(INTERVALS, start=1)
+        for sequence, days in enumerate(plan_of(mistake), start=1)
     ]
     db.add_all(rows)
     db.flush()
@@ -158,7 +190,7 @@ def schedule(
     return rows
 
 
-def _push_back(rows: list[Review], start: date) -> None:
+def _push_back(rows: list[Review], start: date, intervals: tuple[int, ...]) -> None:
     """把还没做的几次从 start 起往后排：每一次和上一次隔几天，照原来的间隔。
 
     只往后挪，不往前挪：晚了做，后面的顺延；提前做了（比如讲评卷子时顺手做了第一次），
@@ -166,7 +198,7 @@ def _push_back(rows: list[Review], start: date) -> None:
     """
     anchor = start
     for row in sorted(rows, key=lambda row: row.sequence):
-        anchor = max(dates.add_days(anchor, gap(row.sequence)), dates.parse(row.due_day))
+        anchor = max(dates.add_days(anchor, gap(row.sequence, intervals)), dates.parse(row.due_day))
         row.due_day = anchor.isoformat()
 
 
@@ -174,7 +206,7 @@ def settle(db: Session, review: Review, *, correct: bool) -> Mistake:
     """一次复习做完了。过了就等下一次；没过就把这一轮剩下的作废，从第一天另起一轮。
 
     过了的这一次要是晚了才做，这一轮后面几次从今天起往后排，间隔不变。
-    五次都过了，这道错题算掌握。
+    这条路线的几次都过了，这道错题算掌握。
     """
     mistake = db.get(Mistake, review.mistake_id)
     assert mistake is not None
@@ -210,7 +242,7 @@ def settle(db: Session, review: Review, *, correct: bool) -> Mistake:
             save=False,
         )
     else:
-        _push_back(rest, today)
+        _push_back(rest, today, plan_of(mistake))
     return mistake
 
 
@@ -228,7 +260,7 @@ def _remember_relapse(db: Session, mistake: Mistake, review: Review) -> None:
         db,
         student_id=mistake.student_id,
         kind="observation",
-        text=f"{name}的错题隔了 {gap(review.sequence)} 天重做又没做出来"
+        text=f"{name}的错题隔了 {gap(review.sequence, plan_of(mistake))} 天重做又没做出来"
         + (f"，还是错在{why}" if why else ""),
         kp_ids=mistake.kp_ids,
         subject=mistake.subject,
@@ -314,7 +346,11 @@ def _next_of_each(rows: list[Review]) -> list[Review]:
 
 
 def due(
-    db: Session, student_id: int, *, day: str | None = None, subject: str | None = None
+    db: Session,
+    student_id: int,
+    *,
+    day: str | None = None,
+    subject: str | None = None,
 ) -> list[Review]:
     """到期该复习的，先到期的在前。没到日期的不算。说了 subject 就只看这一科的。"""
     return _next_of_each(
@@ -367,7 +403,7 @@ def restore(db: Session, mistake: Mistake, *, today: date | None = None) -> None
     mistake.status = MistakeStatus.OPEN
     mistake.closed_at = None
     mistake.note = ""
-    _push_back(pending_of(db, mistake.id), today or dates.today())
+    _push_back(pending_of(db, mistake.id), today or dates.today(), plan_of(mistake))
 
 
 def open_of(db: Session, student_id: int) -> list[Mistake]:
@@ -472,6 +508,9 @@ def entry(db: Session, mistake: Mistake, pack) -> dict:
         "kp_names": [kb.kp_name(db, kp_id) for kp_id in mistake.kp_ids],
         "tier": mistake.tier,
         "tier_name": pack.tier_name(mistake.tier),
+        # 走哪条复习路线：轻量复核（手误）还是专项拆解（没学会）。
+        "lane": mistake.lane or GAP,
+        "lane_word": LANE_WORDS[mistake.lane or GAP],
         "stem": mistake.stem,
         "error_type": mistake.error_type,
         "error_name": pack.error_type_name(mistake.error_type) if mistake.error_type else "",

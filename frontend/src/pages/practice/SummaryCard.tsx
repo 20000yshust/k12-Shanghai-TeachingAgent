@@ -80,6 +80,8 @@ export default function SummaryCard({
   const paper = summary?.stats.paper;
   // 课外探索：记下几条兴趣、给过几篇材料、看过几篇。
   const explore = summary?.stats.explore;
+  // 混合盲测：收尾的话按盲测说，不说“今天的练习”。
+  const mixing = session.mode === "mix";
   const feedback = {
     coachName: student.coach_name,
     sessionId: session.id,
@@ -143,15 +145,17 @@ export default function SummaryCard({
         {startedAt}开始 · {END_REASONS[session.end_reason] ?? ""}
       </p>
       <h2>
-        {diagnosing
-          ? "这次诊断"
-          : reviewing
-            ? "这次复习"
-            : onPaper
-              ? "这次讲评"
-              : helping
-                ? "这次辅导"
-                : "今天的练习"}
+        {mixing
+          ? "这次盲测"
+          : diagnosing
+            ? "这次诊断"
+            : reviewing
+              ? "这次复习"
+              : onPaper
+                ? "这次讲评"
+                : helping
+                  ? "这次辅导"
+                  : "今天的练习"}
       </h2>
       {diagnosing && summary?.report && (
         <p>

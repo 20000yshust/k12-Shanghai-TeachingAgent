@@ -112,6 +112,8 @@ export default function SessionView({
   const exploring = session.mode === "explore";
   // 把几个知识点串在一道题里出的，是组合题。
   const combining = session.mode === "coach" && session.kp_ids.length > 1;
+  // 几节的内容混着出、题卡上不说是哪一节的，是混合盲测。
+  const mixing = session.mode === "mix";
   // 左上角那个按钮回哪儿去：这次是从哪儿来的，就回哪儿。练习回“今日”（挑知识点的地方在那里）。
   // 还没结束的写“先离开”，告诉人回来还能接着练；已经结束了的写“返回”。
   const tick = now === 0 ? fetchedAt : now; // 第一次跳动之前，以取到状态的那一刻为准
@@ -124,13 +126,15 @@ export default function SessionView({
       ? "现在就结束这次诊断吗？做过的会记下来。"
       : reviewing
         ? "现在就结束这次复习吗？做过的会记下来。"
-        : onPaper
-          ? "现在就结束这次讲评吗？讲过的会记下来，没讲的下次接着讲。"
-          : helping
-            ? "现在就结束这次辅导吗？谈过的会记下来。"
-            : exploring
-              ? "现在就结束这次探索吗？聊过的会记下来。"
-              : "现在就结束这次练习吗？做过的小结会记下来。";
+        : mixing
+          ? "现在就结束这次盲测吗？做过的会记下来。"
+          : onPaper
+            ? "现在就结束这次讲评吗？讲过的会记下来，没讲的下次接着讲。"
+            : helping
+              ? "现在就结束这次辅导吗？谈过的会记下来。"
+              : exploring
+                ? "现在就结束这次探索吗？聊过的会记下来。"
+                : "现在就结束这次练习吗？做过的小结会记下来。";
     if (!window.confirm(question)) return;
     try {
       await api.sessions.end(session.id);
@@ -222,6 +226,7 @@ export default function SessionView({
           {diagnosing && <span className="badge primary">补漏诊断</span>}
           {onPaper && <span className="badge primary">试卷讲评</span>}
           {exploring && <span className="badge primary">课外探索</span>}
+          {mixing && <span className="badge primary">混合盲测</span>}
           {/* 结束以后不再说“第几题、后面还有几个”：那只在做着的时候有意义。 */}
           {item && !ended && (
             <span className="badge muted">
@@ -231,19 +236,21 @@ export default function SessionView({
                       ? `，后面还有 ${session.reviews.left} 道`
                       : ""
                   }`
-                : diagnosing && session.diagnosis
-                  ? `第 ${session.diagnosis.index} 个知识点${
-                      session.diagnosis.left > 0
-                        ? `，后面还有 ${session.diagnosis.left} 个`
-                        : ""
-                    }`
-                  : onPaper && session.paper
-                    ? `讲评第 ${session.paper.index} 道${
-                        session.paper.left > 0
-                          ? `，后面还有 ${session.paper.left} 道`
+                : mixing && session.mix
+                  ? `第 ${session.mix.index} 道，一共 ${session.mix.total} 道`
+                  : diagnosing && session.diagnosis
+                    ? `第 ${session.diagnosis.index} 个知识点${
+                        session.diagnosis.left > 0
+                          ? `，后面还有 ${session.diagnosis.left} 个`
                           : ""
                       }`
-                    : `第 ${item.position} 题`}{" "}
+                    : onPaper && session.paper
+                      ? `讲评第 ${session.paper.index} 道${
+                          session.paper.left > 0
+                            ? `，后面还有 ${session.paper.left} 道`
+                            : ""
+                        }`
+                      : `第 ${item.position} 题`}{" "}
               · {tierLabel(tiers, item.tier)}
             </span>
           )}
@@ -272,13 +279,15 @@ export default function SessionView({
                 ? "结束诊断"
                 : reviewing
                   ? "结束复习"
-                  : onPaper
-                    ? "结束讲评"
-                    : helping
-                      ? "结束辅导"
-                      : exploring
-                        ? "聊完了"
-                        : "结束练习"}
+                  : mixing
+                    ? "结束盲测"
+                    : onPaper
+                      ? "结束讲评"
+                      : helping
+                        ? "结束辅导"
+                        : exploring
+                          ? "聊完了"
+                          : "结束练习"}
             </button>
           )}
         </div>
@@ -305,13 +314,15 @@ export default function SessionView({
                 ? "诊断"
                 : reviewing
                   ? "复习"
-                  : onPaper
-                    ? "讲评"
-                    : exploring
-                      ? "探索"
-                      : helping
-                        ? "辅导"
-                        : "练习"}
+                  : mixing
+                    ? "盲测"
+                    : onPaper
+                      ? "讲评"
+                      : exploring
+                        ? "探索"
+                        : helping
+                          ? "辅导"
+                          : "练习"}
               暂停着。想继续了就点一下。
             </p>
             <button
