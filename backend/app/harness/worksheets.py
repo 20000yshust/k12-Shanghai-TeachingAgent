@@ -36,8 +36,9 @@ from app.schemas import iso_z
 DRAFTING, READY, INTERRUPTED = "drafting", "ready", "interrupted"
 PENDING, OK, FAILED = "pending", "ok", "failed"
 NOW, UP = "now", "up"
-# 同时出几道。接口的并发上限很高（出题用的 deepseek-flash 每个账号 2500 路），
-# 一张卷子几十道就一起出；每道只出一份，并发不额外花 token。
+# 同时出几道。这里只管把一张卷子上的题都排上：同时真的发几路由接口那头限着，超出的在应用里排队
+# （见 Settings.max_concurrency 和 app/llm/dialects.py，智谱按 5 路、DeepSeek 按 24 路）。
+# 每道只出一份，并发不额外花 token。
 # 等模型的那一段谁也不占数据库连接（见 Maker._one）：多张卷子一起出，连接池也够别的请求用。
 PARALLEL = 32
 ROUNDS = 2  # 打回两回就跳过这一道，卷面上写明没出出来

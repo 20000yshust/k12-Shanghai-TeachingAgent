@@ -71,6 +71,18 @@ async def test_an_empty_reply_is_asked_again_from_the_start():
     assert "模型回了一段空的" in second[-1]["content"]
 
 
+@pytest.mark.parametrize("cut_off", ["", '{"reply": "写到一半'])
+async def test_a_reply_cut_off_by_the_output_limit_is_not_asked_again(cut_off):
+    """想着想着到了输出上限，一个字没写出来，或者只写了半截。一样的问法再问一遍，
+    多半还是想到上限（真实模型上连着两回都是这样，每回五分钟）：不重试，马上交给调用方。"""
+    provider = ScriptedProvider([cut_off, VALID], finish=["length"])
+    with pytest.raises(StructuredOutputError) as caught:
+        await provider.chat_structured(CoachTurn, [{"role": "user", "content": "你好"}])
+    assert len(provider.seen) == 1
+    assert "输出上限" in str(caught.value)
+    assert "被截断" in caught.value.errors
+
+
 async def test_the_format_is_reminded_again_at_the_end_of_the_last_message():
     """JSON 要求写在岗位说明最前面，隔着一大段话。最后一条消息的末尾再嘱咐一遍。"""
     provider = ScriptedProvider([VALID])

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from dataclasses import asdict
 from datetime import UTC
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -10,7 +11,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
-from app import APP_VERSION, plugins, secrets
+from app import APP_VERSION, entries, plugins, secrets
 from app.container import Container, get_container, get_db
 from app.db.migrations import current_version
 from app.db.models import LlmCallLog, Student
@@ -26,6 +27,7 @@ from app.schemas import (
     AVATARS,
     AskIn,
     CapabilitiesOut,
+    EntryOut,
     FeatureOut,
     HealthOut,
     LlmSettingsIn,
@@ -77,6 +79,7 @@ def llm_settings_out(container: Container) -> LlmSettingsOut:
     cached = None
     if resolved.provider_name == REAL:
         cached = container.capabilities.load(model=resolved.model, base_url=resolved.base_url)
+    found = entries.match(resolved.base_url)
     return LlmSettingsOut(
         base_url=resolved.base_url,
         model=resolved.model,
@@ -87,7 +90,10 @@ def llm_settings_out(container: Container) -> LlmSettingsOut:
         active_provider=resolved.provider_name,
         api_key_configured=bool(resolved.api_key),
         api_key_source=resolved.key_source,
-        key_host=secrets.host_of(resolved.base_url),
+        key_host=secrets.keychain_account(resolved.base_url),
+        key_variable=secrets.key_name_for_host(resolved.base_url),
+        entries=[EntryOut(**asdict(entry)) for entry in entries.ENTRIES],
+        entry=EntryOut(**asdict(found)) if found is not None else None,
         env_file=str(secrets.ENV_FILE),
         capabilities=CapabilitiesOut.of(cached) if cached else None,
     )

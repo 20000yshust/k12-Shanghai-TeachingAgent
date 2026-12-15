@@ -1104,6 +1104,136 @@ a.button.primary {
   flex-direction: column;
 }
 
+/* 解题辅导的工作区：上头一排标签（一道题一个，最后一个是“录一道题”），下面是开着的那道。
+   标签样式照现成的分栏标签来：选中的那道描一圈主题色。窄的时候标签横着滚。 */
+.tutor-strip {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  padding: 4px 0 10px;
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+
+.tutor-tab {
+  display: flex;
+  align-items: stretch;
+  flex: none;
+  max-width: 300px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #fff;
+  overflow: hidden;
+}
+
+.tutor-tab.selected {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+
+.tutor-tab-open {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+  padding: 6px 2px 6px 12px;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  text-align: left;
+}
+
+.tutor-tab-title {
+  max-width: 230px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.tutor-mark {
+  font-size: 0.78rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.tutor-mark.busy {
+  color: var(--primary);
+}
+
+.tutor-mark.wait {
+  color: var(--warn);
+  font-weight: 700;
+}
+
+.tutor-tab-shut {
+  padding: 0 10px;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 1.15rem;
+  line-height: 1;
+}
+
+.tutor-tab-shut:hover {
+  color: var(--danger);
+}
+
+.tutor-tab.add {
+  align-self: stretch;
+  padding: 6px 16px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  background: none;
+  color: var(--primary);
+  cursor: pointer;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.tutor-tab.add.selected {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+}
+
+.tutor-intake {
+  font-size: 1.2rem;
+  margin: 14px 0 6px;
+}
+
+/* 工作区里开着一道题：整页不滚动，标签和顶栏一直在（和练习页一样，对话和题目各在自己那一栏里滚）。 */
+.tutor:has(.session-grid) {
+  height: calc(100vh - 60px);
+  display: flex;
+  flex-direction: column;
+}
+
+.tutor:has(.session-grid) .session:has(.session-grid) {
+  height: auto;
+  flex: 1;
+  min-height: 0; /* 不写的话它缩不到比内容矮，右侧栏目一长整页就跟着长 */
+}
+
+.tutor-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* 开着一道题：下面那一块只能占剩下的高度，对话和题目各在自己那一栏里滚，整页不动。 */
+.tutor:has(.session-grid) .tutor-body {
+  flex: 1;
+}
+
+/* :has() 里不能再套 :has()，所以写成“工作区里有个练习页在开着”。 */
+.main:has(.tutor .session-grid) {
+  padding-bottom: 0;
+}
+
 .talk {
   display: flex;
   flex-direction: column;
@@ -1731,7 +1861,8 @@ a.button.primary {
     grid-template-columns: 1fr;
   }
 
-  .session:has(.session-grid) {
+  .session:has(.session-grid),
+  .tutor:has(.session-grid) {
     height: auto;
   }
 
@@ -2015,6 +2146,44 @@ a.button.primary {
 
 .source-question .formula {
   font-size: 1em;
+}
+
+/* 模型接入：三个接入口，一人一张卡，点一下换过去。 */
+.entry-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 10px;
+  margin: 12px 0 10px;
+}
+
+.entry {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #fff;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.entry:hover:not(:disabled) {
+  border-color: var(--primary);
+}
+
+.entry.selected,
+.entry.selected:disabled {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  opacity: 1;
+  cursor: default;
+}
+
+.entry .row {
+  width: 100%;
 }
 
 .paper-fields {
@@ -4359,4 +4528,77 @@ button.page-cell {
     position: static;
     max-height: none;
   }
+}
+
+/* 模型在想的时候摆的一块缩略的“在想……”（对话里、等模型的卡片里都有）：
+   一行是谁、想了多久；底下糊着它最近想到的一句，点开才摊开看。 */
+.thought {
+  align-self: stretch;
+  padding: 8px 12px;
+  border: 1px dashed var(--border);
+  border-radius: 12px;
+  background: #fff;
+}
+
+.thought.open {
+  border-style: solid;
+}
+
+.thought-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.thought-toggle {
+  margin-left: auto;
+  color: var(--primary);
+  font-size: 0.86rem;
+  white-space: nowrap;
+}
+
+.thought-preview {
+  display: block;
+  width: 100%;
+  margin: 4px 0 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  color: var(--muted);
+  font-size: 0.86rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  /* 没点开时糊着：看得出它在想、还在动，看不清想了什么（里面可能就有答案）。 */
+  filter: blur(5px);
+  user-select: none;
+  cursor: pointer;
+}
+
+.thought-body p {
+  margin: 8px 0 0;
+}
+
+.thought-body pre {
+  margin: 6px 0 0;
+  max-height: 240px;
+  padding: 8px 10px;
+  overflow: auto;
+  border-radius: 8px;
+  /* 它想的话是大白话，不是代码：不照代码块那样黑底白字。 */
+  background: #f4f5fa;
+  color: #2c3142;
+  font-family: inherit;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 0.86rem;
+  line-height: 1.55;
 }

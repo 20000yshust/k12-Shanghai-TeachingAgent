@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -43,6 +43,32 @@ def call_context(*, purpose: str, role: str | None = None, student_id: int | Non
         yield
     finally:
         _current.reset(token)
+
+
+_reasoning_sink: ContextVar[Callable[[str], None] | None] = ContextVar(
+    "llm_reasoning_sink", default=None
+)
+
+
+@contextmanager
+def reasoning_to(sink: Callable[[str], None] | None):
+    """接下来的调用里，模型边想边吐出来的那段文字交给 sink。
+
+    只有流式收的接口才会有（智谱的模型思考关不掉，想得久，正好边想边看）；
+    一次性回整段的接口，等它的时候没有东西可给。
+    """
+    token = _reasoning_sink.set(sink)
+    try:
+        yield
+    finally:
+        _reasoning_sink.reset(token)
+
+
+def note_reasoning(piece: str) -> None:
+    """模型又吐出了一小段思考。没有人盯着看（没设 sink）就扔掉。"""
+    sink = _reasoning_sink.get()
+    if sink is not None and piece:
+        sink(piece)
 
 
 @dataclass(frozen=True)

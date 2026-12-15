@@ -85,12 +85,18 @@ export function FigureLightbox({
 }) {
   const shutButton = useRef<HTMLButtonElement>(null);
   const count = figure.notes.length;
-  const now = at === "question" || at < 1 ? 0 : Math.min(at, count);
-  const labels = ["题目图", ...figure.notes.map((_, index) => mark(index + 1))];
-  const notes = [
-    "题目原来的样子，应用照题目画的。",
-    ...figure.notes.map((note, index) => `第 ${mark(index + 1)} 步：${note}`),
-  ];
+  // 只要解答图的（照片里本来就有图）：底图不单独摆给人看，看图从第一步起。
+  const first = figure.need === "solution" ? 1 : 0;
+  const now =
+    at === "question" || at < 1 ? first : Math.min(Math.max(at, first), count);
+  const labels = figure.notes.map((_, index) => mark(index + 1));
+  const notes = figure.notes.map(
+    (note, index) => `第 ${mark(index + 1)} 步：${note}`,
+  );
+  if (first === 0) {
+    labels.unshift("题目图");
+    notes.unshift("题目原来的样子，应用照题目画的。");
+  }
 
   // 开着的时候：按 Esc 关掉，左右键换一步。
   useEffect(() => {
@@ -99,13 +105,13 @@ export function FigureLightbox({
       const move =
         event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
       const next = now + move;
-      if (!move || next < 0 || next > count) return;
+      if (!move || next < first || next > count) return;
       event.preventDefault();
-      onPick(next === 0 ? "question" : next);
+      onPick(next);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, onPick, now, count]);
+  }, [onClose, onPick, now, count, first]);
 
   // 焦点挪到“关掉”上。
   useEffect(() => {
@@ -126,8 +132,8 @@ export function FigureLightbox({
           <button
             key={index}
             type="button"
-            className={index === now ? "selected" : ""}
-            onClick={() => onPick(index === 0 ? "question" : index)}
+            className={index + first === now ? "selected" : ""}
+            onClick={() => onPick(index + first)}
           >
             {label}
           </button>

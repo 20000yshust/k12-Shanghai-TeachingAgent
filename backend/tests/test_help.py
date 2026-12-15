@@ -440,6 +440,28 @@ def test_a_box_the_child_drew_themself_is_cut_out_as_it_is(app: App):
     assert response.json()["confirmation"]["kind"] == "question_read"
 
 
+def test_a_box_dragged_on_the_page_comes_with_decimals_and_is_still_taken(app: App):
+    elder = app.child()["id"]
+    page = source_page(app, elder)
+    app.script(read_stem("解方程 $2x=3$"), TAG, VERIFY, HELLO)
+    # 页面拿鼠标位置换算千分比，拖出来的框带着小数。以前这里被挡回去（要整数），页面上是一段报错。
+    response = app.client.post(
+        "/api/help/start",
+        json={
+            "student_id": elder,
+            "artifact_id": page["id"],
+            "box": [60.4, 99.6, 949.7, 945.9076433121019],
+        },
+    )
+    assert response.status_code == 202, response.text
+    # 不是数字的照旧挡回去。
+    junk = app.client.post(
+        "/api/help/start",
+        json={"student_id": elder, "artifact_id": page["id"], "box": [60, "上面", 950, 320]},
+    )
+    assert junk.status_code == 422
+
+
 def test_a_locating_that_points_outside_the_zoomed_strip_is_ignored(app: App):
     elder = app.child()["id"]
     page = source_page(app, elder)

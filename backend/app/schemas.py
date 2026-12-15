@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Literal
@@ -141,6 +142,17 @@ class CapabilitiesOut(BaseModel):
         return cls(**asdict(capabilities))
 
 
+class EntryOut(BaseModel):
+    """一个接入口：界面上点一下就把地址和模型名填好。三个口的定义在 app/entries.py。"""
+
+    id: str
+    name: str
+    base_url: str
+    model: str
+    key: str = Field(description="这个口的密钥在 backend/.env 里写的变量名")
+    note: str
+
+
 class LlmSettingsOut(BaseModel):
     base_url: str
     model: str
@@ -151,7 +163,14 @@ class LlmSettingsOut(BaseModel):
     active_provider: str
     api_key_configured: bool
     api_key_source: str | None
-    key_host: str = Field(description="密钥在钥匙串里对应的接口主机名")
+    key_host: str = Field(
+        description="密钥在钥匙串里记在哪个名下：接口的主机名，编程套餐的口后面带一段路径"
+    )
+    key_variable: str = Field(description="这个口的密钥在 backend/.env 里写的变量名")
+    entries: list[EntryOut] = Field(description="三个接入口，界面上照它列")
+    entry: EntryOut | None = Field(
+        default=None, description="现在的地址是哪个口；自己搭的网关之类是 None"
+    )
     env_file: str
     capabilities: CapabilitiesOut | None
 
@@ -291,6 +310,21 @@ class HelpStartIn(BaseModel):
     # 同一批传进来挑题的页：没用上的删掉，不留垃圾文件。
     uploaded: list[int] = Field(default_factory=list, max_length=16)
     subject: str = Field(default="", max_length=20)  # 这是哪一科的题
+
+    @field_validator("box", mode="before")
+    @classmethod
+    def _box_whole(cls, value: object) -> object:
+        """孩子自己在图上拖出来的框，是拿鼠标位置换算成千分比的，带着小数：取整收下。
+
+        不为这个把孩子挡回去。页面那一头也取整了（papers/geometry.ts），这里兜底：
+        浏览器里还是旧页面的时候照样能用。
+        """
+        if not isinstance(value, list):
+            return value
+        return [
+            round(number) if isinstance(number, float) and math.isfinite(number) else number
+            for number in value
+        ]
 
 
 class ActionIn(BaseModel):

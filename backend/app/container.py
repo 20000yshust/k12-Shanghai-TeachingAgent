@@ -112,11 +112,12 @@ class Container:
         return self.maker
 
     def _build_llm(self) -> LLMProvider:
+        resolved = self.resolve_llm()
         return build_provider(
-            self.resolve_llm(),
+            resolved,
             recorder=DbCallRecorder(self.db.session_factory),
             timeout=self.settings.llm_timeout_seconds,
-            concurrency=self.settings.max_concurrency,
+            concurrency=self.settings.concurrency_for(resolved.base_url, resolved.model),
         )
 
 

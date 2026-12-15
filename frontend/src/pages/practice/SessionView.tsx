@@ -18,15 +18,23 @@ import {
   STEP_LABELS,
   tierLabel,
 } from "../../labels";
-import type { Item, PaperItemState, RunView, Turn } from "../../types";
+import type { Item, PaperItemState, RunView, Thought, Turn } from "../../types";
 import ExploreCard from "./ExploreCard";
 import { ChatFigure, FigureLightbox, FigureWaiting } from "./ChatFigure";
 import { figureClicked, withFigures, type FigureState } from "./figureFlow";
 import QuestionCard from "./QuestionCard";
 import SummaryCard from "./SummaryCard";
+import ThinkingBlock from "./ThinkingBlock";
 import { awaitingCoach, useSession, working } from "./useSession";
 
-export default function SessionView({ id }: { id: number }) {
+export default function SessionView({
+  id,
+  embedded = false,
+}: {
+  id: number;
+  /** 摆在解题辅导的工作区里（上头那排标签管着去哪儿）：左上角那个“先离开”不再要。 */
+  embedded?: boolean;
+}) {
   const { view, fetchedAt, error, setError, acting, act, refresh } =
     useSession(id);
   const boot = useBoot();
@@ -171,39 +179,41 @@ export default function SessionView({ id }: { id: number }) {
   return (
     <div className="session">
       <header className="session-bar">
-        <Link
-          className="button ghost"
-          to={
-            onPaper && session.paper
-              ? `/papers/${session.paper.paper_id}`
-              : helping
-                ? "/coach"
-                : reviewing
-                  ? "/mistakes"
-                  : diagnosing
-                    ? "/today"
-                    : exploring
-                      ? "/coach?tab=explore"
-                      : "/today"
-          }
-          title={
-            ended
-              ? "这次已经结束了"
-              : onPaper
-                ? "讲评不会结束，回来还能接着讲"
+        {!embedded && (
+          <Link
+            className="button ghost"
+            to={
+              onPaper && session.paper
+                ? `/papers/${session.paper.paper_id}`
                 : helping
-                  ? "辅导不会结束，回来还能接着问"
+                  ? "/coach"
                   : reviewing
-                    ? "复习不会结束，回来还能接着做"
+                    ? "/mistakes"
                     : diagnosing
-                      ? "诊断不会结束，回来还能接着做"
+                      ? "/today"
                       : exploring
-                        ? "探索不会结束，回来还能接着聊"
-                        : "练习不会结束，回来还能接着练"
-          }
-        >
-          {ended ? "返回" : "先离开"}
-        </Link>
+                        ? "/coach?tab=explore"
+                        : "/today"
+            }
+            title={
+              ended
+                ? "这次已经结束了"
+                : onPaper
+                  ? "讲评不会结束，回来还能接着讲"
+                  : helping
+                    ? "辅导不会结束，回来还能接着问"
+                    : reviewing
+                      ? "复习不会结束，回来还能接着做"
+                      : diagnosing
+                        ? "诊断不会结束，回来还能接着做"
+                        : exploring
+                          ? "探索不会结束，回来还能接着聊"
+                          : "练习不会结束，回来还能接着练"
+            }
+          >
+            {ended ? "返回" : "先离开"}
+          </Link>
+        )}
         <div className="session-title">
           <span className="who-avatar">{student.avatar}</span>
           <strong>{student.coach_name}</strong>
@@ -342,6 +352,7 @@ export default function SessionView({ id }: { id: number }) {
               turns={view.turns}
               coachName={student.coach_name}
               thinking={thinking}
+              thoughts={view.thinking ?? []}
               figure={item?.figure ?? null}
               itemId={item?.id ?? null}
               onOpen={openFigure}
@@ -358,8 +369,14 @@ export default function SessionView({ id }: { id: number }) {
                 (await act({ action: "say", text: message })) !== null
               }
               // 图在对话里往上翻才看得到：输入框旁边常留一个入口，随时点开看大的。
+              // 只要解答图的（照片里本来就有图）：还没要到提示就没有可看的图，底图不单独摆。
               onFigure={
-                item?.figure?.state === "ready"
+                item?.figure?.state === "ready" &&
+                !(
+                  item.figure.need === "solution" &&
+                  !item.viewed_solution &&
+                  item.figure.shown === 0
+                )
                   ? () => {
                       const held = item.figure;
                       if (!held) return;
@@ -410,6 +427,7 @@ function Transcript({
   turns,
   coachName,
   thinking,
+  thoughts,
   figure,
   itemId,
   onOpen,
@@ -417,6 +435,8 @@ function Transcript({
   turns: Turn[];
   coachName: string;
   thinking: boolean;
+  // 此刻谁在想、想到哪了：缩略的一块摆在对话末尾，点开才看（见 ThinkingBlock）。
+  thoughts: Thought[];
   // 手上这道题的图：贴着讲到它的那句话摆进对话里（见 ChatFigure 的 withFigures）。
   figure: NonNullable<Item["figure"]> | null;
   itemId: number | null;
@@ -431,7 +451,7 @@ function Transcript({
   useEffect(() => {
     const element = box.current;
     if (element) element.scrollTop = element.scrollHeight;
-  }, [turns.length, thinking]);
+  }, [turns.length, thinking, thoughts.length]);
 
   // 图是加载进来才撑开高度的：原来贴着底的还贴着底，新来的这张图整个露出来；
   // 他自己往上翻着看的，不动。
@@ -477,6 +497,13 @@ function Transcript({
           />
         );
       })}
+      {/* 模型在想的那几位（解题员、教练）：缩略的一块，看得出它在动；点开才看它想到哪了。 */}
+      {thoughts.map((thought, at) => (
+        <ThinkingBlock
+          key={`${thought.role}:${thought.task}:${at}`}
+          thought={thought}
+        />
+      ))}
       {thinking && (
         <p className="note-line thinking">
           <span className="dots" aria-hidden />

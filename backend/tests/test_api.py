@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from app import secrets
+from app import entries, secrets
 from app.config import Settings
 from app.db.migrations import LATEST_VERSION
 from app.main import build_app
@@ -252,7 +252,16 @@ def test_redact_hides_the_key_in_any_output():
     assert secrets.redact("no key here", None) == "no key here"
 
 
-@pytest.mark.parametrize("name", ["TUTOR_LLM_API_KEY", "DEEPSEEK_API_KEY"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "TUTOR_LLM_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "ZHIPU_API_KEY",
+        "GLM_API_KEY",
+        "ZHIPU_CODING_API_KEY",
+    ],
+)
 def test_key_can_come_from_either_environment_variable_name(monkeypatch, name):
     monkeypatch.setenv(name, "sk-from-this-variable")
     assert Settings().llm_api_key == "sk-from-this-variable"
@@ -283,3 +292,44 @@ def test_the_built_frontend_is_served_by_the_backend_with_spa_fallback(tmp_path)
     assert missing_api.status_code == 404 and missing_api.json() == {"detail": "没有这个接口"}
     # 想顺着路径读到项目里的别的文件：一律回首页，不给文件。
     assert traversal.text == outside.text == "<html>界面</html>"
+
+
+def test_the_default_entry_is_the_standard_glm_one(monkeypatch):
+    monkeypatch.delenv("TUTOR_LLM_BASE_URL", raising=False)
+    monkeypatch.delenv("TUTOR_LLM_MODEL", raising=False)
+    settings = Settings(llm_api_key=None)
+    assert settings.llm_base_url == entries.DEFAULT.base_url
+    assert settings.llm_model == entries.DEFAULT.model
+
+
+def test_the_settings_page_lists_the_three_entries(tmp_path, monkeypatch):
+    monkeypatch.setattr(secrets, "from_keychain", lambda base_url: None)
+
+    def read(**overrides):
+        settings = make_settings(tmp_path, llm_api_key=None, **overrides)
+        with TestClient(build_app(settings)) as probe:
+            return probe.get("/api/settings/llm").json()
+
+    body = read()
+    assert [row["id"] for row in body["entries"]] == ["glm", "glm-coding", "deepseek"]
+    assert body["entry"]["id"] == "glm"
+    assert body["key_variable"] == "ZHIPU_API_KEY"
+    assert body["key_host"] == "open.bigmodel.cn"
+    # 换到编程套餐的口：密钥的变量名、钥匙串里记的名下都跟着变。
+    body = read(llm_base_url="https://open.bigmodel.cn/api/coding/paas/v4/")
+    assert body["entry"]["id"] == "glm-coding"
+    assert body["key_variable"] == "ZHIPU_CODING_API_KEY"
+    assert body["key_host"] == "open.bigmodel.cn/api/coding"
+    # 自己搭的网关：不算三个口里的任何一个，密钥用不限哪一家的那个名字。
+    body = read(llm_base_url="https://gw.example/v1")
+    assert body["entry"] is None and body["key_variable"] == "TUTOR_LLM_API_KEY"
+
+
+def test_how_many_requests_go_out_at_once_follows_the_entry_unless_spelled_out(monkeypatch):
+    monkeypatch.delenv("TUTOR_MAX_CONCURRENCY", raising=False)
+    settings = Settings(llm_api_key=None)
+    glm = ("https://open.bigmodel.cn/api/paas/v4", "glm-5.4")
+    assert settings.concurrency_for("https://api.deepseek.com", "deepseek-flash") == 24
+    assert settings.concurrency_for(*glm) == 5
+    monkeypatch.setenv("TUTOR_MAX_CONCURRENCY", "9")
+    assert Settings(llm_api_key=None).concurrency_for(*glm) == 9

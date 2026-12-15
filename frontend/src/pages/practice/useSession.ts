@@ -8,6 +8,30 @@ export function awaitingCoach(view: SessionView | null): boolean {
   return Boolean(last) && last?.speaker === "student";
 }
 
+// 各次练习最新取到的状态，放在模块里：解题辅导的标签条要立刻知道选中的那道谁在等谁
+// （他刚发了话、教练马上开始想），不用等下一回取标签（见 TutorWorkspace）。
+const latest = new Map<number, SessionView>();
+const watchers = new Set<() => void>();
+
+function publish(id: number, view: SessionView | null) {
+  if (view === null) latest.delete(id);
+  else latest.set(id, view);
+  for (const watch of watchers) watch();
+}
+
+/** 订阅“哪次练习的状态变了”。回的是不再订阅的函数。 */
+export function subscribeSessions(watch: () => void): () => void {
+  watchers.add(watch);
+  return () => {
+    watchers.delete(watch);
+  };
+}
+
+/** 某次练习最新取到的状态；它的页面没开着就是空的。 */
+export function liveSession(id: number): SessionView | null {
+  return latest.get(id) ?? null;
+}
+
 /** 出题、批改在后台跑；学生这时点了也没用，界面先把按钮收起来。 */
 export function working(view: SessionView | null): boolean {
   if (!view) return true;
@@ -45,10 +69,17 @@ export function useSession(id: number) {
   // 重建，计时器就被打断。
   const waiting = useRef(true);
 
-  const accept = useCallback((next: SessionView) => {
-    setView(next);
-    setFetchedAt(Date.now());
-  }, []);
+  const accept = useCallback(
+    (next: SessionView) => {
+      setView(next);
+      setFetchedAt(Date.now());
+      publish(id, next);
+    },
+    [id],
+  );
+
+  // 页面收掉：这份状态过时了，别再给标签条用。
+  useEffect(() => () => publish(id, null), [id]);
 
   /** 取状态和报“还在”是同一个请求：后端还是旧的（没有这个接口）就只取状态。 */
   const look = useCallback(async () => {

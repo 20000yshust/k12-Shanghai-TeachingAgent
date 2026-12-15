@@ -32,20 +32,6 @@ const CAPABILITIES: { flag: Flag; label: string; why: string }[] = [
   },
 ];
 
-// 常用的接口：点一下把地址和模型名填好，还能再改。模型名和定价照各家公开的文档，2026 年 12 月查的。
-const PRESETS = [
-  {
-    name: "DeepSeek",
-    base_url: "https://api.deepseek.com",
-    model: "deepseek-flash",
-  },
-  {
-    name: "智谱 GLM",
-    base_url: "https://open.bigmodel.cn/api/paas/v4",
-    model: "glm-5.4",
-  },
-];
-
 const EMPTY_FORM: LlmSettingsInput = {
   base_url: "",
   model: "",
@@ -132,11 +118,18 @@ export default function SettingsPage() {
         <p className="banner warn">
           当前使用<strong>模拟模型</strong>
           。它返回的是结构合法的示例数据，用来在没有密钥时把流程跑通。
+          {!settings.api_key_configured && settings.entry && (
+            <>
+              还没有存“{settings.entry.name}
+              ”这个口的密钥，在下面“密钥”里存一下就有了。
+            </>
+          )}
           {modeLocked && ` 环境变量把模式固定成了“${settings.mode}”。`}
         </p>
       ) : (
         <p className="banner ok">
-          当前使用真实模型 <strong>{settings.model}</strong>（
+          当前使用真实模型 <strong>{settings.model}</strong>
+          {settings.entry && `，走的是“${settings.entry.name}”这个口`}（
           {settings.api_key_source}）。
         </p>
       )}
@@ -148,38 +141,54 @@ export default function SettingsPage() {
       <section className="card">
         <h2>接入设置</h2>
         <p className="muted">
-          任何 OpenAI 兼容的接口都能接。模型名以服务商列出的名字为准。
+          三个接入口，点一下就换过去。三个口的密钥各存各的、互不通用，换过去以后记得存那一个口的密钥。
         </p>
-        <div className="row wrap">
-          <span className="muted">常用的接口：</span>
-          {PRESETS.map((preset) => (
-            <button
-              key={preset.name}
-              type="button"
-              className="button ghost"
-              onClick={() =>
-                setForm({
-                  ...form,
-                  base_url: preset.base_url,
-                  model: preset.model,
-                })
-              }
-            >
-              {preset.name}
-            </button>
-          ))}
+        <div className="entry-list">
+          {settings.entries.map((entry) => {
+            const current = settings.entry?.id === entry.id;
+            return (
+              <button
+                key={entry.id}
+                type="button"
+                className={current ? "entry selected" : "entry"}
+                disabled={busy || current}
+                onClick={() =>
+                  run(`正在换到${entry.name}`, async () => {
+                    // 换了口，上一个口的测试结果不再算数。
+                    setTestResult(null);
+                    adopt(
+                      await api.llm.saveSettings({
+                        ...form,
+                        base_url: entry.base_url,
+                        model: entry.model,
+                      }),
+                    );
+                    setSaved(true);
+                  })
+                }
+              >
+                <span className="row between wrap">
+                  <strong>{entry.name}</strong>
+                  <span className="muted small">
+                    {current ? "当前用的口 · " : ""}
+                    模型 {entry.model}
+                  </span>
+                </span>
+                <span className="muted small">{entry.note}</span>
+                <span className="muted small">地址 {entry.base_url}</span>
+              </button>
+            );
+          })}
         </div>
         <p className="muted small">
-          智谱 GLM（glm-5.4）官方定价是输入 8 元、输出 28 元每百万 token，比
-          deepseek-flash 贵不少，模型名可以换成智谱列出的别的型号。
-          换了接口记得换密钥：各家的密钥只发给各家的地址。
+          也可以自己填别的 OpenAI 兼容接口；模型名以服务商列出的名字为准。
         </p>
         <div className="grid-2">
           <label className="field">
             <span>接口地址</span>
             <input
               value={form.base_url}
-              placeholder="https://api.deepseek.com"
+              placeholder="https://open.bigmodel.cn/api/paas/v4"
               onChange={(event) =>
                 setForm({ ...form, base_url: event.target.value })
               }
@@ -259,20 +268,20 @@ export default function SettingsPage() {
         {settings.api_key_configured ? (
           <p>
             <span className="badge ok">已配置</span> 来源：
-            {settings.api_key_source}，对应接口主机{" "}
+            {settings.api_key_source}，记在这个口的名下{" "}
             <code>{settings.key_host}</code>
           </p>
         ) : (
           <>
             <p className="muted">
-              密钥只存在这台机器上，不进代码，也不进数据目录。最简单：直接粘贴到下面保存。
+              密钥只存在这台电脑上，不进代码，也不进数据目录；只会发给现在用的这个口的地址。最简单：直接粘贴到下面保存。
             </p>
             <div className="row wrap">
               <input
                 type="password"
                 autoComplete="off"
                 value={keyDraft}
-                placeholder="粘贴 API Key"
+                placeholder="粘贴这个口的 API Key"
                 onChange={(event) => setKeyDraft(event.target.value)}
               />
               <button
@@ -296,11 +305,17 @@ export default function SettingsPage() {
                 <pre>{setKeyCommand}</pre>
               </li>
               <li>
-                或者直接把密钥贴进这个文件，单独一行。Windows{" "}
+                或者把密钥写进这个文件，一行一个，写成“变量名=密钥”。Windows{" "}
                 上没有钥匙串，用这一种：
                 <pre>{settings.env_file}</pre>
-                也可以写成 <code>DEEPSEEK_API_KEY=你的密钥</code>；用智谱的写
-                <code>ZHIPU_API_KEY=你的密钥</code>。
+                现在
+                {settings.entry
+                  ? `用的是“${settings.entry.name}”这个口，`
+                  : "这个地址"}
+                要写 <code>{settings.key_variable}=你的密钥</code>
+                。三个口各用各的名字（
+                {settings.entries.map((entry) => entry.key).join("、")}
+                ），可以都放在这个文件里，互不干扰。
               </li>
             </ol>
           </>

@@ -18,13 +18,16 @@ from app.harness.invoke import (
     RATE_LIMIT_WAITS,
     REWRITTEN,
     RUNNING,
+    THOUGHT_KEEP,
     Change,
     Fallback,
     InMemoryDecisionLog,
     at_work,
     invoke,
+    thinking_of,
     to_row,
 )
+from app.llm import usage
 from app.llm.scripted import ScriptedProvider
 from app.llm.types import LLMError
 from app.packs import load_subject_pack, stage_for_grade
@@ -257,3 +260,56 @@ async def test_a_call_that_belongs_to_a_practice_shows_who_is_working_on_it():
     # 不挂在练习上的调用（练习卷、后台备题）不显示：没人盯着屏幕等它。
     await invoke(ScriptedProvider([COACH_OK]), ask_coach(), student_id=7, sleep=SleepSpy())
     assert at_work(12) == []
+
+
+async def test_a_practice_can_show_what_the_model_is_thinking_while_it_waits():
+    """界面轮询时拿这个摆“在想……”：挂在练习上的调用才算，调用完了就撤。"""
+    entered, let_go = asyncio.Event(), asyncio.Event()
+
+    class Thinking(ScriptedProvider):
+        async def chat(self, messages, **options):
+            usage.note_reasoning("先看条件……")
+            entered.set()
+            await let_go.wait()
+            usage.note_reasoning("再换个角度。")
+            return await super().chat(messages, **options)
+
+    provider = Thinking([COACH_OK])
+    waiting = asyncio.create_task(
+        invoke(provider, ask_coach(), student_id=7, session_id=12, sleep=SleepSpy())
+    )
+    await entered.wait()
+    [shown] = thinking_of(12)
+    assert (shown["role"], shown["task"]) == ("教练", "tutor")
+    assert shown["chars"] == 6 and shown["text"] == "先看条件……"
+    assert 0 <= shown["seconds"] < 5
+
+    let_go.set()
+    await waiting
+    assert thinking_of(12) == []
+    # 不挂在练习上的调用（练习卷、后台备题）不留：没人盯着屏幕等它。
+    await invoke(Thinking([COACH_OK]), ask_coach(), student_id=7, sleep=SleepSpy())
+    assert thinking_of(12) == []
+
+
+async def test_only_the_last_stretch_of_a_long_thought_is_kept():
+    entered, let_go = asyncio.Event(), asyncio.Event()
+
+    class Rambling(ScriptedProvider):
+        async def chat(self, messages, **options):
+            usage.note_reasoning("甲" * 10_000)
+            usage.note_reasoning("乙" * 10)
+            entered.set()
+            await let_go.wait()
+            return await super().chat(messages, **options)
+
+    waiting = asyncio.create_task(
+        invoke(Rambling([COACH_OK]), ask_coach(), student_id=7, session_id=12, sleep=SleepSpy())
+    )
+    await entered.wait()
+    [shown] = thinking_of(12)
+    assert shown["chars"] == 10_010  # 一共想了多少照实说
+    assert len(shown["text"]) == THOUGHT_KEEP  # 留下的只有最后一段
+    assert shown["text"].endswith("乙" * 10)
+    let_go.set()
+    await waiting

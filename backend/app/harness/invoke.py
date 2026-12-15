@@ -16,6 +16,7 @@ from collections import Counter, defaultdict
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
+from itertools import count
 from pathlib import Path
 from typing import Generic, Protocol, TypeVar
 
@@ -23,6 +24,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.agents.roles import RoleRequest, call_role
+from app.llm import usage
 from app.llm.base import LLMProvider, StructuredOutputError
 from app.llm.types import LLMError
 from app.llm.usage import utcnow
@@ -38,7 +40,8 @@ FAILED = "failed"  # 模型失败且没有兜底，交给上层处理
 
 # 重试前的等待秒数。给接口一点恢复时间，又不让孩子等太久。
 BACKOFF_SECONDS = (0.5, 1.5)
-# 碰到限流（429）等得久一些、多试几次：接口的并发上限和账号余额挂钩，余额少的时候高峰期会挤到。
+# 碰到限流（429）等得久一些、多试几次：接口的并发上限各家不同
+# （智谱按账号等级定，DeepSeek 和余额挂钩），挤到的时候等一等多半就过去了。
 # 放弃得太快，孩子看到的就是兜底的话，比多等几秒糟得多。
 RATE_LIMIT_WAITS = (1, 2, 4, 8)
 
@@ -58,6 +61,37 @@ def at_work(session_id: int) -> list[dict]:
         {"role": role, "task": task, "count": count}
         for (role, task), count in _at_work.get(session_id, {}).items()
         if count > 0
+    ]
+
+
+# 此刻谁在想、想到了什么。只放内存里：界面轮询时拿去显示“在想……”，应用关了也就不要了。
+# 文字只留最后一段：一次思考能有两万字，界面要的是“它还在动”和最近想到哪了。
+THOUGHT_KEEP = 4000
+_thoughts: dict[int, dict[int, _Thought]] = defaultdict(dict)
+_thought_ids = count()
+
+
+@dataclass
+class _Thought:
+    role: str
+    task: str
+    started: float
+    chars: int = 0
+    text: str = ""
+
+
+def thinking_of(session_id: int) -> list[dict]:
+    """这次练习此刻谁在想、已经想了多久、最近想到哪了（只有最后 THOUGHT_KEEP 个字）。"""
+    now = time.time()
+    return [
+        {
+            "role": thought.role,
+            "task": thought.task,
+            "seconds": round(now - thought.started),
+            "chars": thought.chars,
+            "text": thought.text,
+        }
+        for thought in _thoughts.get(session_id, {}).values()
     ]
 
 
@@ -182,23 +216,36 @@ async def invoke(
     # 练习卷、后台备题这些不挂在某次练习上的调用不算：没人盯着屏幕等它们。
     key = (request.spec.name, request.spec.id)
     _at_work[session_id][key] += 1
+    # 模型边想边吐出来的文字留最后一段，界面轮询时拿去显示“在想……”。
+    thought = _Thought(request.spec.name, request.spec.id, time.time())
+    number = next(_thought_ids)
+    _thoughts[session_id][number] = thought
+
+    def keep(piece: str) -> None:
+        thought.chars += len(piece)
+        thought.text = (thought.text + piece)[-THOUGHT_KEEP:]
+
     try:
-        return await _send(
-            provider,
-            request,
-            student_id=student_id,
-            session_id=session_id,
-            log=log,
-            fallback=fallback,
-            retries=retries,
-            sleep=sleep,
-            salvage=salvage,
-        )
+        with usage.reasoning_to(keep):
+            return await _send(
+                provider,
+                request,
+                student_id=student_id,
+                session_id=session_id,
+                log=log,
+                fallback=fallback,
+                retries=retries,
+                sleep=sleep,
+                salvage=salvage,
+            )
     finally:
         counts = _at_work[session_id]
         counts[key] -= 1
         if not any(counts.values()):
             del _at_work[session_id]
+        _thoughts[session_id].pop(number, None)
+        if not _thoughts[session_id]:
+            del _thoughts[session_id]
 
 
 async def _send(

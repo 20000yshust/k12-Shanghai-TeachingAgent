@@ -65,6 +65,7 @@ import type {
   TestChat,
   TierChangeRow,
   TodayPlan,
+  TutorTab,
   UploadedPage,
   UsagePage,
   WeekChange,
@@ -72,14 +73,43 @@ import type {
   WeekPlan,
 } from "./types";
 
+/** 后端说“你发来的内容它不收”的时候，回的是一串给开发看的英文（哪一项、什么毛病）。
+ *  前面添一句人话，孩子知道该干什么；原来的那串留在后面，方便查，也方便转给家长。 */
+function notAccepted(detail: unknown): string {
+  const rows = Array.isArray(detail) ? detail : [];
+  const places = rows
+    .map((row) => {
+      const loc = (row as { loc?: unknown } | null)?.loc;
+      // "body" 是“请求体”的意思，孩子看了没用，不报。
+      return Array.isArray(loc)
+        ? loc.filter((part) => part !== "body").join(".")
+        : "";
+    })
+    .filter(Boolean);
+  const head =
+    places.length > 0
+      ? `发出去的内容有一处不对（${places.join("、")}）。`
+      : "发出去的内容后端不收。";
+  return `${head}刷新一下页面再试；还不行，把下面这串发给家长：${JSON.stringify(detail)}`;
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   // 上传照片时浏览器自己带文件类型，这里不能再写 application/json。
   const headers: Record<string, string> =
     init.body instanceof FormData ? {} : { "Content-Type": "application/json" };
-  const response = await fetch(`/api${path}`, {
-    ...init,
-    headers: { ...headers, ...init.headers },
-  });
+  let response: Response;
+  try {
+    response = await fetch(`/api${path}`, {
+      ...init,
+      headers: { ...headers, ...init.headers },
+    });
+  } catch {
+    // 连不上后台（多半是启动用的那个窗口被关了）：浏览器只给一句英文“Failed to fetch”，
+    // 换成一句人话，和左下角的“后端未启动”对得上。
+    throw new Error(
+      "连不上后台：启动用的那个窗口可能被关了。重新双击“启动辅导应用.command”，打开以后回到这一页再试。",
+    );
+  }
   if (!response.ok) {
     let detail = `请求失败（${response.status}）`;
     try {
@@ -88,7 +118,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
         detail =
           typeof body.detail === "string"
             ? body.detail
-            : JSON.stringify(body.detail);
+            : notAccepted(body.detail);
       }
     } catch {
       // 后端没有返回可读的错误信息，就用默认文案。
@@ -403,6 +433,11 @@ export const api = {
       head: string;
       uploaded: number[];
     }) => send<SessionView>("POST", "/help/start", input),
+    /** 解题辅导开着的几道题（一道题一个标签）各有各的进度。界面隔几秒来取一回。 */
+    tabs: (studentId: number) =>
+      request<{ tabs: TutorTab[] }>(
+        `/help/tabs${query({ student_id: studentId })}`,
+      ).then((answer) => answer.tabs),
   },
   onboarding: {
     /** 初始化做到哪一步了。 */

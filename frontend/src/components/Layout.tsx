@@ -22,7 +22,7 @@ const GROUPS: [string, NavItem[]][] = [
     "学习",
     [
       { to: "/today", label: "今日" },
-      { to: "/coach", label: "问教练" },
+      { to: "/coach", label: "问教练", within: /^\/tutor(\/|$)/ },
       { to: "/mistakes", label: "错题本" },
       { to: "/map", label: "知识地图" },
       { to: "/growth", label: "成长", within: /^\/reports(\/|$)/ },
@@ -56,17 +56,20 @@ export default function Layout() {
   // 页里开着哪一栏。换了栏也算换页面；只是地址上别的参数变了（比如关掉学科画像）不算。
   const tab = new URLSearchParams(location.search).get("tab");
 
-  // 在练着的时候换成另一个孩子：回到“今日”，别让两个人看同一次练习。
+  // 在练着的时候换成另一个孩子：回到“今日”，别让两个人看同一次练习。解题辅导的工作区
+  // （/tutor）换成那个孩子自己开着的题。
   function switchTo(id: number) {
     choose(id);
-    if (/^\/practice\/\d+/.test(location.pathname)) navigate("/today");
+    if (/^\/tutor(\/|$)/.test(location.pathname)) navigate("/tutor");
+    else if (/^\/practice\/\d+/.test(location.pathname)) navigate("/today");
   }
 
   // 在练某一科的时候换成另一科：也回到“今日”。别的页面自己照现在的学科重新取数。
   function switchSubject(id: string) {
     if (id === subject) return;
     chooseSubject(id);
-    if (/^\/practice\/\d+/.test(location.pathname)) navigate("/today");
+    if (/^\/tutor(\/|$)/.test(location.pathname)) navigate("/tutor");
+    else if (/^\/practice\/\d+/.test(location.pathname)) navigate("/today");
   }
 
   // 每换一个页面重读一次：在“模型接入”里刚接上模型，左下角的“模拟模型”要跟着变。

@@ -28,6 +28,7 @@ from app.agents.roles import (
     diagnosis_request,
     draft_request,
     draftsman_request,
+    figure_check_request,
     grading_request,
     guide_request,
     normalise_grading,
@@ -43,6 +44,8 @@ from app.agents.roles import (
     work_reading_request,
 )
 from app.agents.schemas import GradingResult
+from app.figures import Figure
+from app.figures.examples import GEOMETRY
 from app.grades import grade_label
 from app.harness import qtypes
 from app.harness.qtypes import Form
@@ -405,3 +408,37 @@ def test_locating_a_question_on_a_paper_does_not_think():
     （见 THINKING_BY_TASK 里的注）。整页读卷照旧要想一想版面。"""
     assert thinking_for(READER, "paper_locator") == Thinking(enabled=False, effort="low")
     assert thinking_for(READER, "paper_reader") == Thinking(enabled=True, effort="low")
+
+
+def test_everything_about_figures_thinks_carefully():
+    """跟画图有关的一律高档（用户定的：正确性第一，速度第二）：出题流程、解题辅导里的画图员，
+    解题辅导里核对图的验题员。出题时验题员顺便核对图，照旧是中档。"""
+    high = Thinking(enabled=True, effort="high")
+    assert thinking_for(DRAFTSMAN, DRAFT.id) == high
+    sent = draftsman_request(PACK, stem="如图，AB=AC", solution="作高", need="both")
+    assert sent.spec == DRAFT
+    check = figure_check_request(PACK, stem="如图，AB=AC", figure_note="", figure="画的清单")
+    assert (check.spec.id, check.spec.name) == ("figure_check", VERIFIER)
+    assert thinking_for(VERIFIER, check.spec.id) == high
+    assert thinking_for(VERIFIER, "verifier") == Thinking(enabled=True, effort="medium")
+
+
+def test_the_draftsman_is_shown_its_last_draft_when_asked_to_fix_it():
+    """被打回的只改不重画（用户定的）：上一稿的画法和毛病一起给它，叫它只改说错的那一处；
+    照上一稿改的时候不再给例子，免得引着它另画一张。"""
+    fresh = draftsman_request(PACK, stem="如图，AB=AC", solution="作高", need="both")
+    fixed = draftsman_request(
+        PACK,
+        stem="如图，AB=AC",
+        solution="作高",
+        need="both",
+        feedback="验题员说图和题目对不上：AB 和 AC 画得不一样长",
+        previous=Figure(**GEOMETRY),
+    )
+    text = fixed.messages[-1]["content"]
+    assert "## 上一稿的画法" in text and '"pts": ["A", "D"]' in text  # 它上一稿，整份
+    assert "验题员说图和题目对不上：AB 和 AC 画得不一样长" in text
+    assert "照上一稿改，不要从头另画" in text and "交出改好的整份画法" in text
+    assert "## 例子" not in text and "## 例子" in fresh.messages[-1]["content"]
+    # 只带毛病、不带上一稿的（第一稿就被程序退回去的），照旧给例子。
+    assert fixed.spec == fresh.spec == DRAFT

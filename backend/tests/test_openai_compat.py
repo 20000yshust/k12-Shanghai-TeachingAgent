@@ -17,6 +17,7 @@ from app.agents.schemas import CoachTurn
 from app.llm.images import image_part, text_part
 from app.llm.openai_compat import OpenAICompatProvider
 from app.llm.types import NO_THINKING, JsonFormat, LLMError, Thinking
+from app.llm.usage import reasoning_to
 
 Handler = Callable[[httpx.Request], httpx.Response]
 
@@ -389,3 +390,279 @@ async def test_no_more_requests_than_the_cap_are_in_flight_at_once():
     await asyncio.gather(*(provider.chat(hello) for _ in range(6)))
 
     assert flying["most"] == 2
+
+
+# ---------- 智谱 GLM-5.4：和 OpenAI 的标准不一样的地方（见 app/llm/dialects.py） ----------
+
+GLM = "https://open.bigmodel.cn/api/paas/v4"
+GLM_CODING = "https://open.bigmodel.cn/api/coding/paas/v4"
+SAY = [{"role": "user", "content": "hi"}]
+PROBE_SCHEMA = {"type": "object", "properties": {"ok": {"type": "boolean"}}}
+
+
+def glm_provider(handler: Handler, **kwargs) -> tuple[OpenAICompatProvider, list[dict]]:
+    settings = {"base_url": GLM, "api_key": "test-key", "model": "glm-5.4"}
+    settings.update(kwargs)
+    return make_provider(handler, **settings)
+
+
+def _ok(request: httpx.Request) -> httpx.Response:
+    # 智谱的口现在是流式收的（见下面“想得久的模型”那一段）：要流的就回一段流。
+    body = json.loads(request.content) if request.content else {}
+    if body.get("stream"):
+        return _wire([_event({"content": "OK"}, finish="stop")])
+    return httpx.Response(200, json=completion("OK"))
+
+
+async def test_glm_5_4_is_never_asked_to_switch_thinking_off():
+    provider, bodies = glm_provider(_ok)
+    await provider.chat(SAY, thinking=NO_THINKING)
+    await provider.chat(SAY, thinking=Thinking(False, "low"))
+    for body in bodies:
+        # 关掉思考它会报错：改成开着、按最低一档想。
+        assert body["thinking"] == {"type": "enabled"}
+        assert body["reasoning_effort"] == "low"
+    assert provider.thinking_supported is not False
+
+
+async def test_glm_5_4_is_only_asked_for_the_three_efforts_it_knows():
+    provider, bodies = glm_provider(_ok)
+    for asked, sent in (("low", "low"), ("medium", "high"), ("high", "high"), ("max", "max")):
+        await provider.chat(SAY, thinking=Thinking(True, asked))
+        assert _body_of(bodies)["reasoning_effort"] == sent
+
+
+async def test_glm_5_4_is_given_an_effort_even_when_the_caller_says_nothing():
+    provider, bodies = glm_provider(_ok)
+    await provider.chat(SAY)
+    await provider.chat(SAY, thinking=Thinking(True))
+    # 不说的话接口按 max 来，最慢最贵；这里替它定成 high。
+    assert [body["reasoning_effort"] for body in bodies] == ["high", "high"]
+
+
+async def test_small_calls_on_glm_get_room_for_the_thinking():
+    provider, bodies = glm_provider(_ok)
+    await provider.chat(SAY, max_tokens=64, thinking=NO_THINKING)
+    assert _body_of(bodies)["max_tokens"] == 1024
+    await provider.chat(SAY, max_tokens=64)
+    assert _body_of(bodies)["max_tokens"] == 1024
+    await provider.chat(SAY, max_tokens=4096)
+    assert _body_of(bodies)["max_tokens"] == 4096
+    # 没说上限：给到接口的最大值（见下一条）。
+    await provider.chat(SAY)
+    assert _body_of(bodies)["max_tokens"] == 131072
+
+
+async def test_the_output_limit_is_the_most_the_interface_allows():
+    """输出上限给到接口的最大值 131072（128K）：思考也算输出，给小了难题想到一半就被截成空的。"""
+    for model in ("glm-5.4", "glm-5.3-flash", "glm-5.2"):
+        provider, bodies = glm_provider(_ok, model=model)
+        await provider.chat(SAY)
+        assert _body_of(bodies)["max_tokens"] == 131072, model
+    # 更早的模型上限更小，照旧给 32768。
+    provider, bodies = glm_provider(_ok, model="glm-4.5-air")
+    await provider.chat(SAY)
+    assert _body_of(bodies)["max_tokens"] == 32768
+
+
+async def test_glm_is_asked_for_plain_json_never_for_a_schema():
+    provider, bodies = glm_provider(
+        lambda request: _wire([_event({"content": '{"ok": true}'}, finish="stop")])
+    )
+    result = await provider.chat(
+        SAY, json_format=JsonFormat("probe", PROBE_SCHEMA), thinking=NO_THINKING
+    )
+    assert result.content == '{"ok": true}'
+    assert _body_of(bodies)["response_format"] == {"type": "json_object"}
+    assert provider.json_mode == "object"
+
+
+async def test_glm_steps_down_to_the_prompt_alone_when_even_json_object_is_refused():
+    def rejecting(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        if "response_format" in body:
+            return httpx.Response(400, json=error_body("response_format 参数不支持"))
+        return _wire([_event({"content": '{"ok": true}'}, finish="stop")])
+
+    provider, bodies = glm_provider(rejecting)
+    result = await provider.chat(
+        SAY, json_format=JsonFormat("probe", PROBE_SCHEMA), thinking=NO_THINKING
+    )
+    assert result.content == '{"ok": true}'
+    assert "response_format" not in _body_of(bodies)
+    assert provider.json_mode is None
+
+
+def test_the_glm_notes_say_what_is_different_and_the_probe_passes_them_on():
+    provider, _ = glm_provider(_ok)
+    assert any("思考关不掉" in note for note in provider.notes)
+    assert any("JSON Schema" in note for note in provider.notes)
+
+
+def test_both_glm_addresses_are_treated_the_same_and_older_models_differ():
+    for base_url in (GLM, GLM_CODING):
+        provider = OpenAICompatProvider(base_url=base_url, api_key="k", model="GLM-5.4")
+        assert provider.dialect.thinking_always_on
+        assert provider.json_mode == "object"
+    for model in ("glm-5.3-flash", "glm-5.3-flashx"):
+        assert OpenAICompatProvider(
+            base_url=GLM, api_key="k", model=model
+        ).dialect.thinking_always_on
+    for model in ("glm-5.2", "glm-4.7-flash"):
+        assert not OpenAICompatProvider(
+            base_url=GLM, api_key="k", model=model
+        ).dialect.thinking_always_on
+
+
+async def test_older_glm_models_still_switch_thinking_off_and_are_asked_for_no_effort():
+    provider, bodies = glm_provider(_ok, model="glm-4.7-flash")
+    await provider.chat(SAY, thinking=NO_THINKING)
+    assert _body_of(bodies)["thinking"] == {"type": "disabled"}
+    await provider.chat(SAY, thinking=Thinking(True, "high"))
+    assert _body_of(bodies)["thinking"] == {"type": "enabled"}
+    assert "reasoning_effort" not in _body_of(bodies)
+
+
+def test_deepseek_and_gateways_that_are_not_glm_talk_the_way_they_always_did():
+    for base_url, model in (
+        ("https://api.deepseek.com", "deepseek-flash"),
+        ("https://fake.invalid/v1", "fake-model"),
+    ):
+        provider = OpenAICompatProvider(base_url=base_url, api_key="k", model=model)
+        assert not provider.dialect.thinking_always_on
+        assert provider.json_mode == "schema"
+        assert provider.notes == []
+        assert provider._limit(64) == 64 and provider._limit(None) is None
+
+
+# ---------- 想得久的模型：平时的调用也用流式收（见 OpenAICompatProvider._answer） ----------
+
+
+def _wire(events: list[dict]) -> httpx.Response:
+    body = "".join(f"data: {json.dumps(event)}\n\n" for event in events) + "data: [DONE]\n\n"
+    return httpx.Response(200, content=body.encode(), headers={"content-type": "text/event-stream"})
+
+
+def _event(delta: dict, finish: str | None = None, usage: dict | None = None) -> dict:
+    if usage is not None:
+        # 最后一块只带用量，没有 choices。
+        return {
+            "id": "c",
+            "object": "chat.completion.chunk",
+            "model": "glm-5.3-flash",
+            "choices": [],
+            "usage": usage,
+        }
+    return {
+        "id": "c",
+        "object": "chat.completion.chunk",
+        "model": "glm-5.3-flash",
+        "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
+    }
+
+
+async def test_glm_answers_are_collected_from_a_stream_so_long_thinking_is_not_cut_off():
+    wire = _wire(
+        [
+            _event({"role": "assistant", "content": "", "reasoning_content": "先想"}),
+            _event({"reasoning_content": "再想", "content": None}),
+            _event({"content": "连接"}),
+            _event({"content": "成功"}, finish="stop"),
+            _event(
+                {},
+                usage={
+                    "prompt_tokens": 21,
+                    "completion_tokens": 9,
+                    "total_tokens": 30,
+                    "completion_tokens_details": {"reasoning_tokens": 5},
+                },
+            ),
+        ]
+    )
+    provider, bodies = glm_provider(lambda request: wire)
+    result = await provider.chat(SAY, thinking=Thinking(True, "high"))
+    assert bodies[0]["stream"] is True
+    assert result.content == "连接成功"  # 思考的话不混进正文
+    assert (
+        result.usage.input_tokens,
+        result.usage.output_tokens,
+        result.usage.reasoning_tokens,
+    ) == (21, 9, 5)
+    assert result.model == "glm-5.3-flash" and result.finish_reason == "stop"
+
+
+async def test_a_streamed_answer_that_comes_without_usage_is_estimated():
+    provider, _ = glm_provider(
+        lambda request: _wire([_event({"content": "连接成功"}, finish="stop")])
+    )
+    result = await provider.chat(SAY)
+    assert result.usage.output_tokens == 2  # 四个字，照长度估
+
+
+async def test_json_is_still_asked_for_over_the_stream():
+    provider, bodies = glm_provider(
+        lambda request: _wire([_event({"content": '{"ok": true}'}, finish="stop")])
+    )
+    result = await provider.chat(
+        SAY, json_format=JsonFormat("probe", PROBE_SCHEMA), thinking=NO_THINKING
+    )
+    assert result.content == '{"ok": true}'
+    assert bodies[0]["response_format"] == {"type": "json_object"}
+    assert bodies[0]["stream"] is True
+
+
+async def test_the_streamed_request_goes_out_at_most_as_often_as_the_cap_allows():
+    import asyncio
+
+    live, peak = 0, 0
+
+    async def slow(request: httpx.Request) -> httpx.Response:
+        nonlocal live, peak
+        live, peak = live + 1, max(peak, live + 1)
+        await asyncio.sleep(0.05)
+        live -= 1
+        return _wire([_event({"content": "OK"}, finish="stop")])
+
+    provider, _ = glm_provider(slow, concurrency=2)
+    await asyncio.gather(*(provider.chat(SAY) for _ in range(5)))
+    assert peak == 2
+
+
+async def test_interfaces_that_answer_quickly_are_still_asked_without_a_stream():
+    provider, bodies = make_provider(_ok)
+    await provider.chat(SAY)
+    assert "stream" not in _body_of(bodies)
+
+
+async def test_the_thinking_that_arrives_over_the_stream_is_handed_to_whoever_is_watching():
+    wire = _wire(
+        [
+            _event({"role": "assistant", "content": "", "reasoning_content": "先想"}),
+            _event({"reasoning_content": "再想"}),
+            _event({"content": "OK"}, finish="stop"),
+        ]
+    )
+    provider, _ = glm_provider(lambda request: wire)
+    pieces: list[str] = []
+    with reasoning_to(pieces.append):
+        result = await provider.chat(SAY, thinking=Thinking(True, "high"))
+    assert result.content == "OK"  # 思考的话没混进正文
+    assert "".join(pieces) == "先想再想"
+    # 没人盯着看的时候，什么也不留。
+    await provider.chat(SAY, thinking=Thinking(True, "high"))
+    assert pieces == ["先想", "再想"]
+
+
+async def test_streamed_replies_hand_over_the_thinking_too():
+    wire = _wire(
+        [
+            _event({"role": "assistant", "content": "", "reasoning_content": "先想"}),
+            _event({"reasoning_content": "再想"}),
+            _event({"content": "OK"}, finish="stop"),
+        ]
+    )
+    provider, _ = glm_provider(lambda request: wire)
+    pieces: list[str] = []
+    with reasoning_to(pieces.append):
+        said = [piece async for piece in provider.chat_stream(SAY)]
+    assert "".join(said) == "OK" and "".join(pieces) == "先想再想"

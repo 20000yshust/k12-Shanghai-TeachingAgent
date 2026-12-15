@@ -62,6 +62,7 @@ from app.db.models import (
     Student,
     TurnKind,
 )
+from app.figures import Figure
 from app.figures.markers import strip as strip_markers
 from app.grades import grade_label
 from app.harness import active as active_time
@@ -688,11 +689,17 @@ async def draft_and_verify(runtime: Runtime, order: DraftOrder) -> tuple[Questio
     pack = load_subject_pack(order.subject)
     label = grade_label(grade)
     reason = "出题员没能出题"
-    # 上一稿的图被验题员挑出毛病时，带给画图员的话。
-    figure_feedback = ""
+    # 上一稿的图被验题员挑出毛病时，带给画图员的话，和那一稿的画法：题目没换的话，
+    # 下一稿照它改，不从头另画（用户定的，2026-12-15：被打回的只改不重画）。
+    # 同时出几份时各份各记各的（键是第几份）：别的一份画完图，不会把这一份要改的那一稿清掉。
+    revisions: dict[int, tuple[str, tuple[str, Figure] | None]] = {}
 
     async def attempt(
-        note: str, *, heat: float = 0, superseded: Callable[[], bool] | None = None
+        note: str,
+        *,
+        heat: float = 0,
+        superseded: Callable[[], bool] | None = None,
+        lane: int = 0,
     ) -> tuple[Question | None, Complaint | None]:
         """出一稿、验一稿，返回 (进题库的题, 这一稿被打回的原因)。
 
@@ -700,8 +707,9 @@ async def draft_and_verify(runtime: Runtime, order: DraftOrder) -> tuple[Questio
 
         note 是前面几稿被打回的原因。heat 是出这一稿的温度：同时出几份时，后面几份调高一点。
         superseded 说另一稿已经先验过了：这一稿不再往下验，记成作废。
+        lane 是同时出的第几份：照上一稿改图要用的东西按它各记各的。
         """
-        nonlocal reason, figure_feedback
+        nonlocal reason
         try:
             request = draft_request(
                 pack,
@@ -733,6 +741,7 @@ async def draft_and_verify(runtime: Runtime, order: DraftOrder) -> tuple[Questio
             return None, None
         # 出题员说要配图：画图员写画法，程序照着画。画不出来不硬配。
         held, trouble = None, ""
+        figure_feedback, last_figure = revisions.pop(lane, ("", None))
         if draft.value.figure != "none":
             held, trouble = await drawing.draw(
                 runtime,
@@ -741,8 +750,13 @@ async def draft_and_verify(runtime: Runtime, order: DraftOrder) -> tuple[Questio
                 student_id=order.student_id,
                 session_id=order.session_id,
                 feedback=figure_feedback,
+                # 题目没换的才照上一稿改；换了题，上一张图对不上新题，从头画。
+                previous=(
+                    last_figure[1]
+                    if last_figure is not None and last_figure[0] == draft.value.stem
+                    else None
+                ),
             )
-        figure_feedback = ""
         if held is None and draft.value.figure in ("question", "both"):
             # 题目指着一张画不出来的图：和没有图就写“如图”是一回事，打回重出。
             why = UNDRAWN.format(why=trouble)
@@ -815,7 +829,10 @@ async def draft_and_verify(runtime: Runtime, order: DraftOrder) -> tuple[Questio
         if accepted and held is not None and wrong:
             # 验题员说图和题目对不上：毛病带给画图员，下一稿照着改图。
             accepted, why = False, f"配图和题目对不上：{wrong}"
-            figure_feedback = f"验题员看了图的文字清单，说：{wrong}（题目没改的话，照着改图）"
+            revisions[lane] = (
+                f"验题员看了图的文字清单，说：{wrong}（题目没改的话，照着改图）",
+                (draft.value.stem, held.program),
+            )
         # 学生看得到题目图的，才许题目里写“如图”。
         shown = held is not None and draft.value.figure in ("question", "both")
         if accepted and not shown and (word := _FIGURE_WORDS.search(draft.value.stem)):
@@ -910,7 +927,12 @@ async def draft_and_verify(runtime: Runtime, order: DraftOrder) -> tuple[Questio
         lost = asyncio.Event()
         tasks = [
             asyncio.create_task(
-                attempt(note, heat=0 if at == 0 else LANE_TEMPERATURE, superseded=lost.is_set)
+                attempt(
+                    note,
+                    heat=0 if at == 0 else LANE_TEMPERATURE,
+                    superseded=lost.is_set,
+                    lane=at,
+                )
             )
             for at in range(count)
         ]
@@ -1436,9 +1458,8 @@ async def read_own_question(
             item.key_idea = solution.key_idea
             # 讲这道题要不要配图，验题员顺手说了（figure）。要的话，流水线跑完放到后台去画
             # （见 Engine._start_drawing、下面的 draw_own_question）。
-            item.figures = (
-                {"status": "wanted", "need": solution.figure} if solution.figure != "none" else None
-            )
+            need = _figure_need(solution.figure, item)
+            item.figures = {"status": "wanted", "need": need} if need != "none" else None
             item.status = ItemStatus.READY
             db.commit()
             done["solve"] = _save(db, run, "solve", {"ok": True})
@@ -1453,6 +1474,18 @@ async def read_own_question(
         )
         _save(db, run, "greet", {})
     return step
+
+
+def _figure_need(asked: str, item) -> str:
+    """这道题要画哪种图（验题员说的：none、question、solution、both）。
+
+    照片里本来就有图的（孩子核对过“图里有什么”，figure_note）：不单独画一张题目图摆出来，学生看照片
+    就行。两种都要的只要解答图；只要题目图的不画（回 none，调用方当作不要图）。
+    用户定的（2026-12-15）。打字带来的、没有图的题照旧。
+    """
+    if not item.figure_note:
+        return asked
+    return {"both": "solution", "question": "none"}.get(asked, asked)
 
 
 async def draw_own_question(runtime: Runtime, practice_id: int, item_id: int) -> None:
@@ -1470,17 +1503,31 @@ async def draw_own_question(runtime: Runtime, practice_id: int, item_id: int) ->
         stem, figure_note = item.stem, item.figure_note
         steps, answer = list(item.solution_steps or []), item.final_answer or ""
         need, student_id = item.figures["need"], practice.student_id
-    held, trouble = await drawing.for_own_question(
-        runtime,
-        pack,
-        stem=stem,
-        solution_steps=steps,
-        final_answer=answer,
-        need=need,
-        figure_note=figure_note,
-        student_id=student_id,
-        session_id=practice_id,
-    )
+    try:
+        held, trouble = await drawing.for_own_question(
+            runtime,
+            pack,
+            stem=stem,
+            solution_steps=steps,
+            final_answer=answer,
+            need=need,
+            figure_note=figure_note,
+            student_id=student_id,
+            session_id=practice_id,
+        )
+    except Exception as error:
+        # 画图这一路出了没料到的错：“正在画”也得收掉，不然页面上一直写着“图正在画”
+        # （真实模型上出过）。错误照旧往上抛，由 launch 那一层记进日志。
+        with runtime.db() as db:
+            item = db.get(SessionItem, item_id)
+            if item is not None and (item.figures or {}).get("status") == "drawing":
+                item.figures = {
+                    **item.figures,
+                    "status": "failed",
+                    "why": f"画图的时候出了错：{type(error).__name__}"[:300],
+                }
+                db.commit()
+        raise
     with runtime.db() as db:
         item = db.get(SessionItem, item_id)
         if item is None:

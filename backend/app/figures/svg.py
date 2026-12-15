@@ -43,6 +43,65 @@ def _text_width(text: str, size: float) -> float:
     return sum(1.0 if ord(char) > 0x2E7F else 0.56 for char in letters) * BASE * size
 
 
+# 字压着别的东西时，依次试这几个位置（像素，往右、往上为正）；都压着就随它去。
+_PLACES = (
+    (0, 16),
+    (0, -16),
+    (0, 30),
+    (0, -30),
+    (16, 12),
+    (-16, 12),
+    (16, -12),
+    (-16, -12),
+    (0, 44),
+    (0, -44),
+)
+
+
+def _settle_labels(shown: list[Prim], place) -> dict[int, tuple[float, float]]:
+    """字别压着别的字、点、线：压住了就换个方向摆。只动字，不动线。
+
+    几个图形并排画的时候名字挨得很近（一条线上两个点离得近，名字就叠在一起），
+    真实模型画的图上出过。回每个字最后用的偏移（像素）；没挪的和原来一样。
+    """
+    held: list[tuple[float, float]] = []  # 点、线在图上的位置（像素），字别压上去
+    for prim in shown:
+        if prim.kind == "dot" and prim.pts:
+            held.append(place(*prim.pts[0]))
+        elif prim.kind == "line":
+            for a, b in zip(prim.pts, prim.pts[1:], strict=False):
+                (ax, ay), (bx, by) = place(*a), place(*b)
+                pieces = max(1, int(math.hypot(bx - ax, by - ay) / 6))
+                held += [
+                    (ax + (bx - ax) * at / pieces, ay + (by - ay) * at / pieces)
+                    for at in range(pieces)
+                ]
+    boxes: list[tuple[float, float, float]] = []  # 已经摆好的字：(中心 x, 中心 y, 半宽)；半高都是 9
+    moved: dict[int, tuple[float, float]] = {}
+    for prim in shown:
+        if prim.kind != "text" or not prim.pts:
+            continue
+        ax, ay = place(*prim.pts[0])
+        half = _text_width(prim.text, prim.size) / 2 + 2
+
+        def free(dx: float, dy: float, ax: float = ax, ay: float = ay, half: float = half) -> bool:
+            cx, cy = ax + dx, ay - dy
+            if any(abs(cx - bx) < half + bw and abs(cy - by) < 18 for bx, by, bw in boxes):
+                return False
+            # 自己脚下的点、线不算压（名字就摆在它说的那个点旁边）。
+            return all(
+                math.hypot(px - ax, py - ay) < 7 or abs(cx - px) >= half + 3 or abs(cy - py) >= 12
+                for px, py in held
+            )
+
+        for dx, dy in ((prim.dx, prim.dy), *_PLACES):
+            if free(dx, dy):
+                break
+        moved[id(prim)] = (dx, dy)
+        boxes.append((ax + dx, ay - dy, half))
+    return moved
+
+
 def _spans(text: str) -> str:
     """下标、上标（H_{2}O、x^2、A_1）画成小一点的字。dy 是相对前一个字挪多少。"""
     out: list[str] = []
@@ -154,6 +213,9 @@ def render(
     def place(x: float, y: float) -> tuple[float, float]:
         return PAD + (x - min(xs)) * scale, PAD + (max(ys) - y) * scale
 
+    shown = [prim for prim in built.prims if upto is None or prim.step <= upto]
+    moved = _settle_labels(shown, place)  # 字压字的、压着点的，挪开
+
     size = [wide * scale + 2 * PAD, high * scale + 2 * PAD]  # [宽, 高]
     # 字伸出图框的，把图框让出来。
     left = top = math.inf
@@ -161,9 +223,10 @@ def render(
     for prim in built.prims:
         if prim.kind == "text" and prim.pts:
             x, y = place(*prim.pts[0])
+            dx, dy = moved.get(id(prim), (prim.dx, prim.dy))
             half = _text_width(prim.text, prim.size) / 2 + 4
-            left, right = min(left, x + prim.dx - half), max(right, x + prim.dx + half)
-            top, bottom = min(top, y - prim.dy - 10), max(bottom, y - prim.dy + 10)
+            left, right = min(left, x + dx - half), max(right, x + dx + half)
+            top, bottom = min(top, y - dy - 10), max(bottom, y - dy + 10)
     over_x, over_y = max(0.0, -left), max(0.0, -top)
     size[0] += over_x + max(0.0, right + over_x - size[0])
     size[1] += over_y + max(0.0, bottom + over_y - size[1])
@@ -216,11 +279,12 @@ def render(
                 )
             ]
         px, py = place(*prim.pts[0])
+        dx, dy = moved.get(id(prim), (prim.dx, prim.dy))
         return [
             "<text "
             + _attrs(
-                x=_number(over_x + px + prim.dx),
-                y=_number(over_y + py - prim.dy),
+                x=_number(over_x + px + dx),
+                y=_number(over_y + py - dy),
                 font_size=_number(BASE * prim.size),
                 text_anchor="middle",
                 dominant_baseline="central",
@@ -231,7 +295,6 @@ def render(
         ]
 
     # 铺颜色的在下面，线和字依次盖在上面。
-    shown = [prim for prim in built.prims if upto is None or prim.step <= upto]
     wide_px, high_px = _number(size[0]), _number(size[1])
     out = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {wide_px} {high_px}" '

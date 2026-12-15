@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Generic, TypeVar
@@ -86,6 +87,7 @@ THINKING_BY_ROLE: dict[str, Thinking] = {
     TAGGER: Thinking(enabled=True, effort="high"),
     SETTER: Thinking(enabled=True, effort="medium"),
     # 画图员写的是点怎么摆、线怎么连；它的输出程序会算一遍，画不出来带着原因重来一回。
+    # 它实际用的是下面按事配的低档。
     DRAFTSMAN: Thinking(enabled=True, effort="medium"),
     VERIFIER: Thinking(enabled=True, effort="high"),
     GRADER: Thinking(enabled=True, effort="high"),
@@ -109,6 +111,12 @@ THINKING_BY_TASK: dict[str, Thinking] = {
     # 两种读法裁出来不一样的 5 道，都是不开的更准：开着的时候框收得太紧，
     # 会切掉选项行或题目的第一行。
     "paper_locator": Thinking(enabled=False, effort="low"),
+    # 画图员写的是“怎么画”，坐标是程序算的，画错了程序会指出来、带着原因重画一稿。
+    # 跟画图有关的一律高档：出题流程、解题辅导里的画图员，还有核对画好的图（figure_check，
+    # 它是“不能给错的图”的最后一道关）。用户定的（2026-12-15）：正确性第一，速度第二，
+    # 难题尽量用高档。一稿多半五分钟上下；出题流程里孩子等着出题，也认了。
+    "draftsman": Thinking(enabled=True, effort="high"),
+    "figure_check": Thinking(enabled=True, effort="high"),
 }
 
 
@@ -169,6 +177,7 @@ PAPER_LOCATOR = RoleSpec("paper_locator", READER, "paper_locator", PaperBox, "re
 SOLVER = RoleSpec("solver", VERIFIER, "solver", Verification, "verifying")
 # 画图员：给一道题的配图写“怎么画”，程序照它算坐标、画图（见 app.figures）。它不用自己算数。
 DRAFT = RoleSpec("draftsman", DRAFTSMAN, "draftsman", Figure, "drawing")
+# 画图员的另一种事：低档画不成，换高档从头再画一遍（见 harness.drawing.draw）。
 # 推荐员的另一种事：给拓展库里的一条材料写中文摘要、挂知识点。
 DIGEST = RoleSpec("digest", RECOMMENDER, "digest", ExtensionDigest, "digesting")
 # 验题员的另一种事：核对教练在课外探索里随口说到的事实。
@@ -223,6 +232,7 @@ __all__ = [
     "TUTOR",
     "VERIFIER",
     "VERIFIER_WITH_FIGURE",
+    "FIGURE_CHECK",
     "call_role",
     "answer_check_request",
     "CONSOLIDATION",
@@ -595,7 +605,8 @@ def draft_request(
 # 出题员说要配图，画图员画的是哪一种。
 _NEED = {
     "question": "只画题目图（draw）：题目里描述的那张图，学生照着它做题。aux 留空。",
-    "solution": "画解答用的图：先把题目里的图形画进 draw（题目本身不带图，学生自己画），"
+    "solution": "只出解答图，不单独摆题目图：先把题目里的图形画进 draw 当底"
+    "（学生看到的解答图，就是在这个底上一步一步加线的），"
     "再把解答时加上的线（辅助线、受力、光路、等效电路）按步骤写进 aux。",
     "both": "题目图写进 draw（学生看到的只有它，解答里加的线不要放进来）；"
     "解答时加上的线按步骤写进 aux。",
@@ -610,12 +621,16 @@ def draftsman_request(
     need: str,
     feedback: str = "",
     figure_note: str = "",
+    previous: Figure | None = None,
 ) -> RoleRequest[Figure]:
     """画图员给一道题写画法。need 是出题员说要哪种图（question、solution、both）。
 
     feedback 是上一稿的毛病：程序照画法画不出来的原因，或者验题员说图和题目哪里对不上。
     figure_note 是题目原来带着的图的文字描述（录入员看照片写的，学生核对过）：解题辅导的题才有，
     题目图照它重画。
+    previous 是上一稿的画法（程序照它画过的那一份）。给了它，这一稿是“照上一稿改”：上一稿和毛病一起
+    给画图员，让它只改说错的那一处，不从头另画。用户定的（2026-12-15）：被打回的只改不重画——
+    真实模型上，从头另画一稿难题要七八分钟，改一处用不了那么多。
     """
     sections = [
         f"## 学科\n{pack.name}",
@@ -624,16 +639,33 @@ def draftsman_request(
         f"## 这次要画什么\n{_NEED[need]}",
     ]
     if figure_note:
+        # 只要解答图的（照片里本来就有图）：题目图不单独摆，draw 画的只是解答图的底。
+        base = "题目图（draw）" if need in ("question", "both") else "底下的图形（draw）"
         sections.append(
             "## 题目原来的图\n题目带着一张图，照片里的原样照不进来。下面是看照片写下来的描述，"
-            f"学生核对过。题目图（draw）照它画，题目文字里说的条件照样要对得上：\n{figure_note}"
+            f"学生核对过。{base}照它画，题目文字里说的条件照样要对得上：\n{figure_note}"
+        )
+    if previous is not None:
+        sections.append(
+            "## 上一稿的画法\n程序已经照它画出来了，就是被挑出毛病的那一张。整份画法在下面：\n"
+            "```json\n" + json.dumps(previous.model_dump(), ensure_ascii=False) + "\n```"
         )
     if feedback:
         sections.append(
-            f"## 上一稿的毛病\n{feedback}\n照着改。改不好的就少画一点，画出来的要和题目一致。"
+            f"## 上一稿的毛病\n{feedback}\n"
+            + (
+                "照上一稿改，不要从头另画：只改毛病说的那一处（或者那几样），其余的点、线、标注、"
+                "步骤和先后顺序都原样照抄。交上来的还是整份画法。"
+                if previous is not None
+                else "照着改。改不好的就少画一点，画出来的要和题目一致。"
+            )
         )
-    sections.append("## 例子（写法照这个来，内容换成本题的）\n" + for_subject(pack.id))
-    sections.append("写出这道题的画法。")
+    if previous is None:
+        sections.append("## 例子（写法照这个来，内容换成本题的）\n" + for_subject(pack.id))
+        sections.append("写出这道题的画法。")
+    else:
+        # 照上一稿改的不再给例子：格式照上一稿的就是了，例子只会引着它另画一张。
+        sections.append("照上一稿改，交出改好的整份画法。")
     return _request(DRAFT, pack.render("draftsman"), "\n\n".join(sections))
 
 
@@ -648,6 +680,8 @@ class FigureChecked(Verification):
 
 
 VERIFIER_WITH_FIGURE = replace(ROLES["verifier"], schema=FigureChecked)
+# 解题辅导里单独核对一张画好的图：不解题，只对着题目看一遍。想得少（见 THINKING_BY_TASK）。
+FIGURE_CHECK = replace(ROLES["verifier"], id="figure_check", schema=FigureChecked)
 
 
 def figure_check_request(
@@ -668,7 +702,7 @@ def figure_check_request(
         "——画的是不是题目说的那个图，点、线的名字和题目一致不一致，题目给的长度、角度、位置关系有没有画对。"
         "对得上，figure_problem 留空；对不上，写明哪里对不上。"
     )
-    return _request(VERIFIER_WITH_FIGURE, pack.render("verifier"), "\n\n".join(sections))
+    return _request(FIGURE_CHECK, pack.render("verifier"), "\n\n".join(sections))
 
 
 def verification_request(

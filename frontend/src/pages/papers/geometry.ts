@@ -9,6 +9,9 @@ export const MIN_HEIGHT = 12;
 export const DEFAULT_COLUMN: PageColumn = { x0: 50, x1: 950, gaps: [] };
 
 const clamp = (value: number) => Math.min(1000, Math.max(0, value));
+/** 夹在 0 到 1000 之间，再取整。框是拿鼠标位置换算成千分比来的，带着小数；
+ *  后端要整数（千分之一以内也看不出差别），所以凡是拖出来的框，出口都过一遍这里。 */
+const whole = (value: number) => Math.round(clamp(value));
 
 export function columnAt(
   columns: PageColumn[] | null | undefined,
@@ -34,7 +37,7 @@ function snap(value: number, gaps: number[]): number {
   return best;
 }
 
-/** 把拖动之后的框理顺：上下沿吸到最近的行间空白，太矮的撑到最小高度。 */
+/** 把拖动之后的框理顺：上下沿吸到最近的行间空白，太矮的撑到最小高度，四个数都取整。 */
 export function tidyBox(box: number[], column: PageColumn | null): number[] {
   const [x0, rawTop, x1, rawBottom] = box.map(clamp);
   const gaps = column?.gaps ?? [];
@@ -45,7 +48,7 @@ export function tidyBox(box: number[], column: PageColumn | null): number[] {
       top = bottom - MIN_HEIGHT;
     else bottom = top + MIN_HEIGHT;
   }
-  return [x0, Math.max(0, top), x1, Math.min(1000, bottom)];
+  return [x0, top, x1, bottom].map(whole);
 }
 
 /** 上下沿各挪到下一条（或上一条）行间空白上。挪不动就原样返回。 */
@@ -68,7 +71,7 @@ export function nudge(
   return tidyBox(moved, column);
 }
 
-/** 整个框上下挪。上沿离哪条行间空白最近就挪到哪条，下沿跟着挪，框的高度不变。 */
+/** 整个框上下挪。上沿离哪条行间空白最近就挪到哪条，下沿跟着挪，框的高度不变。四个数都取整。 */
 export function moveBox(
   box: number[],
   delta: number,
@@ -84,12 +87,7 @@ export function moveBox(
       best = gap - box[1];
     }
   }
-  return [
-    box[0],
-    clamp(box[1] + best),
-    box[2],
-    Math.min(1000, Math.max(0, box[3] + best)),
-  ];
+  return [box[0], box[1] + best, box[2], box[3] + best].map(whole);
 }
 
 /** 在页面空白处拖出一个框：从哪拖到哪（千分比），左右按所在的那一栏。 */

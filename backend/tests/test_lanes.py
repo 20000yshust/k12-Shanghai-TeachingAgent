@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from dataclasses import replace
 from pathlib import Path
 
@@ -21,6 +22,7 @@ from app.harness import pipelines
 from app.harness.invoke import InMemoryDecisionLog, Runtime
 from app.llm.scripted import ScriptedProvider
 from app.llm.types import ChatResult, Usage
+from tests.test_drawing_flow import DRAWN, FIGURED, FIXED, MISMATCHED
 from tests.test_engine import HARD_DRAFT, HARD_VERIFY, HELLO, Rig, js, no_wait, text_of
 
 FAST_STEM = "解方程 $5x=10$。"
@@ -166,6 +168,49 @@ async def test_every_complaint_is_carried_into_the_next_drafts(container, learne
     assert "验题员打回了前面几道题" in "\n".join(text_of(m) for m in model.seen[4])
     await pipelines.settle()
     assert stems(container) == ["解方程 $2x-1=9$"]
+
+
+async def test_one_lane_finishing_its_figure_does_not_erase_the_other_lanes_revision(
+    container, learner
+):
+    """两份都要配图：第一份的图被验题员挑出毛病，第二份图画得慢、这时才画完。
+
+    第二份画完图，不能把第一份“要照上一稿改”的那一稿清掉：下一轮第一份还是照上一稿改，
+    不从头另画。（2026-12-15 之前两份共用一份状态，谁后画完谁清掉。）
+    """
+    passed = js({"verdict": "pass", "reasons": [], "solution_steps": ["略"], "final_answer": "x=2"})
+    other = js({**json.loads(FIGURED), "final_answer": "$x=3$"})
+    model = Delayed(
+        # 第一轮：两份出题、第一份画图、第二份画图（慢 0.3 秒）、第一份核对（图有毛病）、
+        # 第二份核对（答案不对）。
+        [FIGURED, other, DRAWN, DRAWN, MISMATCHED, rejected("答案算错了")],
+        delays=[0, 0, 0, 0.3, 0],
+    )
+    # 第二轮：第一份照上一稿改图、核对过了；第二份落选。
+    model.replies += [FIGURED, other, FIXED, DRAWN, passed, passed, HELLO]
+    engine = rig(container, model).engine
+    practice_id = await engine.start(student_id=learner, kp_id="M6-01")
+
+    view = engine.view(practice_id)
+    stem = json.loads(FIGURED)["stem"]
+    assert view["item"]["status"] == "ready"
+    assert view["item"]["stem"].startswith(stem) and "question.svg" in view["item"]["stem"]
+    # 只有第一份第二轮的画图员拿到了上一稿；第二份的还是从头画。
+    said = ["\n".join(text_of(m) for m in messages) for messages in model.seen]
+    assert [at for at, text in enumerate(said) if "## 上一稿的画法" in text] == [8]
+    revised = [
+        change.note
+        for entry in engine.runtime.log.entries
+        for change in entry.changes
+        if change.rule == "figure_revised"
+    ]
+    assert revised == [
+        "上一稿 8 样，原样留着 7 样，改了或新加了 0 样，去掉了 1 样；点 4 个改成 4 个"
+    ]
+    await pipelines.settle()
+    with container.db.session() as db:
+        drawn = db.scalars(select(Question)).one().figures["program"]["draw"]
+        assert "tick" not in {element["what"] for element in drawn}  # 进题库的是改过的那张图
 
 
 async def test_a_draft_still_waiting_when_the_other_wins_is_dropped_when_the_app_closes(

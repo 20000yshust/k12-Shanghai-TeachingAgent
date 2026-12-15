@@ -58,7 +58,7 @@ export default function SummaryCard({
       回错题本
     </Link>
   ) : helping ? (
-    <Link className="button primary" to="/coach">
+    <Link className="button primary" to="/tutor/new">
       再问一道题
     </Link>
   ) : exploring ? (

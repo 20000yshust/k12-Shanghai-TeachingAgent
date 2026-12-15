@@ -52,6 +52,17 @@ export default function SourcePicker({
   const [edited, setEdited] = useState(false);
   const [busy, setBusy] = useState<"upload" | "read" | "start" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const errorBanner = useRef<HTMLParagraphElement>(null);
+
+  // 报错的红条多半在页面上方，人却滚到下面去点“就这道题，开始辅导”：红条出来的时候把它滚到眼前，
+  // 不然只见按钮弹回来，不知道为什么。
+  useEffect(() => {
+    if (error)
+      errorBanner.current?.scrollIntoView({
+        block: "center",
+        behavior: "smooth",
+      });
+  }, [error]);
 
   const page = pages.find((entry) => entry.id === pageId) ?? null;
 
@@ -211,7 +222,11 @@ export default function SourcePicker({
           练习册、试卷的电子版都可以，最多 16
           页。传进来先选有那道题的一页，再点出是哪一道。
         </p>
-        {error && <p className="banner danger">{error}</p>}
+        {error && (
+          <p className="banner danger" ref={errorBanner}>
+            {error}
+          </p>
+        )}
       </div>
     );
   }
@@ -238,7 +253,11 @@ export default function SourcePicker({
           ))}
         </div>
       )}
-      {error && <p className="banner danger">{error}</p>}
+      {error && (
+        <p className="banner danger" ref={errorBanner}>
+          {error}
+        </p>
+      )}
       {!page ? (
         <p className="muted">点一下有那道题的那一页。</p>
       ) : (

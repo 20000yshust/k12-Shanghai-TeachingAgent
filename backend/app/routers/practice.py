@@ -228,6 +228,16 @@ async def start_from_page(payload: HelpStartIn, request: Request) -> dict:
     return await perform(container, practice_id, "prepare", lambda: engine.prepare(practice_id))
 
 
+@help_router.get("/tabs", name="tabs")
+async def open_tabs(student_id: int, request: Request) -> dict:
+    """解题辅导开着的几道题（一道题一个标签）各有各的进度。界面隔几秒来取一回。"""
+    engine = _engine(get_container(request))
+    try:
+        return {"tabs": engine.tabs(student_id)}
+    except EngineError as error:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(error)) from error
+
+
 # ---------- 确认事项 ----------
 # 确认事项：流程停下来等人确认的卡片。处理了，流程从停下的地方接着跑。
 

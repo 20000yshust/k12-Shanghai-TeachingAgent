@@ -15,7 +15,7 @@ import argparse
 import asyncio
 import getpass
 
-from app import secrets
+from app import entries, secrets
 from app.container import Container
 from app.llm.types import NO_THINKING, LLMError
 from app.llm.usage import call_context
@@ -155,7 +155,9 @@ def _export_replay(args) -> int:
 def _set_key() -> int:
     container = Container.create()
     resolved = container.resolve_llm()
-    print(f"把密钥存进 macOS 钥匙串，对应接口地址：{resolved.base_url}")
+    found = entries.match(resolved.base_url)
+    where = f"“{found.name}”这个口" if found is not None else resolved.base_url
+    print(f"把密钥存进 macOS 钥匙串，记在{where}的名下。")
     key = getpass.getpass("密钥（输入时不显示）：").strip()
     if not key:
         print("没有输入密钥，已取消。")
@@ -166,7 +168,8 @@ def _set_key() -> int:
     try:
         secrets.set_key(resolved.base_url, key)
     except RuntimeError as error:
-        print(f"{error}。可以改为在 {secrets.ENV_FILE} 里直接贴一行密钥")
+        name = secrets.key_name_for_host(resolved.base_url)
+        print(f"{error}。可以改为在 {secrets.ENV_FILE} 里写一行 {name}=密钥")
         return 1
     print("已存入钥匙串。回到应用的设置页，点“测试连接”。")
     return 0
@@ -177,7 +180,9 @@ def _key_status() -> int:
     if resolved.api_key:
         print(f"密钥已配置（{resolved.key_source}）。当前使用：{resolved.provider_name}")
     else:
-        print("还没有配置密钥。当前使用模拟模型。运行 set-key 存入钥匙串。")
+        found = entries.match(resolved.base_url)
+        where = f"“{found.name}”这个口" if found is not None else "当前这个地址"
+        print(f"还没有{where}的密钥。当前使用模拟模型。运行 set-key 存入钥匙串。")
     return 0
 
 

@@ -9,13 +9,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import Coroutine
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from sqlalchemy import func, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy import func, or_, select, update
+from sqlalchemy.orm import Session, aliased
 
 from app import plugins
 from app.agents.schemas import CoachAction, CoachTurn, GradingResult
@@ -164,6 +165,8 @@ class EngineError(Exception):
 # 一场练习孩子离开多久就替他收尾（写小结、记下值得记的）。他常常直接关了网页，不点“结束”；
 # 一场里最要紧的卡点和讲法，不该因为这样全丢了。
 IDLE_WRAP = timedelta(hours=2)
+# 解题辅导一次最多同时开几道（一道题一个标签）。开了这么多的，先结束几道再录。
+MAX_TABS = 8
 # 开着应用的时候多久看一回有没有离开太久的练习（秒）。
 SWEEP_EVERY = 600
 
@@ -179,6 +182,20 @@ def idle_sessions(db: Session, *, now: datetime | None = None) -> list[int]:
         PracticeSession.updated_at,
     )
     running = select(PipelineRun.session_id).where(PipelineRun.status == RunStatus.RUNNING)
+    # 解题辅导可以同时开着好几道（一道题一个标签）：孩子在其中一道上，别的几道也算还在。
+    # 不然他在一道上聊得久，另外几道会被当成走了收掉。
+    other = aliased(PracticeSession)
+    other_last = func.max(func.coalesce(other.active_since, other.updated_at), other.updated_at)
+    somewhere = (
+        select(other.id)
+        .where(
+            other.student_id == PracticeSession.student_id,
+            other.status != SessionStatus.ENDED,
+            other.mode == str(ItemSource.PHOTO),
+            other_last >= now - IDLE_WRAP,
+        )
+        .exists()
+    )
     return list(
         db.scalars(
             select(PracticeSession.id)
@@ -186,6 +203,7 @@ def idle_sessions(db: Session, *, now: datetime | None = None) -> list[int]:
                 PracticeSession.status != SessionStatus.ENDED,
                 last < now - IDLE_WRAP,
                 PracticeSession.id.not_in(running),
+                or_(PracticeSession.mode != str(ItemSource.PHOTO), ~somewhere),
             )
             .order_by(PracticeSession.id)
         ).all()
@@ -339,6 +357,9 @@ class Engine:
                     if artifact_id is not None
                     else None
                 )
+                self._check_tabs(db, student_id)  # 拍的、打字的都算
+                if artifact is not None:
+                    artifact = self._fresh_photo(db, artifact)
                 practice = create_session(
                     db, student_id=student_id, mode=str(ItemSource.PHOTO), subject=subject
                 )
@@ -430,12 +451,14 @@ class Engine:
         """这个孩子上回没点结束就走了的练习，先收尾。
 
         一次只练一次。收了尾，练过的题才记进学生模型，今天练了多久也算得清。
+        解题辅导（孩子带来的题）不在内：它们各走各的，可以同时开着好几道（一道题一个标签，
+        见 tabs），只在孩子点结束、或者太久没人的时候收尾（见 idle_sessions）。
         """
         with self.runtime.db() as db:
             ids = [
                 practice.id
                 for practice in sessions_of(db, student_id)
-                if practice.status != SessionStatus.ENDED
+                if practice.status != SessionStatus.ENDED and practice.mode != str(ItemSource.PHOTO)
             ]
         for practice_id in ids:
             await self.end(practice_id, reason="replaced")
@@ -694,6 +717,30 @@ class Engine:
                     "summary": practice.summary,
                 }
                 for practice in sessions
+            ]
+
+    def tabs(self, student_id: int) -> list[dict]:
+        """解题辅导开着的几道题（一道题一个标签）：各有各的进度、谁在等谁。先录的在前。"""
+        with self.runtime.db() as db:
+            if db.get(Student, student_id) is None:
+                raise EngineError("没有这个学生档案")
+            open_now = [
+                practice
+                for practice in sessions_of(db, student_id)
+                if practice.status != SessionStatus.ENDED and practice.mode == str(ItemSource.PHOTO)
+            ]
+            return [
+                {
+                    **_tab_view(
+                        db, practice, self._runs(db, practice.id), invoke.at_work(practice.id)
+                    ),
+                    # 此刻谁在想、想了多久（解题员、画图员、教练）：界面的标签上写着。
+                    "seconds": max(
+                        (thought["seconds"] for thought in invoke.thinking_of(practice.id)),
+                        default=None,
+                    ),
+                }
+                for practice in reversed(open_now)
             ]
 
     async def add_own_question(
@@ -1216,6 +1263,8 @@ class Engine:
                 raise EngineError("没有这个学生档案")
             subject = self._subject_of(db, student, subject)
             source = self._own_artifact(db, artifact_id, student_id, ArtifactKind.SOURCE_PAGE)
+            self._check_tabs(db, student_id)
+            source = self._fresh_photo(db, source)
             practice = create_session(
                 db, student_id=student_id, mode=str(ItemSource.PHOTO), subject=subject
             )
@@ -1227,6 +1276,30 @@ class Engine:
                 self._drop_page(db, page_id, student_id)
             db.commit()
             return practice.id
+
+    def _check_tabs(self, db: Session, student_id: int) -> None:
+        """开着的解题辅导太多了：先结束几道再录。"""
+        open_now = sum(
+            1
+            for practice in sessions_of(db, student_id)
+            if practice.status != SessionStatus.ENDED and practice.mode == str(ItemSource.PHOTO)
+        )
+        if open_now >= MAX_TABS:
+            raise EngineError(f"开着的题太多了（一次最多 {MAX_TABS} 道），先结束几道再录")
+
+    def _fresh_photo(self, db: Session, artifact: Artifact) -> Artifact:
+        """这道题的照片（或者挑出它的那一页）已经挂在另一道题上了：另记一行、指向同一个文件，
+        不去抢那一道的。解题辅导可以同时开着好几道，同一张照片、同一页可以先后带来两次。
+        """
+        if artifact.session_id is None:
+            return artifact
+        return add_artifact(
+            db,
+            kind=artifact.kind,
+            student_id=artifact.student_id,
+            path=artifact.path,
+            media_type=artifact.media_type,
+        )
 
     async def _cut_out(self, db: Session, practice: PracticeSession, item: SessionItem) -> None:
         """把挑中的题从这一页上裁下来，存成这道题的题目照片。
@@ -1878,6 +1951,8 @@ class Engine:
             "busy": busy,
             "runs": runs,
             "at_work": invoke.at_work(practice.id),
+            # 此刻谁在想、想到哪了：界面摆一块缩略的“在想……”，点开才看。
+            "thinking": invoke.thinking_of(practice.id),
         }
 
     def _where_next(
@@ -2589,6 +2664,109 @@ def _turn_view(turn) -> dict:
         "text": turn.text,
         "meta": meta or None,
         "item_id": turn.item_id,
+    }
+
+
+# 标签上是纯文字，不排公式：题干里常写的几个换成看得懂的符号，其余的去掉美元号、花括号。
+_SYMBOLS = (
+    ("\\triangle", "△"),
+    ("\\angle", "∠"),
+    ("\\perp", "⊥"),
+    ("\\parallel", "∥"),
+    ("\\cong", "≌"),
+    ("\\sim", "∽"),
+    ("\\times", "×"),
+    ("\\div", "÷"),
+    ("\\cdot", "·"),
+    ("\\le", "≤"),
+    ("\\ge", "≥"),
+    ("\\neq", "≠"),
+    ("\\pi", "π"),
+    ("\\alpha", "α"),
+    ("\\beta", "β"),
+    ("\\theta", "θ"),
+    ("\\sqrt", "√"),
+    ("^\\circ", "°"),
+    ("\\left", ""),
+    ("\\right", ""),
+)
+
+
+_FRAC = re.compile(r"\\frac\{([^{}]*)\}\{([^{}]*)\}")
+_COMMAND = re.compile(r"\\[a-zA-Z]+")
+_AFTER_SYMBOL = re.compile(r"([△∠⊥∥≌∽])\s+")
+
+
+def _plain(text: str) -> str:
+    text = _FRAC.sub(lambda found: f"{found[1]}/{found[2]}", text)
+    for code, symbol in _SYMBOLS:
+        text = text.replace(code, symbol)
+    text = text.replace("$", "").replace("{", "").replace("}", "")
+    text = _COMMAND.sub("", text)  # 没换掉的命令整个去掉
+    return " ".join(_AFTER_SYMBOL.sub(r"\1", text).split())
+
+
+def _tab_view(
+    db: Session, practice: PracticeSession, runs: list[dict], at_work: list[dict]
+) -> dict:
+    """解题辅导的一个标签上要看的：这道题叫什么、走到哪了、谁在等谁。
+
+    stage：reading 读题、裁题；confirming 等孩子确认读得对不对；solving 解题员在想；
+    greeting 教练在说第一句话；ready 可以讲了；grading 批改中；done 这道题讲完了；ended 收掉了。
+
+    谁在想看 at_work（此刻谁在为这道题调模型，见 invoke.at_work）：流水线的步骤要到做完才改状态，
+    光看它，解题员想着的这几分钟里标签会一直写着“读题中”。
+    """
+    item = current_item(db, practice)
+    turns = list_turns(db, practice)
+    run = runs[-1] if runs else {}
+    steps = {step["name"]: step["status"] for step in run.get("steps", [])}
+    working = {entry["task"] for entry in at_work}
+    stage = "ready"
+    if practice.status == SessionStatus.ENDED:
+        stage = "ended"
+    elif (
+        practice.waiting_for == str(ConfirmationKind.QUESTION_READ)
+        or item is not None
+        and item.status == ItemStatus.CONFIRMING
+    ):
+        stage = "confirming"
+    elif "solver" in working or steps.get("solve") == "running":
+        stage = "solving"
+    elif "grader" in working or (item is not None and item.status == ItemStatus.GRADING):
+        stage = "grading"
+    elif item is None or item.status in (ItemStatus.VOID, ItemStatus.PREPARING):
+        # 读题、裁题、标注；读坏了等着重录的也是它。
+        stage = "reading"
+    elif run.get("status") == "running" and steps.get("solve") in ("done", "skipped"):
+        stage = "greeting"
+    elif item.status in (ItemStatus.GRADED, ItemStatus.SKIPPED):
+        stage = "done"
+    held = (item.figures or {}) if item is not None else {}
+    figure = None
+    if held.get("status") == "drawing" or working & {"draftsman", "figure_check"}:
+        figure = "drawing"
+    elif held.get("status") == "wanted":
+        figure = "wanted"
+    number = ""
+    for row in artifacts_of_item(db, item.id) if item is not None else []:
+        if row.kind == ArtifactKind.SOURCE_PAGE:
+            # 录入员读出来的题号常带着句点（“27.”）：标签上只写数字。
+            number = str((row.transcription or {}).get("number") or "")
+            number = number.strip().rstrip(".。．、 ")
+    head = _plain(item.stem if item is not None else "")
+    # 整页里挑出来的题叫“第几题”；别的（拍的、打字的）拿题干开头当名字。
+    title = f"第{number}题" if number and len(number) <= 6 else (head[:24] or "新的一道题")
+    said = [turn for turn in turns if turn.speaker != Speaker.SYSTEM]
+    return {
+        "id": practice.id,
+        "subject": practice.subject,
+        "title": title,
+        "stage": stage,
+        "figure": figure,
+        # 最后一句是教练说的（应用自己的提示不算）：在等孩子回话。
+        "awaiting": bool(said) and said[-1].speaker == Speaker.COACH,
+        "started_at": iso_z(practice.created_at),
     }
 
 

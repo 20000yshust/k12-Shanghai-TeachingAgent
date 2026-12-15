@@ -146,6 +146,13 @@ def app(tmp_path):
     application.close()
 
 
+def test_the_session_view_carries_what_is_being_thought_right_now(app):
+    """界面靠这一栏摆“在想……”：没人想的时候是空的。"""
+    child = app.child()
+    practice_id = app.start(child["id"])["session"]["id"]
+    assert app.view(practice_id)["thinking"] == []
+
+
 # ---------- 启动信息、知识地图 ----------
 
 

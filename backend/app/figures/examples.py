@@ -16,13 +16,14 @@ GEOMETRY = {
         {"what": "text", "pts": [[4.5, 0]], "label": "3", "side": "down"},
     ],
     "aux": [
-        {"what": "seg", "pts": ["A", "D"], "dash": True, "step": 1, "why": "作 AD⊥BC"},
+        {"what": "seg", "pts": ["A", "D"], "dash": True, "step": 1, "at": 1, "why": "作 AD⊥BC"},
         {
             "what": "text",
             "pts": [[3, 2]],
             "label": "4",
             "side": "right",
             "step": 1,
+            "at": 1,
             "why": "标出 AD=4",
         },
     ],

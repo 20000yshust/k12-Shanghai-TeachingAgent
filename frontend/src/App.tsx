@@ -10,6 +10,7 @@ import ExplorePage from "./pages/ExplorePage";
 import ExamsPage from "./pages/sheets/ExamsPage";
 import GuidePage from "./pages/GuidePage";
 import HelpPage from "./pages/help/HelpPage";
+import TutorWorkspace from "./pages/help/TutorWorkspace";
 import LibraryPage from "./pages/LibraryPage";
 import MapPage from "./pages/MapPage";
 import MemoryPage from "./pages/MemoryPage";
@@ -122,6 +123,9 @@ export default function App() {
         <Route index element={<Moved to="/today" />} />
         {/* 一次练习：练习中、辅导、复习、讲评都在这一个地址上。 */}
         <Route path="/practice/:id" element={<Session />} />
+        {/* 解题辅导的工作区：上头一排标签，一道题一个。/tutor 送去上回开着的那道，/tutor/new 是录题。 */}
+        <Route path="/tutor" element={<TutorWorkspace />} />
+        <Route path="/tutor/:id" element={<TutorWorkspace />} />
         <Route path="/today" element={<Tabbed panes={TODAY} />} />
         <Route path="/coach" element={<Tabbed panes={COACH} />} />
         <Route path="/growth" element={<Tabbed panes={GROWTH} />} />

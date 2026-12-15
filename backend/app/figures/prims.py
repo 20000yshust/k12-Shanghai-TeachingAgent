@@ -43,3 +43,5 @@ class Built:
     steps: list[str]  # 解答图每一步做了什么
     shown: str  # 图里画了什么，给验题员看的清单
     ats: list[int | None] = field(default_factory=list)  # 每一步对应解答的第几步；没写的是 None
+    unchecked: list[str] = field(default_factory=list)  # 画图员写的说法里核不了的（点不在图上）
+    reworded: list[str] = field(default_factory=list)  # 角的说法顶点写错了、换个顶点读对的

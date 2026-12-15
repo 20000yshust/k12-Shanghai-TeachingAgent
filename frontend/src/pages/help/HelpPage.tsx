@@ -16,14 +16,19 @@ const WAYS = [
 
 type Way = (typeof WAYS)[number]["id"];
 
-/** 解题辅导的开始区：把一道不会做的题交给教练。 */
+/** 解题辅导的入口：把一道不会做的题交给教练。开了的那道题在工作区里讲（见 TutorWorkspace）。 */
 export default function HelpPage() {
   const { current, subject } = useStudent();
   // 按编号绑定：换了孩子、换了学科，选到一半的题从头来。
   return <HelpStart key={`${current?.id ?? 0}:${subject}`} />;
 }
 
-function HelpStart() {
+/**
+ * 把一道题交进去的三种录法（拍照、整页、打字）。
+ * compact：摆在解题辅导工作区的“录一道题”标签里，标题小一号，也不用再摆“上次没讲完”的卡片
+ * （开着的题都在上头那排标签里）。
+ */
+export function HelpStart({ compact = false }: { compact?: boolean }) {
   const navigate = useNavigate();
   const { current, students, subject, subjectName } = useStudent();
   const [way, setWay] = useState<Way>("photo");
@@ -31,7 +36,7 @@ function HelpStart() {
   const [typed, setTyped] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [open, setOpen] = useState<SessionInfo | null>(null);
+  const [open, setOpen] = useState<SessionInfo[]>([]);
   const studentId = current?.id ?? null;
 
   useEffect(() => {
@@ -39,12 +44,20 @@ function HelpStart() {
     api.sessions
       .history(studentId)
       .then((history) =>
-        setOpen(history.find((session) => session.status !== "ended") ?? null),
+        setOpen(history.filter((session) => session.status !== "ended")),
       )
       .catch(() => {
         // 查不到就当没有没做完的。
       });
   }, [studentId]);
+
+  // 没结束的解题辅导可以同时开着好几道（一道题一个标签）；别的练习一次只开一次，最多剩一个没收尾。
+  const openHelp = compact
+    ? []
+    : open.filter((session) => session.mode === "photo");
+  const other = compact
+    ? null
+    : open.find((session) => session.mode !== "photo");
 
   if (!current) {
     return (
@@ -77,7 +90,8 @@ function HelpStart() {
         subject,
         ...input,
       });
-      navigate(`/practice/${view.session.id}`);
+      // 解题辅导都在工作区里讲：一道题一个标签，等着解题的时候还能再去录一道。
+      navigate(`/tutor/${view.session.id}`);
     } catch (reason) {
       setError(describeError(reason));
     } finally {
@@ -101,6 +115,9 @@ function HelpStart() {
     }
   }
 
+  /** 从一页上挑出的那道题，开一次辅导。做不成，把原因抛回给挑题的那一块（SourcePicker）：
+   *  它把原因摆在自己的红条里，再把按钮放开。以前这里把错吞了，那一块的按钮就一直灰着、
+   *  写着“正在开始……”，像卡死了一样，只能刷新页面。 */
   async function fromPage(input: {
     artifact_id: number;
     box: number[];
@@ -110,16 +127,13 @@ function HelpStart() {
   }) {
     if (studentId === null) return;
     setBusy(true);
-    setError(null);
     try {
       const view = await api.help.start({
         student_id: studentId,
         subject,
         ...input,
       });
-      navigate(`/practice/${view.session.id}`);
-    } catch (reason) {
-      setError(describeError(reason));
+      navigate(`/tutor/${view.session.id}`);
     } finally {
       setBusy(false);
     }
@@ -127,9 +141,15 @@ function HelpStart() {
 
   return (
     <>
-      <h1 className="page-title">
-        有一道题不会做？ <span className="badge">{subjectName(subject)}</span>
-      </h1>
+      {compact ? (
+        <h2 className="tutor-intake">
+          有一道题不会做？ <span className="badge">{subjectName(subject)}</span>
+        </h2>
+      ) : (
+        <h1 className="page-title">
+          有一道题不会做？ <span className="badge">{subjectName(subject)}</span>
+        </h1>
+      )}
       <p className="muted">
         把题交给{coach}：它先自己解一遍，再带着你想，不会一上来就把答案告诉你。
       </p>
@@ -140,24 +160,36 @@ function HelpStart() {
       </p>
       {error && <p className="banner danger">{error}</p>}
 
-      {open && (
+      {openHelp.length > 0 && (
         <section className="card">
           <div className="row between wrap">
             <div>
-              {/* 没结束的那一次不一定是解题辅导：别的练习没收尾，也从这里找得回来。 */}
               <strong>
-                {open.mode === "photo"
-                  ? "上次还有一次辅导没结束"
-                  : "上次那一次练习还没结束"}
+                {openHelp.length === 1
+                  ? "上次还有一道题没讲完"
+                  : `还有 ${openHelp.length} 道题开着没讲完`}
               </strong>
               <p className="muted small">
-                {moment(open.started_at)}开始的。
-                {open.mode === "photo"
-                  ? "接着那次，谈过的才记得住。"
-                  : "接着做完，做过的才记下来。"}
+                {moment(openHelp[0].started_at)}开始的。接着讲，谈过的才记得住。
               </p>
             </div>
-            <Link className="button primary" to={`/practice/${open.id}`}>
+            <Link className="button primary" to={`/tutor/${openHelp[0].id}`}>
+              接着讲
+            </Link>
+          </div>
+        </section>
+      )}
+      {other && (
+        <section className="card">
+          <div className="row between wrap">
+            <div>
+              {/* 没结束的不一定是解题辅导：别的练习没收尾，也从这里找得回来。 */}
+              <strong>上次那一次练习还没结束</strong>
+              <p className="muted small">
+                {moment(other.started_at)}开始的。接着做完，做过的才记下来。
+              </p>
+            </div>
+            <Link className="button primary" to={`/practice/${other.id}`}>
               接着那次
             </Link>
           </div>

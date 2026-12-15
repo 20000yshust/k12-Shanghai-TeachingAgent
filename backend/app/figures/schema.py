@@ -39,7 +39,7 @@ class Element(BaseModel):
             "seg 线段；line 直线（两头都伸出去）；ray 射线；arrow 带箭头的线（向量、力、光线）；"
             "wire 电线、导管这类折线；circle 圆；poly 多边形；angle 角（画角弧，直角画小方块）；"
             "tick 等长记号；part 一个符号（电路元件、受力、光具、化学仪器）；text 一处标注；"
-            "plot 函数图象；axes 坐标轴；ground 地面"
+            "plot 函数图象；axes 坐标轴（graph 已经自带，要自己摆就在 pts 里写原点）；ground 地面"
         ),
     )
     pts: list[list[Number] | str] = Field(
@@ -112,8 +112,10 @@ class Figure(BaseModel):
             '几何图里的点。直接给坐标："A": [0, 4]；或者写做法："D": {"foot": ["A", "B", "C"]}。'
             "做法有：mid [A,B] 中点；foot [P,A,B] 过 P 向直线 AB 作垂线的垂足；"
             "cross [A,B,C,D] 直线 AB 和直线 CD 的交点；on [A,B,d] 直线 AB 上从 A 朝 B 走 d；"
-            "turn [A,B,角,d] 从 A 出发，方向是 AB 转过这个角（逆时针为正），走 d；"
-            "polar [O,r,角] 以 O 为心，方向是从右起逆时针的角，距离 r；"
+            "turn [A,B,角,d] 从 A 出发，方向是 AB 转过这个角（逆时针为正），走 d："
+            "先写角，后写距离；"
+            "polar [O,r,角] 以 O 为心、离 O 距离 r，方向是从右起逆时针转过的角：先写距离，后写角，"
+            '如 {"polar": ["O", 3, 45]} 是离 O 三格、在 45° 方向；'
             "mirror [P,A,B] P 关于直线 AB 的对称点；shift [P,dx,dy] 平移；"
             "rotate [P,O,角] P 绕 O 逆时针转；center [A,B,C] 外心；"
             "mix [A,B,t] 分点，t 在 0 到 1 之间"

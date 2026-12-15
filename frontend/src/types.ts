@@ -313,6 +313,17 @@ export interface Capabilities {
   notes: string[];
 }
 
+/** 一个接入口：智谱 GLM、智谱 GLM 编程套餐、DeepSeek。定义在后端（app/entries.py），界面照它列。 */
+export interface LlmEntry {
+  id: string;
+  name: string;
+  base_url: string;
+  model: string;
+  // 这个口的密钥在 backend/.env 里写的变量名。
+  key: string;
+  note: string;
+}
+
 export interface LlmSettings {
   base_url: string;
   model: string;
@@ -324,6 +335,9 @@ export interface LlmSettings {
   api_key_configured: boolean;
   api_key_source: string | null;
   key_host: string;
+  key_variable: string;
+  entries: LlmEntry[];
+  entry: LlmEntry | null;
   env_file: string;
   capabilities: Capabilities | null;
 }
@@ -476,6 +490,32 @@ export interface SessionInfo {
   ended_at: string | null;
   end_reason: string;
   summary: SessionSummary | null;
+}
+
+/** 解题辅导开着的一道题，标签上要看的（见 TutorWorkspace）：这道题叫什么、走到哪了、谁在等谁。 */
+export interface TutorTab {
+  id: number;
+  subject: string;
+  /** 整页里挑出来的叫“第几题”；别的拿题干开头当名字。 */
+  title: string;
+  /** reading 读题、裁题；confirming 等他确认读得对不对；solving 解题员在想；greeting 教练在说第一句话；
+   *  ready 可以讲了；grading 批改中；done 这道题做完了；ended 收掉了。 */
+  stage:
+    | "reading"
+    | "confirming"
+    | "solving"
+    | "greeting"
+    | "ready"
+    | "grading"
+    | "done"
+    | "ended";
+  /** 讲解用的图还在后台画。 */
+  figure: "wanted" | "drawing" | null;
+  /** 最后一句是教练说的：在等他回话。 */
+  awaiting: boolean;
+  started_at: string;
+  /** 此刻谁在想、已经想了几秒；没人想的时候是空的。 */
+  seconds: number | null;
 }
 
 export interface SessionHead {
@@ -966,6 +1006,16 @@ export interface AtWork {
   count: number;
 }
 
+/** 此刻某个角色正在想的：模型边想边吐出来的那段话。只带最后一段（后端留了上限），
+ *  seconds 是已经想了多久，chars 是一共想了多少字。点开才看：里面可能就有答案。 */
+export interface Thought {
+  role: string;
+  task: string;
+  seconds: number;
+  chars: number;
+  text: string;
+}
+
 export interface SessionView {
   session: SessionHead;
   student: SessionStudent;
@@ -975,6 +1025,7 @@ export interface SessionView {
   busy: boolean;
   runs: RunView[];
   at_work: AtWork[];
+  thinking?: Thought[];
 }
 
 export interface Action {

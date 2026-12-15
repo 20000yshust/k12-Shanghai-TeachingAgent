@@ -427,10 +427,17 @@ def _figure_brief(item: SessionItem, held: drawing.Held) -> str:
     教练看不到图，只看得到这份文字清单；讲的时候让它指着图说（“看图里那条虚线”）。
     """
     # 题目图摆在哪：题库的题在题目卡上、题目下面；学生自己带来的题（解题辅导）在对话里。
-    seat = "题目卡上、题目下面" if item.question_id else "对话里、教练第一句话的下面"
+    if held.need in ("question", "both"):
+        seat = "题目卡上、题目下面" if item.question_id else "对话里、教练第一句话的下面"
+        where = f"题目图在{seat}，解答图跟着提示一级一级画出来"
+    elif item.figure_note:
+        # 照片里本来就有图的：不单独另画题目图，学生看照片（见 pipelines._figure_need）。
+        where = "题目原来的图在学生拍的照片里，应用没有单独另画；解答图跟着提示一级一级画出来"
+    else:
+        where = "题目不带图；解答图跟着提示一级一级画出来"
     lines = [
         "## 这道题配的图",
-        f"应用给这道题画了图，学生在对话里看得到（题目图在{seat}），你看不到。"
+        f"应用给这道题画了图，学生在对话里看得到（{where}），你看不到。"
         "下面是图的文字清单。讲的时候可以让他看着图说。",
     ]
     if held.need in ("question", "both"):

@@ -327,6 +327,17 @@ def build(figure: Figure) -> Built:
         raise FigureError("图里没有东西")
     xs, ys = [p[0] for p in box_points], [p[1] for p in box_points]
     span = max(max(xs) - min(xs), max(ys) - min(ys), 1.0)
+    # 角弧、等长记号、角的标注离顶点多远：照图里一条边大概多长定，不照整张图的大小。
+    # 并排画了几个小图形的时候整张图很宽，照它定，弧线和标注会比小图形还大，飘得到处都是
+    # （真实模型画三个图形的物理题时出过）。没有线段的图（函数图象、电路）照旧。
+    edges = sorted(
+        length
+        for element, _ in rows
+        if element.what in ("seg", "poly")
+        for length in _edge_lengths(element, at)
+        if length > 1e-9
+    )
+    local = min(span, max(1.6 * edges[len(edges) // 2], 0.08 * span)) if edges else span
     for number, (element, step) in enumerate(rows):
         what = element.what
         if what == "seg":
@@ -384,13 +395,13 @@ def build(figure: Figure) -> Built:
             prims += symbols.hatch(a, b, span)
         elif what == "angle":
             a, vertex, c = where(element, 3)
-            prims += symbols.angle(a, vertex, c, span)
+            prims += symbols.angle(a, vertex, c, local)
             degree = abs(_deg(_sub(c, vertex)) - _deg(_sub(a, vertex)))
             degree = min(degree, 360 - degree)
             if element.label:
                 first, second = _deg(_sub(a, vertex)), _deg(_sub(c, vertex))
                 middle = math.radians(first + ((second - first + 540) % 360 - 180) / 2)
-                away = 0.09 * span * 1.65
+                away = 0.09 * local * 1.65
                 text_at(
                     (vertex[0] + away * math.cos(middle), vertex[1] + away * math.sin(middle)),
                     element,
@@ -399,11 +410,12 @@ def build(figure: Figure) -> Built:
                 )
             if names := [point for point in element.pts if isinstance(point, str)]:
                 if len(names) == 3:
-                    facts.append(f"∠{names[1]}{names[0]}{names[2]}={degree:.4g}°")
+                    # pts 是 [边上一点, 顶点, 边上另一点]：名字照这个次序报，顶点在中间。
+                    facts.append(f"∠{names[0]}{names[1]}{names[2]}={degree:.4g}°")
         elif what == "tick":
             ends = where(element, 2)
             for a, b in zip(ends, ends[1:], strict=False):
-                prims += symbols.tick(a, b, element.n, span)
+                prims += symbols.tick(a, b, element.n, local)
         elif what == "part":
             spots = element.model_copy(update={"pts": [at(point, "符号") for point in element.pts]})
             prims += symbols.part(figure.kind, spots, span, step)
@@ -419,8 +431,12 @@ def build(figure: Figure) -> Built:
             for run in curves[number]:
                 prims.append(Prim("line", run, dash=element.dash, step=step))
         elif what == "axes":
-            origin = where(element, 1)[0]
-            prims += symbols.axes(origin, span)
+            # 函数图象自己带一套照图的大小摆的坐标轴（见下面 graph 那一段），画图员再写一个就重了
+            # （真实模型上出过：图上两根 y 轴、两个原点）：那一种不理。
+            if figure.kind != "graph":
+                # 没给点就当原点（真实模型上出过：画图员写了 axes 不给点，为这一条重画了一稿）。
+                origin = where(element, 1)[0] if element.pts else (0.0, 0.0)
+                prims += symbols.axes(origin, span)
     if figure.kind == "graph":
         prims = symbols.axes((0, 0), span, box=(min(xs), max(xs), min(ys), max(ys))) + prims
     if figure.kind == "circuit":
@@ -452,6 +468,8 @@ def build(figure: Figure) -> Built:
             prims.append(Prim("dot", [spot], r=2.3, step=step))
             if name in named:
                 continue
+            if figure.kind == "graph" and name == "O" and not math.hypot(*spot):
+                continue  # 函数图象自带的坐标轴已经在原点标了 O，别再标一回
             away = _sub(spot, center)
             length = math.hypot(*away) or 1.0
             dx, dy = 12 * away[0] / length, 12 * away[1] / length
@@ -461,7 +479,24 @@ def build(figure: Figure) -> Built:
 
     if not prims:
         raise FigureError("图里没有东西")
-    problems = [word for word in (_check(claim, points) for claim in figure.facts) if word]
+    unchecked: list[str] = []
+    reworded: list[str] = []
+    problems = []
+    for claim in figure.facts:
+        try:
+            word = _check(claim, points)
+            other = _other_reading(claim, points) if word else None
+        except FigureError:
+            # 说法里的点图上没有：核不了，也不算画错（以前整张图作废，退回去重画）。
+            # 记下来交给调用方。
+            unchecked.append(claim)
+            continue
+        if other:
+            # 角的说法写错了顶点，换个顶点读正好对得上：按对得上的读，不算画错（真实模型上出过：
+            # 十七条说法里错这一条，整稿被打回重画了五分钟）。记下来交给调用方。
+            reworded.append(f"{claim.strip()} 应是 {other}")
+        elif word:
+            problems.append(word)
     if problems:
         raise FigureError("；".join(problems))
     done: dict[int, list[str]] = {}
@@ -475,7 +510,7 @@ def build(figure: Figure) -> Built:
     steps = ["；".join(done[step]) for step in order]
     ats = [placed.get(step) for step in order]
     shown = "、".join(_describe(element) for element, step in rows if step == 0) or "（没有画东西）"
-    return Built(prims, facts, steps, shown, ats)
+    return Built(prims, facts, steps, shown, ats, unchecked, reworded)
 
 
 def _describe(element: Element) -> str:
@@ -512,6 +547,136 @@ def _distance(points: dict[str, Pt], a: str, b: str) -> float:
     return math.dist(points[a], points[b])
 
 
+def _other_reading(claim: str, points: dict[str, Pt]) -> str | None:
+    """一条角的说法对不上：换个顶点读它（画图员把顶点写错了，比如想写 ∠E3A3O3=180°，
+    写成了 ∠E3O3A3）。有读得通的回那个写法，没有回 None。"""
+    found = _ANGLE.match(claim)
+    if not found:
+        return None
+    a, tip, c, said = found.groups()
+    for reading in (f"∠{a}{c}{tip}={said}°", f"∠{tip}{a}{c}={said}°"):
+        if not _check(reading, points):
+            return reading
+    return None
+
+
+def _other_ways(spec: dict) -> list[dict]:
+    """一个按角度定的点还能怎么写：距离和角度写反了的对调，镜像到另一边，转到对面。"""
+    ((kind, args),) = spec.items()
+    if kind == "polar" and len(args) == 3:
+        degree = float(args[2])
+        return [
+            _swapped(spec),
+            *(
+                {"polar": [args[0], args[1], turn]}
+                for turn in (-degree, 180 - degree, 180 + degree)
+            ),
+        ]
+    if kind == "turn" and len(args) == 4:
+        return [
+            {"turn": [args[0], args[1], -float(args[2]), args[3]]},
+            _swapped(spec),
+        ]
+    return []
+
+
+def _swapped(spec):
+    """polar、turn 把距离和角度写反了的时候，对调以后的写法；别的原样。"""
+    if not isinstance(spec, dict):
+        return spec
+    ((kind, args),) = spec.items()
+    if kind == "polar" and len(args) == 3:
+        return {"polar": [args[0], args[2], args[1]]}
+    if kind == "turn" and len(args) == 4:
+        return {"turn": [args[0], args[1], args[3], args[2]]}
+    return spec
+
+
+def _written(spec: dict) -> str:
+    """一个按角度定的点是怎么写的（给记事看）。"""
+    ((kind, args),) = spec.items()
+    if kind == "polar":
+        return f"距离 {float(args[1]):g}、角 {float(args[2]):g}°"
+    return f"转 {float(args[2]):g}°、走 {float(args[3]):g}"
+
+
+def straighten(figure: Figure) -> tuple[Figure, list[str]] | None:
+    """画图员把点摆错了：摆到了镜像的那一边（∠AOB 该是 45°，它摆成了 135°），
+    或者把 polar 的距离和角度写反了（真实模型上出过好多回：写成 [O, 135, 3.5]，
+    本意是距离 3.5、角 135°）。把按角度定的点换个写法试，
+    图画得出来、说法都对得上的那一个就是它要画的。
+    退回去重画一稿要几十秒到几分钟。
+
+    回摆正以后的画法和改了什么；怎么换都对不上回 None（调用方照旧带着原因重画）。
+    """
+
+    def faults(points: dict) -> int:
+        """这样摆有几处对不上：坐标算不出来、图上画不出来（两个点重合）、说法对不上。全对是 0。"""
+        try:
+            resolved = _resolve(points)
+            build(figure.model_copy(update={"points": points, "facts": []}))
+        except FigureError:
+            return len(figure.facts) + 1
+        count = 0
+        for claim in figure.facts:
+            try:
+                word = _check(claim, resolved)
+            except FigureError:
+                continue  # 核不了的说法不算
+            count += bool(word) and _other_reading(claim, resolved) is None
+        return count
+
+    points: dict = dict(figure.points)
+    now = faults(points)
+    if now == 0:
+        return None  # 图画得出来、说法都对得上：没有什么要摆正的
+    turned: list[str] = []
+    # 先试“一反全反”：距离和角度常常是整稿都写反的，一个一个对调，中途没有一个说法变得对得上。
+    names = [name for name, spec in points.items() if _swapped(spec) is not spec]
+    if names:
+        whole = {name: _swapped(spec) for name, spec in points.items()}
+        count = faults(whole)
+        if count < now:
+            points, now = whole, count
+            turned.append("距离和角度写反了，对调了：" + "、".join(names))
+    for _ in range(8):  # 最多改八个点
+        if now == 0:
+            break
+        best: tuple[int, str, dict, dict, dict] | None = None
+        for name, spec in points.items():
+            if not isinstance(spec, dict):
+                continue
+            for other in _other_ways(spec):
+                tried = {**points, name: other}
+                count = faults(tried)
+                if best is None or count < best[0]:
+                    best = (count, name, spec, other, tried)
+        if best is None or best[0] >= now:
+            break
+        now, name, spec, other, points = best
+        turned.append(f"{name} 从{_written(spec)}改成{_written(other)}")
+        if now == 0:
+            break
+    if now or not turned:
+        return None
+    return figure.model_copy(update={"points": points}), turned
+
+
+def _edge_lengths(element: Element, at) -> list[float]:
+    """一条线段、一个多边形的每条边有多长（照图上的坐标）。"""
+    spots = [at(point, element.what) for point in element.pts]
+    if element.what == "poly":
+        spots = [*spots, spots[0]]
+    return [math.dist(a, b) for a, b in zip(spots, spots[1:], strict=False)]
+
+
+def _spot(points: dict[str, Pt], name: str) -> Pt:
+    """facts 里说到的一个点。没有这个点就报给画图员，不让核对这一步崩掉。"""
+    if name not in points:
+        raise FigureError(f"facts 里的 {name} 不是这张图上的点（points 里没有它）")
+    return points[name]
+
+
 def _check(claim: str, points: dict[str, Pt]) -> str:
     """一条说法和算出来的对不对得上。对得上返回空，对不上返回给画图员看的话。"""
     if not points:
@@ -532,14 +697,14 @@ def _check(claim: str, points: dict[str, Pt]) -> str:
         return ""
     if found := _ANGLE.match(claim):
         tip, a, c, said = found.group(2), found.group(1), found.group(3), float(found.group(4))
-        got = symbols.angle_degree(points[a], points[tip], points[c])
+        got = symbols.angle_degree(_spot(points, a), _spot(points, tip), _spot(points, c))
         if abs(got - said) > 0.6:
             return f"你说 {claim.strip()}，照你给的点算出来是 {got:.4g}°"
         return ""
     if found := _SLANT.match(claim):
         pairs = [(found.group(1), found.group(2)), (found.group(4), found.group(5))]
-        first = _sub(points[pairs[0][1]], points[pairs[0][0]])
-        second = _sub(points[pairs[1][1]], points[pairs[1][0]])
+        first = _sub(_spot(points, pairs[0][1]), _spot(points, pairs[0][0]))
+        second = _sub(_spot(points, pairs[1][1]), _spot(points, pairs[1][0]))
         if found.group(3) == "⊥":
             if abs(first[0] * second[0] + first[1] * second[1]) > 1e-6 * max(
                 1.0, math.hypot(*first) * math.hypot(*second)

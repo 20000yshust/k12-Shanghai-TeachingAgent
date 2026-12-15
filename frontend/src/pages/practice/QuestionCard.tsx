@@ -8,7 +8,6 @@ import Spinner from "../../components/Spinner";
 import { answerHint, tierLabel, typingHint } from "../../labels";
 import type {
   Action,
-  AtWork,
   Confirmation,
   Item,
   PaperItemOnCard,
@@ -17,6 +16,7 @@ import type {
 } from "../../types";
 import NextSteps from "./NextSteps";
 import { working } from "./useSession";
+import { atWorkPhrase } from "./workingPhrase";
 
 type Act = (action: Action) => Promise<View | null>;
 
@@ -160,7 +160,7 @@ function Waiting({
   const status = view.item?.status ?? "";
   const now = (view.at_work ?? [])
     .filter((entry) => FOR_STEP[status]?.includes(entry.role))
-    .map((entry) => phrase(entry, status))
+    .map((entry) => atWorkPhrase(entry, status))
     .join("，");
   return (
     <section className="card">
@@ -181,33 +181,6 @@ const FOR_STEP: Record<string, readonly string[]> = {
   preparing: ["出题员", "验题员", "核对员", "录入员", "标注员"],
   grading: ["录入员", "批改员"],
 };
-
-/** 这个角色此刻在做的事，一句话。count 是它同时做几份（同时出了几稿）。 */
-function phrase(entry: AtWork, status: string): string {
-  const { role, task, count } = entry;
-  switch (role) {
-    case "出题员":
-      return count > 1 ? `出题员在同时出 ${count} 份题` : "出题员在出题";
-    case "验题员":
-      // 验题员有两个身份：给出题员的题把关，或者解孩子自己拍来的题。
-      if (task === "solver") return "解题员在独立解这道题";
-      return count > 1 ? `验题员在同时验 ${count} 份` : "验题员在独立做这道题";
-    case "核对员":
-      return "核对员在核对两边的答案";
-    case "录入员":
-      return status === "grading" ? "录入员在读你写的" : "录入员在读题";
-    case "标注员":
-      return "标注员在看这是哪个知识点";
-    case "批改员":
-      return "批改员在逐步看你的作答";
-    case "记忆管理员":
-      return "记忆管理员在写今天的小结";
-    case "教练":
-      return "教练在想";
-    default:
-      return `${role}在工作`;
-  }
-}
 
 /** 从显示出来那一刻起，过了几秒。 */
 function useSeconds(): number {
@@ -1090,7 +1063,7 @@ function PhotoNext({ view, act, acting }: CardProps) {
         >
           问打出来的这道
         </button>
-        <Link className="button ghost" to="/coach">
+        <Link className="button ghost" to="/tutor/new">
           不问了，回到解题辅导
         </Link>
       </div>

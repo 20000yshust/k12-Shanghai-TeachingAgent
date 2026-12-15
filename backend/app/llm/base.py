@@ -124,6 +124,15 @@ class LLMProvider(ABC):
             try:
                 return schema.model_validate(extract_json(result.content))
             except (ValueError, ValidationError) as error:
+                if result.finish_reason == "length":
+                    # 到了输出上限还没写完（多半是想着想着想满了）。一样的问法再问一遍，
+                    # 多半还是想到上限：不重试，马上交给调用方。
+                    raise StructuredOutputError(
+                        f"模型想到输出上限（{result.usage.output_tokens} 个 token）"
+                        f"还没写出符合 {schema.__name__} 的 JSON",
+                        raw=result.content if result.content.strip() else raw,
+                        errors="模型的回答到了输出上限，被截断了",
+                    ) from error
                 # 空的不记：把最后一段有内容的话留给调用方，也许还能用。
                 raw = result.content if result.content.strip() else raw
                 blank = not result.content.strip()

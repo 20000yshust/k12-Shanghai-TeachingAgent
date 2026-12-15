@@ -18,8 +18,16 @@ class ScriptedProvider(LLMProvider):
 
     name = "scripted"
 
-    def __init__(self, replies: list[str], *, errors: list[LLMError | None] | None = None) -> None:
+    def __init__(
+        self,
+        replies: list[str],
+        *,
+        errors: list[LLMError | None] | None = None,
+        finish: list[str | None] | None = None,
+    ) -> None:
         self.replies = list(replies)
+        # 每次调用怎么结束的（length 是到了输出上限）；没写的当正常写完。
+        self.finish: list[str | None] = list(finish or [])
         self.errors: list[LLMError | None] = list(errors or [])
         self.seen: list[list[Message]] = []
         self.thinking_seen: list[Thinking | None] = []
@@ -43,7 +51,10 @@ class ScriptedProvider(LLMProvider):
             raise self.errors[index]
         reply = self.replies[min(index, len(self.replies) - 1)]
         return ChatResult(
-            content=reply, usage=Usage(input_tokens=10, output_tokens=5), model="scripted"
+            content=reply,
+            usage=Usage(input_tokens=10, output_tokens=5),
+            model="scripted",
+            finish_reason=self.finish[index] if index < len(self.finish) else None,
         )
 
     async def chat_stream(

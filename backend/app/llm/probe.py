@@ -57,6 +57,8 @@ async def probe_capabilities(
     except LLMError as error:
         notes.append(f"对话不可用：{error}")
         return capabilities
+    # 这个口和别处不一样的地方（比如思考关不掉）先说在前面。
+    notes.extend(getattr(provider, "notes", ()))
 
     # 2. 思考模式：让模型先想再答。批改和诊断靠它提高准确率。
     try:
