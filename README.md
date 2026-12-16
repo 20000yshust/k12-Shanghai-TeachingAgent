@@ -524,7 +524,7 @@ cd frontend && npm run build           # 前端类型检查和构建
 cd frontend && npx prettier --write src
 ```
 
-给孩子用的 zip 用 `tools/make_zip.py` 打：`python3 tools/make_zip.py [输出.zip]`，不写路径就放到桌面。测试、计划和只给开发看的文档不带进去；zip 里从来不放密钥、数据目录和样本。
+给孩子用的 zip 用 `tools/make_zip.py` 打：`python3 tools/make_zip.py [输出.zip]`，不写路径就放到桌面。测试、计划和只给开发看的文档不带进去；zip 里从来不放密钥、数据目录和样本。发给别人的用分享版：`python3 tools/make_zip.py --share --for 对方名字`，不带真题库，另附一封给对方的说明。
 
 知识库数据在 `backend/app/kb/data/<学科>/shanghai.yaml`，是初稿。数据文件改了，下次启动自动生效：启动时按文件的指纹比一比，改过的学科重新载入（`backend/app/harness/subjects.py` 的 `sync_at_start`）。在界面上校对过的条目不会被覆盖。文件里删掉的知识点退场：没有人用、也没校对过的删掉，校对过、或者库里还有记录（练习、错题、卷子……）用到的留着，并记一条日志。想在界面上手动重载，“知识地图”页有“重新载入数据文件”；命令行是：
 
