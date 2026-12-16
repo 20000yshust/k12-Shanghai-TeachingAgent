@@ -255,7 +255,7 @@ export default function ExamsPage() {
           存下来的文件在 <code>{catalogue.folder}</code>
           ，想改题目的文字、补考点，直接改那个文件
           （怎么写见“使用指导”里的“真题库”）。同一年同一科的卷子，你存的顶替自带的。
-          真题版权归出题单位，题库只给自己家里用。
+          真题版权归出题单位，题库只供个人使用。
         </p>
         {catalogue.problems.length > 0 && (
           <p className="banner warn">

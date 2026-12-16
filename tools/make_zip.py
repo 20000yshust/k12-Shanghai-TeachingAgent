@@ -10,7 +10,7 @@
 不写输出路径就放到桌面：课外辅导-日期.zip。解压出来的顶层目录叫“课外辅导”。
 
 分享版（发给别人的那一份）：python3 tools/make_zip.py --share [--for 对方的名字] [输出.zip]
-不带真题库（真题版权归出题单位，只给自己家里用），另附一封给拿到代码的人的说明。
+不带真题库（真题版权归出题单位，只供个人使用），另附一封给拿到代码的人的说明。
 """
 
 from __future__ import annotations
@@ -53,7 +53,7 @@ FILES_LEFT_OUT = ("PLAN.md", "dev.sh", ".gitignore", "改进1214.md", "carbon_�
 NEVER_SUFFIX = (".db", ".db-wal", ".db-shm", ".pyc")
 # git 不管、但要带的。
 EXTRA = ("backend/app/kb/data/*/*.yaml", "frontend/dist/**/*", "启动辅导应用.bat", "Mac启动指南.md")
-# 分享版不带：真题版权归出题单位，只给自己家里用。卷面排法的笔记（notes）是自己整理的，照带。
+# 分享版不带：真题版权归出题单位，只供个人使用。卷面排法的笔记（notes）是自己整理的，照带。
 SHARE_LEFT_OUT = ("backend/app/exams/data/gaokao/", "backend/app/exams/data/zhongkao/")
 # 分享版里多出来的一封信，放在最上面一层。
 SHARE_NOTE = "给拿到这份代码的你.md"
@@ -67,9 +67,9 @@ def share_note(recipient: str = "") -> str:
     to = f"这一份是给 {recipient} 的。\n\n" if recipient else ""
     return f"""# 给拿到这份代码的你
 
-{to}- 仅限个人使用：自己家里用、为了自家孩子改，都可以。
+{to}- 仅限个人使用：自己用、按自己的需要改，都可以。
   商用要先拿到作者的书面许可，见 LICENSE。
-- 这是分享版，没带真题库：真题版权归出题单位，作者只给自己家里用。
+- 这是分享版，没带真题库：真题版权归出题单位，题库只供个人使用。
   「真题库」那一栏是空的，这是正常的。
 - 先看 README 和「Mac启动指南.md」。
   模型要用自己的 key（智谱 GLM 或 DeepSeek），在应用的「档案与设置」里填。
